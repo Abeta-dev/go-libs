@@ -1,9 +1,9 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), RBAC authorization, JWKS public key resolution, bcrypt cryptography, structured logging, and OpenTelemetry tracing using github.com/abeta-dev/go-libs@v0.6.0 (db, sqlite, rbac, rbaccontext, jwks, cryptoutil, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), RBAC authorization, JWKS public key resolution, bcrypt cryptography, structured logging, and OpenTelemetry tracing using github.com/abeta-dev/go-libs@v0.6.1 (db, sqlite, rbac, rbaccontext, jwks, cryptoutil, telemetry, logger — 100.0% statement coverage).
 ---
 
-# `go-libs-data-security` Subskill (`@v0.6.0` · `100.0%` coverage)
+# `go-libs-data-security` Subskill (`@v0.6.1` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/db`

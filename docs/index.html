@@ -1018,11 +1018,14 @@
         scroll-behavior: auto;
       }
 
-      *,
-      *::before,
-      *::after {
-        transition-duration: 0.01ms !important;
-        animation-duration: 0.01ms !important;
+      .nav-btn,
+      .copy-btn,
+      .filter-tab,
+      .stat-card,
+      .pkg-card,
+      .arch-layer {
+        transition: border-color 0.1s ease, background-color 0.1s ease, color 0.1s ease;
+        animation: none;
       }
 
       .stat-card:hover,
@@ -1044,7 +1047,7 @@
           <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
         </svg>
         <span>go-libs</span>
-        <span class="brand-badge">v0.6.0</span>
+        <span class="brand-badge">v0.6.1</span>
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
@@ -1080,13 +1083,13 @@
         Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 41 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
-        <span>Release v0.6.0 · Go 1.26.0+ · Single-Module BOM</span>
+        <span>Release v0.6.1 · Go 1.26.0+ · Single-Module BOM</span>
       </div>
 
       <div class="install-row">
         <div class="install-box">
           <span class="install-prompt">$</span>
-          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.6.0</code>
+          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.6.1</code>
           <button type="button" class="copy-btn" onclick="copyInstall(this)">Copy</button>
         </div>
       </div>
@@ -1654,16 +1657,19 @@ func main() {
       <div class="footer-links">
         <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">GitHub Repository</a>
         <a href="https://pkg.go.dev/github.com/abeta-dev/go-libs" target="_blank" rel="noopener">Go Reference</a>
+        <a href="https://github.com/abeta-dev/go-libs/blob/main/AGENTS.md" target="_blank" rel="noopener">AGENTS.md</a>
+        <a href="https://github.com/abeta-dev/go-libs/blob/main/docs/FLOWS.md" target="_blank" rel="noopener">Flows</a>
+        <a href="https://github.com/abeta-dev/go-libs/blob/main/docs/CODEGRAPH.md" target="_blank" rel="noopener">CodeGraph</a>
         <a href="llms.txt">llms.txt</a>
         <a href="https://github.com/abeta-dev/go-libs/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
         <a href="https://github.com/abeta-dev/go-libs/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
         <a href="https://github.com/abeta-dev/go-libs/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
       </div>
       <div class="footer-ecosystem" aria-label="Abeta Go Ecosystem">
-        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs@v0.6.0</a>
-        <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india@v0.5.0</a>
-        <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit@v0.7.0</a>
-        <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability@v0.4.0</a>
+        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.6.1</a>
+        <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.6.1</a>
+        <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.8.1</a>
+        <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability v0.4.1</a>
       </div>
       <p>© 2026 Abeta Dev. Released under the MIT License. Built for Go 1.26+ cloud-native microservices.</p>
     </div>

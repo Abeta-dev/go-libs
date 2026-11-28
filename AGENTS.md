@@ -1,6 +1,6 @@
 # AGENTS.md — `go-libs` (`github.com/abeta-dev/go-libs`)
 
-This repository provides **41 focused, production-hardened Go packages** (`v0.6.0`, `Go 1.26.0`, **100.0% statement coverage**) covering HTTP & Gin middleware, stdlib `net/http` parity, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
+This repository provides **41 focused, production-hardened Go packages** (`v0.6.1`, `Go 1.26.0`, **100.0% statement coverage**) covering HTTP & Gin middleware, stdlib `net/http` parity, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
 
 ## Mandatory Grounding Before Generation (Fixed Analysis Order)
 
@@ -61,5 +61,5 @@ go test -race ./...
 - **Leaf Import & DAG Isolation Gate**: `scripts/check_leaf_imports.sh` verifies that all **29 Depth-0 pure internal leaf packages** have zero internal `github.com/abeta-dev/go-libs/*` production imports and all **35 minimal-footprint packages** remain free of `gin`, `pgx`, and `otel` dependencies in an isolated `go.mod` sandbox.
 - **Strict `N + 2` Deprecation Window Gate**: `scripts/check_deprecation.sh` enforces `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <Replacement> instead.` with at least a 2-minor-release (`N + 2`) deprecation window and blocks premature removal against previous release tags.
 - **Coverage Gate**: `scripts/check_coverage.sh` enforces `100.0%` statement coverage across all 41 packages and zero drift against `README.md` and `.github/badges/coverage.json`.
-- **Version Parity Gate**: All `@v` version references in `README.md`, `CONTRIBUTING.md`, and `docs/**/*.md` must match the latest release tag (`@v0.6.0`).
+- **Version Parity Gate**: All `@v` version references in `README.md`, `CONTRIBUTING.md`, and `docs/**/*.md` must match the latest release tag (`@v0.6.1`).
 - **Toolchain Gate**: Requires `Go 1.26.0` (`go.mod` directive `go 1.26.0`).
