@@ -36,7 +36,7 @@ Layer 4: Transport Adapters
 Layer 3: Cross-Cutting Middleware & HTTP Utilities
          ├── idempotency, pagination, rbac, rbaccontext
          ├── health, recovery, securityheaders, ratelimit, requestid, httputil
-         ├── compress (Brotli/Gzip + PrecompressedFileServer), etag, loopbackguard, sse
+         ├── compress (Brotli/Gzip + PrecompressedFileServer), etag, loopbackguard, sse, tenantguard
          ├── httpclient (resilient client composing rate limit, circuit breaker, retry)
          └── db (PostgreSQL pgxpool), sqlite (embedded WAL helper), validation, telemetry
               │
@@ -53,7 +53,7 @@ Layer 1: Low-Level Foundation & Primitives (Zero internal/external dependencies)
          ├── clock (Clock, RealClock, FakeClock mockable time abstraction)
          ├── metrics (Counter, Gauge, Histogram interfaces & noop fallbacks)
          ├── apperror (canonical application error codes)
-         ├── sliceutil, maputil, stringutil, timeutil, cryptoutil
+         ├── sliceutil, maputil, stringutil, piimask, timeutil, cryptoutil
          ├── env (typed OS environment parsing)
          └── logger (contextual slog wrapper with sampling and redaction)
 ```
@@ -99,7 +99,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 
 ---
 
-## 4. Master Module Directory (41 Packages)
+## 4. Master Module Directory (43 Packages)
 
 | Package | Layer | Primary Responsibility | Key Types / Constructors |
 |---|:---:|---|---|
@@ -115,7 +115,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `env` | 1 | Zero-dependency typed environment variable retrieval | `String`, `Int`, `Bool`, `MustString` |
 | `etag` | 3 | RFC 9110 ETag / `If-None-Match` (`304`) & version-gated JSON middleware | `Middleware`, `Compute`, `Match`, `WriteVersionedJSON`, `WithAppVersion`, `WithIgnoreJSONKeys` |
 | `fsm` | 2 | Declarative in-memory finite state machine with O(1) state transitions | `Machine`, `NewMachine`, `Transition`, `CanTransition`, `ValidateTransition` |
-| `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Telemetry`, `AuthMiddleware`, `RBAC`, `REDMetrics`, `ETag`, `LoopbackGuard`, `SSE` |
+| `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Telemetry`, `AuthMiddleware`, `RBAC`, `REDMetrics`, `ETag`, `EdgeCache`, `LoopbackGuard`, `SSE` |
 | `health` | 3 | Kubernetes-compliant liveness and readiness probes | `Handler`, `New`, `WithChecker` |
 | `httpclient` | 3 | Resilient composed HTTP client pipeline with circuit breaker, rate limit, and retry | `New`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker` |
 | `httpmw` | 4 | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite | `Chain`, `Use`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `SSE` |
@@ -127,6 +127,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `maputil` | 1 | Generic type-safe map transformations | `Merge`, `Filter` |
 | `metrics` | 1 | Framework-agnostic instrumentation interfaces | `Counter`, `Gauge`, `Histogram` |
 | `pagination` | 3 | Clamped offset and cursor pagination and SQL calculations | `Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor` |
+| `piimask` | 1 | Rune-safe person name/identifier masking and salted SHA-256 client IP digests for DPDP/GDPR audit trails | `MaskPersonName`, `MaskIdentifier`, `HashClientIP` |
 | `ratelimit` | 3 | In-memory and PostgreSQL IP rate limiting (TokenBucket, SlidingWindow) | `NewTokenBucket`, `NewSlidingWindow`, `NewPGRateLimiter` |
 | `rbac` | 3 | Multi-segment wildcard permission evaluator | `Match`, `HasPermission` |
 | `rbaccontext` | 3 | Context-bound permission attachment and verification | `WithPermissions`, `Can`, `CanAll` |
@@ -140,6 +141,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `sse` | 3 | First-class Server-Sent Events (`text/event-stream`) streaming helper | `Stream`, `Event`, `NewStream`, `Handler`, `WithHeartbeat` |
 | `stringutil` | 1 | Sensitive data masking, truncation, and secure random generators | `MaskEmail`, `MaskPhone`, `Truncate`, `RandomAlphanumeric`, `RandomSecureString` |
 | `telemetry` | 3 | OpenTelemetry provider initialization and span helpers | `InitProvider`, `NewTracerProvider`, `StartSpan` |
+| `tenantguard` | 3 | Zero-dependency `net/http` cross-tenant IDOR membership guard with fail-closed `400`/`403` enforcement | `RequireTenant`, `Config`, `MembershipChecker`, `WithTenantID`, `TenantIDFromContext` |
 | `timeutil` | 1 | UTC normalization and business day calculations | `NowIn`, `FormatIn`, `AddBusinessDays`, `StartOfDay`, `EndOfDay` |
 | `uuidutil` | 1 | Centralized RFC 4122 / RFC 9562 UUID v4 & v7 operations and validation | `New`, `NewString`, `NewV7`, `NewV7String`, `Parse`, `IsValid`, `Nil` |
 | `validation` | 3 | Format `validator/v10` errors into clean client JSON | `FormatErrors`, `FieldError` |
@@ -285,11 +287,11 @@ func main() {
 
 ## 8. AI Agent Skills & Context Routing (`AGENTS.md` + `skills/`)
 
-To prevent LLM context bloat across all 41 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
-- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 41-package router and truth-gate guide
+To prevent LLM context bloat across all 43 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
+- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 43-package router and truth-gate guide
 - [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus`), concurrency, and deterministic time
-- [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines, SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `sse`, HTTP client/utilities, idempotency, and pagination
+- [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines, SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `sse`, `tenantguard`, `ginmw.EdgeCache`, HTTP client/utilities, idempotency, and pagination
 - [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, JWKS, dynamic RBAC, bcrypt `cryptoutil`, `logger`, and `telemetry`
-- [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `env`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, and `uuidutil`
+- [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `env`, `sliceutil`, `maputil`, `stringutil`, `piimask`, `timeutil`, and `uuidutil`
 
 

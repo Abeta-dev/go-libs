@@ -1,14 +1,14 @@
-# End-to-End Execution Flows — `go-libs` (`v0.6.1`)
+# End-to-End Execution Flows — `go-libs` (`v0.7.0`)
 
 > **Step 3 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> **`docs/FLOWS.md`** -> `skills/*/SKILL.md` -> `docs/CODEGRAPH.md` -> targeted source reads only for verification).
 
-This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.6.1`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
+This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.7.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
 
 ---
 
 ## 1. Inbound HTTP / Gin & Stdlib `net/http` Middleware Pipeline
 
-Both [`ginmw`](../ginmw/README.md) (31 Gin helpers) and [`httpmw`](../httpmw/README.md) (zero-Gin, zero-`pgx`, zero-OTel stdlib `net/http` parity) enforce the same defense-in-depth ordering so identity, tracing, panic recovery, security headers, and rate limits execute in deterministic sequence:
+Both [`ginmw`](../ginmw/README.md) (including `EdgeCache`) and [`httpmw`](../httpmw/README.md) (zero-Gin, zero-`pgx`, zero-OTel stdlib `net/http` parity) enforce the same defense-in-depth ordering so identity, tracing, panic recovery, security headers, and rate limits execute in deterministic sequence:
 
 ```mermaid
 flowchart LR
@@ -20,10 +20,11 @@ flowchart LR
     Sec --> Loop["6. loopbackguard / CORS\n(Host + Sec-Fetch-Site + CSRF)"]
     Loop --> Comp["7. compress\n(Brotli/Gzip; SSE skipped)"]
     Comp --> ETag["8. etag\n(304 Not Modified / version-bust)"]
-    ETag --> Metrics["9. RED metrics\n(rate, errors, duration)"]
+    ETag --> Edge["8b. ginmw.EdgeCache\n(s-maxage / stale-while-revalidate)"]
+    Edge --> Metrics["9. RED metrics\n(rate, errors, duration)"]
     Metrics --> Limit["10. ratelimit + bodylimit\n(429 / 413)"]
     Limit --> Idem["11. idempotency\n(Idempotency-Key replay)"]
-    Idem --> Auth["12. jwks + rbac\n(JWT + tenant + permission)"]
+    Idem --> Auth["12. jwks + rbac + tenantguard\n(JWT + cross-tenant IDOR + permission)"]
     Auth --> Handler["Application Handler\n(JSON / SSE / Precompressed SPA)"]
 ```
 
@@ -32,6 +33,7 @@ flowchart LR
 - **`securityheaders` & `loopbackguard` before `compress` & handlers**: Local desktop/edge BFFs disable HSTS with `securityheaders.WithDisableHSTS()` and set `securityheaders.WithCacheControl("private, no-cache")` when pairing with `etag`.
 - **`compress` excludes `text/event-stream`**: Streaming SSE responses bypass dynamic compression buffering automatically so tokens flush immediately.
 - **`etag` hashes canonical JSON**: Configured JSON keys (e.g., `cached_at_iso`, `generated_at_iso`) are excluded before hashing; `X-Client-App-Version` mismatch auto-busts `If-None-Match` and returns `200 OK` with fresh `X-App-Version` and `X-Page-Version`.
+- **`ginmw.EdgeCache` & `tenantguard` & `piimask`**: Use `ginmw.EdgeCache` / `EdgeCacheWithConfig` for CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`) with non-destructive `Vary` merging and `no-store` clamping; enforce cross-tenant membership on `net/http` routes with `tenantguard.RequireTenant` (fail-closed `400`/`403`); mask person names/identifiers and salt-hash client IPs in audit/consent logs using `piimask.MaskPersonName`, `piimask.MaskIdentifier`, and `piimask.HashClientIP`.
 
 ---
 

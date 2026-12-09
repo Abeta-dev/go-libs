@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
 ### Added
 - `tenantguard`: Added `RequireTenant`, `Config`, `MembershipChecker`, `WithTenantID`, `TenantIDFromContext`, and `DefaultHeaderName` for zero-dependency `net/http` cross-tenant IDOR protection.
 - `ginmw`: Added `EdgeCache`, `EdgeCacheWithConfig`, and `EdgeCacheConfig` for shared edge/CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), `Pragma` removal, non-destructive `Vary` merging, and `no-store` clamping.
 - `piimask`: Added `MaskPersonName`, `MaskIdentifier`, and `HashClientIP` for rune-safe PII masking and deterministic salted SHA-256 client IP digests for DPDP/GDPR consent and audit receipts.
+
+### Changed
+- **Dependency & Workflow Maintenance**: Updated pinned Go dependencies (`github.com/gin-gonic/gin`, `github.com/jackc/pgx/v5`, `golang.org/x/crypto`) and SHA-pinned GitHub Actions across all workflows, and hardened `module-agent-review.yml` to dismiss stale `CHANGES_REQUESTED` reviews before approving.
+
+### Documentation
+- **Release `v0.7.0` Grounding & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 43 packages (788 exported `file:line` AST symbol coordinates), updated `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `README.md`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, and `/impeccable`-audited `docs/index.html` (43 packages, 31 Depth-0 pure leaves, 37 minimal-footprint leaves).
 
 ## [0.6.1] - 2026-11-29
 
