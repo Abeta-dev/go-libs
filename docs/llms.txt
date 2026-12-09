@@ -1,8 +1,8 @@
 # go-libs (github.com/abeta-dev/go-libs@v0.6.1)
 
-> 41 focused, production-hardened Go packages (Go 1.26.0, 100.0% statement coverage) covering HTTP/Gin & zero-Gin stdlib `httpmw` middleware, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
+> 42 focused, production-hardened Go packages (Go 1.26.0, 100.0% statement coverage) covering HTTP/Gin & zero-Gin stdlib `httpmw` middleware, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
 
-`go-libs` uses a single-module Bill of Materials (BOM) architecture (`github.com/abeta-dev/go-libs@v0.6.1`) with zero business domain logic. Every package is independently importable; 29 Depth-0 pure internal leaf packages have zero internal `go-libs` imports, and 35 minimal-footprint leaf packages (`apperror`, `async`, `bodylimit`, `cache`, `circuitbreaker`, `clock`, `compress`, `cryptoutil`, `env`, `etag`, `fsm`, `health`, `httpmw`, `httputil`, `jwks`, `logger`, `loopbackguard`, `maputil`, `metrics`, `pagination`, `ratelimit`, `rbac`, `rbaccontext`, `requestid`, `retry`, `securityheaders`, `shutdown`, `sliceutil`, `sqlite`, `sse`, `stringutil`, `timeutil`, `uuidutil`, `validation`, `workerpool`) never pull heavy third-party frameworks (`gin`, `pgx`, or `opentelemetry`) into downstream consumer binaries.
+`go-libs` uses a single-module Bill of Materials (BOM) architecture (`github.com/abeta-dev/go-libs@v0.6.1`) with zero business domain logic. Every package is independently importable; 30 Depth-0 pure internal leaf packages have zero internal `go-libs` imports, and 36 minimal-footprint leaf packages (`apperror`, `async`, `bodylimit`, `cache`, `circuitbreaker`, `clock`, `compress`, `cryptoutil`, `env`, `etag`, `fsm`, `health`, `httpmw`, `httputil`, `jwks`, `logger`, `loopbackguard`, `maputil`, `metrics`, `pagination`, `piimask`, `ratelimit`, `rbac`, `rbaccontext`, `requestid`, `retry`, `securityheaders`, `shutdown`, `sliceutil`, `sqlite`, `sse`, `stringutil`, `timeutil`, `uuidutil`, `validation`, `workerpool`) never pull heavy third-party frameworks (`gin`, `pgx`, or `opentelemetry`) into downstream consumer binaries.
 
 ## Quick Installation
 
@@ -34,9 +34,9 @@ npx skills add abeta-dev/go-libs
 - `skills/go-libs-resilience/SKILL.md`: `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics`.
 - `skills/go-libs-http-gin/SKILL.md`: `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `validation`.
 - `skills/go-libs-data-security/SKILL.md`: `db`, `sqlite`, `rbac`, `rbaccontext`, `jwks`, `cryptoutil`, `telemetry`, `logger`.
-- `skills/go-libs-foundation/SKILL.md`: `apperror`, `env`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil`.
+- `skills/go-libs-foundation/SKILL.md`: `apperror`, `env`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil`.
 
-## 41-Package Catalog & Primary Exported APIs
+## 42-Package Catalog & Primary Exported APIs
 
 ### 1. Resilience, Concurrency & Runtime Infrastructure (10 Packages)
 
@@ -129,6 +129,8 @@ npx skills add abeta-dev/go-libs
   - Exports: `maputil.Merge`, `maputil.Filter`.
 - `github.com/abeta-dev/go-libs/stringutil` (`@v0.6.1`): Sensitive PII masking (`MaskEmail`, `MaskPhone`), safe truncation, and CSPRNG string generation.
   - Exports: `stringutil.OrDefault`, `stringutil.MaskEmail`, `stringutil.MaskPhone`, `stringutil.TrimAndLower`, `stringutil.Truncate`, `stringutil.RandomAlphanumeric`, `stringutil.RandomSecureString`, `stringutil.RandomStringFromReader`.
+- `github.com/abeta-dev/go-libs/piimask` (`@v0.6.1`): Rune-safe PII masking (`MaskPersonName`, `MaskIdentifier`) and salted SHA-256 client IP digests (`HashClientIP`) for DPDP/GDPR consent and audit receipts.
+  - Exports: `piimask.MaskPersonName`, `piimask.MaskIdentifier`, `piimask.HashClientIP`.
 - `github.com/abeta-dev/go-libs/timeutil` (`@v0.6.1`): Parametric timezone conversion, day boundary helpers, and business day arithmetic.
   - Exports: `timeutil.NowIn`, `timeutil.FormatIn`, `timeutil.StartOfDay`, `timeutil.EndOfDay`, `timeutil.AddBusinessDays`, `timeutil.BusinessDays`.
 

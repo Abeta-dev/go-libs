@@ -1,6 +1,6 @@
 # go-libs · latest published v0.6.1
 
-Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 41 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
+Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 42 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/abeta-dev/go-libs.svg)](https://pkg.go.dev/github.com/abeta-dev/go-libs)
 [![Docs Portal](https://img.shields.io/badge/docs-abeta--dev.github.io%2Fgo--libs-00ADD8?logo=read-the-docs&logoColor=white)](https://abeta-dev.github.io/go-libs/)
@@ -274,6 +274,7 @@ helm upgrade --install microservice ./deploy/helm/microservice
 | `env` | `/env` | `String`, `Int`, `Bool`, `Duration`, `MustString`, `MustInt` — zero-dependency typed OS environment parsers |
 | `logger` | `/logger` | `Default()`, `FromContext(ctx)`, `WithContext(ctx, l)`, `WithField`, `WithFields` — context-aware structured `slog` |
 | `stringutil` | `/stringutil` | `OrDefault`, `MaskEmail`, `MaskPhone`, `TrimAndLower`, `Truncate`, `RandomStringFromReader` — safe string operations |
+| `piimask` | `/piimask` | `MaskPersonName`, `MaskIdentifier`, `HashClientIP` — rune-safe PII masking and salted SHA-256 IP digests for DPDP/GDPR audit logs |
 | `timeutil` | `/timeutil` | `NowIn(loc)`, `FormatIn`, `StartOfDay`, `EndOfDay`, `AddBusinessDays` — parametric time helpers |
 | `cryptoutil` | `/cryptoutil` | `GenerateTempPassword(n)`, `HashPassword(pwd)`, `ComparePassword(hash, pwd)` — secure credential helpers backed by `crypto/rand` (CSPRNG) and `golang.org/x/crypto/bcrypt` (OWASP cost factor 12) |
 | `uuidutil` | `/uuidutil` | `New`, `NewString`, `NewV7`, `NewV7String`, `Parse`, `ParsePtr`, `MustParse`, `IsValid`, `IsNil` — centralized RFC 4122 / RFC 9562 UUID v4 & v7 operations |
@@ -364,7 +365,7 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 
 ## 📊 Verified Statement Coverage Status
 
-Coverage across all 41 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
+Coverage across all 42 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
 
 > **Overall Repository Statement Coverage: 100.0%** (Zero data races across `-race`)
 > **Core Middleware Gate (`ginmw`): 100.0%**
@@ -396,6 +397,7 @@ Coverage across all 41 packages in `go-libs` is measured using Go's official sta
 | `maputil` | Generic type-safe map operations | **100.0%** |
 | `metrics` | Framework-agnostic Counter, Gauge, Histogram interfaces | *N/A (Pure Interfaces)* |
 | `pagination` | Offset-based request query parser and generic slice pagination | **100.0%** |
+| `piimask` | Rune-safe PII masking and salted client IP digests for DPDP/GDPR logs | **100.0%** |
 | `ratelimit` | IP rate limiters (TokenBucket, SlidingWindow) with CIDR proxy parsing | **100.0%** |
 | `rbac` | Role-Based Access Control logic engine | **100.0%** |
 | `rbaccontext` | Context-based permission lookup helpers | **100.0%** |
@@ -447,7 +449,7 @@ docker compose -f deploy/docker-compose.observability.yml up --build
 | **`go-libs-resilience`** | [`skills/go-libs-resilience/SKILL.md`](skills/go-libs-resilience/SKILL.md) | `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics` |
 | **`go-libs-http-gin`** | [`skills/go-libs-http-gin/SKILL.md`](skills/go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `validation` |
 | **`go-libs-data-security`** | [`skills/go-libs-data-security/SKILL.md`](skills/go-libs-data-security/SKILL.md) | `db`, `sqlite`, `rbac`, `rbaccontext`, `jwks`, `cryptoutil`, `telemetry`, `logger` |
-| **`go-libs-foundation`** | [`skills/go-libs-foundation/SKILL.md`](skills/go-libs-foundation/SKILL.md) | `apperror`, `env`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil` |
+| **`go-libs-foundation`** | [`skills/go-libs-foundation/SKILL.md`](skills/go-libs-foundation/SKILL.md) | `apperror`, `env`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil` |
 
 Machine-readable LLM context is also published at **[`llms.txt`](llms.txt)** (and served live at [`https://abeta-dev.github.io/go-libs/llms.txt`](https://abeta-dev.github.io/go-libs/llms.txt)).
 

@@ -24,6 +24,7 @@
     "maputil",
     "metrics",
     "pagination",
+    "piimask",
     "ratelimit",
     "rbac",
     "rbaccontext",
@@ -53,6 +54,7 @@
         "sliceutil/",
         "maputil/",
         "stringutil/",
+        "piimask/",
         "timeutil/",
         "uuidutil/"
       ],
@@ -62,6 +64,7 @@
         "sliceutil",
         "maputil",
         "stringutil",
+        "piimask",
         "timeutil",
         "uuidutil"
       ],

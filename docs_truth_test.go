@@ -35,6 +35,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			document:    "README.md",
 			exports:     []string{"NewMemoryStore", "NewPGStore", "Store"},
 		},
+		{
+			packageName: "piimask",
+			document:    "README.md",
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP"},
+		},
+		{
+			packageName: "piimask",
+			document:    "piimask/README.md",
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP"},
+		},
 	} {
 		assertion := assertion
 		t.Run(assertion.packageName, func(t *testing.T) {
