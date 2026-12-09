@@ -110,7 +110,9 @@ router.Use(ginmw.Compress(compress.Config{
 }))
 ```
 
-### Request ID, CORS, Security, Logging
+### Request ID, CORS, Security, Edge Caching & Logging
+
+Use `EdgeCache` or `EdgeCacheWithConfig` (with `EdgeCacheConfig`) on public cacheable routes to set `s-maxage` / `stale-while-revalidate` headers, remove `Pragma`, and append `Vary` tokens without clobbering existing headers.
 
 ```go
 // X-Request-ID: injects if missing, propagates from upstream if present
@@ -124,6 +126,14 @@ router.Use(ginmw.CORS([]string{
 
 // OWASP security headers: CSP, HSTS, X-Frame-Options, X-Content-Type
 router.Use(ginmw.SecurityHeaders("core-api"))
+
+// Edge/CDN cache headers: public, s-maxage=N, stale-while-revalidate=2N
+router.GET("/public/catalog", ginmw.EdgeCache(60), catalogHandler)
+router.GET("/public/custom", ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{
+    MaxAge:               120,
+    StaleWhileRevalidate: 30,
+    Vary:                 []string{"Accept-Encoding", "Origin"},
+}), customHandler)
 
 // Access log: method, path, status, latency
 router.Use(ginmw.Logger())
