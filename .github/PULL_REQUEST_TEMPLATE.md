@@ -20,10 +20,11 @@
 
 ## Mandatory Quality & Security Gates
 - [ ] `./scripts/check_secrets.sh` passed with **0 leaked credentials or verified TruffleHog findings**.
-- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 36-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
-- [ ] `./scripts/check_leaf_imports.sh` passed (all 21 leaf packages remain free of `gin`, `pgx`, or `otel` dependencies).
-- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 36 packages and zero badge drift.
+- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 43-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
+- [ ] `./scripts/check_leaf_imports.sh` passed (all 31 Depth-0 pure leaves and 37 minimal-footprint leaf packages remain isolated).
+- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 43 packages and zero badge drift.
 - [ ] `go test -race ./...` and `(cd examples/microservice && go test -race -cover ./...)` passed with **0 data races** and **100.0% coverage**.
 - [ ] `golangci-lint run ./...` passed with **0 issues**.
-- [ ] **Documentation & AI Context Sync**: Updated `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/llms.txt` (`llms.txt`), `AGENTS.md`, and `skills/*/SKILL.md` where applicable.
+- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 43-package count sync, and 0 hardcoded local paths).
+- [ ] **Documentation & AI Context Sync**: Updated `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/llms.txt` (`llms.txt`), `docs/CODEGRAPH.md`, `docs/FLOWS.md`, `AGENTS.md`, and `skills/*/SKILL.md` where applicable.
 - [ ] **Public API Contract**: Added Godoc comments and testable `Example*()` functions for all newly exported symbols.

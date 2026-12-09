@@ -50,6 +50,7 @@ Before committing or opening a PR in this repository, always run:
 ```bash
 ./scripts/check_secrets.sh
 ./scripts/check_version.sh
+./scripts/check_docs_guardrails.sh
 ./scripts/check_leaf_imports.sh
 ./scripts/check_deprecation.sh
 ./scripts/check_coverage.sh
@@ -61,5 +62,6 @@ go test -race ./...
 - **Leaf Import & DAG Isolation Gate**: `scripts/check_leaf_imports.sh` verifies that all **31 Depth-0 pure internal leaf packages** have zero internal `github.com/abeta-dev/go-libs/*` production imports and all **37 minimal-footprint packages** remain free of `gin`, `pgx`, and `otel` dependencies in an isolated `go.mod` sandbox.
 - **Strict `N + 2` Deprecation Window Gate**: `scripts/check_deprecation.sh` enforces `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <Replacement> instead.` with at least a 2-minor-release (`N + 2`) deprecation window and blocks premature removal against previous release tags.
 - **Coverage Gate**: `scripts/check_coverage.sh` enforces `100.0%` statement coverage across all 43 packages and zero drift against `README.md` and `.github/badges/coverage.json`.
+- **PR Docs, `llms.txt`, CodeGraph & Path-Agnostic Guardrails (`./scripts/check_docs_guardrails.sh`)**: Automatically invoked by `check_version.sh` on every PR to enforce byte-for-byte `llms.txt` ↔ `docs/llms.txt` parity, `vX.Y.Z` lock-step across all canonical docs/skills/portal, live 43-package inventory & `docs/CODEGRAPH.md` completeness, and zero hardcoded local or home-directory paths across all tracked files.
 - **Version Parity Gate**: All `@v` version references in `README.md`, `CONTRIBUTING.md`, and `docs/**/*.md` must match the latest release tag (`@v0.7.0`).
 - **Toolchain Gate**: Requires `Go 1.26.0` (`go.mod` directive `go 1.26.0`).

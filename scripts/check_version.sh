@@ -282,6 +282,10 @@ if [ -x "$(dirname "${BASH_SOURCE[0]}")/check_deprecation.sh" ]; then
   "$(dirname "${BASH_SOURCE[0]}")/check_deprecation.sh"
 fi
 
+if [ -x "$(dirname "${BASH_SOURCE[0]}")/check_docs_guardrails.sh" ]; then
+  "$(dirname "${BASH_SOURCE[0]}")/check_docs_guardrails.sh"
+fi
+
 if [ -x "$(dirname "${BASH_SOURCE[0]}")/check_secrets.sh" ]; then
   "$(dirname "${BASH_SOURCE[0]}")/check_secrets.sh"
 fi
