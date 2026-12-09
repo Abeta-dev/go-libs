@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-10
+
+### Changed
+- **Automated PR Docs, `llms.txt`, CodeGraph & Path-Agnostic Guardrails**: Added Bash 3.2-compatible `scripts/check_docs_guardrails.sh` (invoked automatically by `scripts/check_version.sh` in CI, Module Code-Owner Agent Review, and Release workflows) enforcing byte-for-byte `llms.txt` ↔ `docs/llms.txt` parity, `vX.Y.Z` doc lock-step, live 43-package inventory & `docs/CODEGRAPH.md` completeness, portal grounding links, and zero hardcoded local paths across all tracked files.
+
+### Documentation
+- **Ecosystem & Governance Sync**: Synchronized `CONTRIBUTING.md`, `.github/module-agents.json`, `.github/PULL_REQUEST_TEMPLATE.md`, `AGENTS.md`, `README.md`, `docs/FLOWS.md`, `docs/CODEGRAPH.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, and `skills/*/SKILL.md` to `v0.7.1`.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added
