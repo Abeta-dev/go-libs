@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `tenantguard`: Added `RequireTenant`, `Config`, `MembershipChecker`, `WithTenantID`, `TenantIDFromContext`, and `DefaultHeaderName` for zero-dependency `net/http` cross-tenant IDOR protection.
 - `ginmw`: Added `EdgeCache`, `EdgeCacheWithConfig`, and `EdgeCacheConfig` for shared edge/CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), `Pragma` removal, non-destructive `Vary` merging, and `no-store` clamping.
 - `piimask`: Added `MaskPersonName`, `MaskIdentifier`, and `HashClientIP` for rune-safe PII masking and deterministic salted SHA-256 client IP digests for DPDP/GDPR consent and audit receipts.
 

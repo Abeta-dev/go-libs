@@ -28,7 +28,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
-### Complete Inventory (42 Packages: 28 Stable, 14 Early, 0 Deprecated)
+### Complete Inventory (43 Packages: 28 Stable, 15 Early, 0 Deprecated)
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
@@ -74,6 +74,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `sqlite` | **Early** | 100.0% | Driver-agnostic embedded SQLite WAL helper (`busy_timeout`, `BEGIN IMMEDIATE`, `user_version` migrations, `VACUUM INTO` backup). |
 | `sse` | **Early** | 100.0% | First-class Server-Sent Events (`text/event-stream`) streaming helper with heartbeats and `Last-Event-ID`. |
 | `piimask` | **Early** | 100.0% | Rune-safe person name and identifier masking plus salted SHA-256 client IP digests for DPDP/GDPR audit trails. |
+| `tenantguard` | **Early** | 100.0% | Zero-dependency `net/http` cross-tenant IDOR membership guard with fail-closed `400`/`403` enforcement. |
 
 ---
 

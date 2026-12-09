@@ -1,6 +1,6 @@
 # go-libs · latest published v0.6.1
 
-Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 42 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
+Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 43 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/abeta-dev/go-libs.svg)](https://pkg.go.dev/github.com/abeta-dev/go-libs)
 [![Docs Portal](https://img.shields.io/badge/docs-abeta--dev.github.io%2Fgo--libs-00ADD8?logo=read-the-docs&logoColor=white)](https://abeta-dev.github.io/go-libs/)
@@ -296,6 +296,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | `loopbackguard` | `/loopbackguard` | `ValidateLoopbackAddr`, `New(opts...)`, `Guard.Middleware`, `GenerateCSRFToken` — loopback DNS-rebinding `Host` allowlist, `Sec-Fetch-Site` / `Origin` Same-Origin guard, and constant-time per-boot CSRF protection |
 | `sse` | `/sse` | `NewStream`, `Handler`, `Event`, `WithHeartbeat`, `WithRetry` — first-class Server-Sent Events (`text/event-stream`) streaming with keepalives, `Last-Event-ID`, and context cancellation |
 | `httpmw` | `/httpmw` | `Chain`, `Use`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `LoopbackGuard`, `SSE` — zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite |
+| `tenantguard` | `/tenantguard` | `RequireTenant`, `Config`, `MembershipChecker`, `WithTenantID`, `TenantIDFromContext` — zero-dependency `net/http` cross-tenant IDOR guard verifying `X-Tenant-ID` membership |
 | `requestid` | `/requestid` | `Middleware`, `FromContext(ctx)`, `Header` constant — W3C correlation ID propagation |
 | `recovery` | `/recovery` | `Middleware(opts...)` — JSON panic recovery with structured `slog` output |
 | `httputil` | `/httputil` | `OK`, `Created`, `NoContent`, `Error`, `ErrorFromDomain`, `ValidationError` — standardized responses |
@@ -366,7 +367,7 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 
 ## 📊 Verified Statement Coverage Status
 
-Coverage across all 42 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
+Coverage across all 43 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
 
 > **Overall Repository Statement Coverage: 100.0%** (Zero data races across `-race`)
 > **Core Middleware Gate (`ginmw`): 100.0%**
@@ -412,6 +413,7 @@ Coverage across all 42 packages in `go-libs` is measured using Go's official sta
 | `sse` | First-class Server-Sent Events (`text/event-stream`) streaming helper with heartbeats & `Last-Event-ID` | **100.0%** |
 | `stringutil` | Sensitive info masking and text helpers | **100.0%** |
 | `telemetry` | OpenTelemetry distributed tracing wrapper | **100.0%** |
+| `tenantguard` | Zero-dependency `net/http` cross-tenant IDOR membership guard | **100.0%** |
 | `timeutil` | Parametric time arithmetic, RFC parsing, business days, and timezone utilities | **100.0%** |
 | `uuidutil` | Centralized RFC 4122 UUID operations and validation | **100.0%** |
 | `validation` | Declarative validation error formatter | **100.0%** |
@@ -448,7 +450,7 @@ docker compose -f deploy/docker-compose.observability.yml up --build
 | :--- | :--- | :--- |
 | **`go-libs` (Umbrella)** | [`skills/go-libs/SKILL.md`](skills/go-libs/SKILL.md) | Full 41-package catalog router, architectural invariants, and truth gates |
 | **`go-libs-resilience`** | [`skills/go-libs-resilience/SKILL.md`](skills/go-libs-resilience/SKILL.md) | `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics` |
-| **`go-libs-http-gin`** | [`skills/go-libs-http-gin/SKILL.md`](skills/go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `validation` |
+| **`go-libs-http-gin`** | [`skills/go-libs-http-gin/SKILL.md`](skills/go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `validation` |
 | **`go-libs-data-security`** | [`skills/go-libs-data-security/SKILL.md`](skills/go-libs-data-security/SKILL.md) | `db`, `sqlite`, `rbac`, `rbaccontext`, `jwks`, `cryptoutil`, `telemetry`, `logger` |
 | **`go-libs-foundation`** | [`skills/go-libs-foundation/SKILL.md`](skills/go-libs-foundation/SKILL.md) | `apperror`, `env`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil` |
 

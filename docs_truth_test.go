@@ -55,6 +55,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			document:    "ginmw/README.md",
 			exports:     []string{"EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig"},
 		},
+		{
+			packageName: "tenantguard",
+			document:    "README.md",
+			exports:     []string{"RequireTenant", "Config", "MembershipChecker", "WithTenantID", "TenantIDFromContext"},
+		},
+		{
+			packageName: "tenantguard",
+			document:    "tenantguard/README.md",
+			exports:     []string{"RequireTenant", "Config", "MembershipChecker", "WithTenantID", "TenantIDFromContext"},
+		},
 	} {
 		assertion := assertion
 		t.Run(assertion.packageName, func(t *testing.T) {

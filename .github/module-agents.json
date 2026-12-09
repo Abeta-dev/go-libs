@@ -36,6 +36,7 @@
     "sqlite",
     "sse",
     "stringutil",
+    "tenantguard",
     "timeutil",
     "uuidutil",
     "validation",
@@ -134,6 +135,7 @@
         "securityheaders/",
         "sse/",
         "bodylimit/",
+        "tenantguard/",
         "validation/"
       ],
       "packages": [
@@ -152,6 +154,7 @@
         "securityheaders",
         "sse",
         "bodylimit",
+        "tenantguard",
         "validation"
       ],
       "rules": [

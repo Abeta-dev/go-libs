@@ -1,8 +1,8 @@
 # go-libs (github.com/abeta-dev/go-libs@v0.6.1)
 
-> 42 focused, production-hardened Go packages (Go 1.26.0, 100.0% statement coverage) covering HTTP/Gin & zero-Gin stdlib `httpmw` middleware, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
+> 43 focused, production-hardened Go packages (Go 1.26.0, 100.0% statement coverage) covering HTTP/Gin & zero-Gin stdlib `httpmw` middleware, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
 
-`go-libs` uses a single-module Bill of Materials (BOM) architecture (`github.com/abeta-dev/go-libs@v0.6.1`) with zero business domain logic. Every package is independently importable; 30 Depth-0 pure internal leaf packages have zero internal `go-libs` imports, and 36 minimal-footprint leaf packages (`apperror`, `async`, `bodylimit`, `cache`, `circuitbreaker`, `clock`, `compress`, `cryptoutil`, `env`, `etag`, `fsm`, `health`, `httpmw`, `httputil`, `jwks`, `logger`, `loopbackguard`, `maputil`, `metrics`, `pagination`, `piimask`, `ratelimit`, `rbac`, `rbaccontext`, `requestid`, `retry`, `securityheaders`, `shutdown`, `sliceutil`, `sqlite`, `sse`, `stringutil`, `timeutil`, `uuidutil`, `validation`, `workerpool`) never pull heavy third-party frameworks (`gin`, `pgx`, or `opentelemetry`) into downstream consumer binaries.
+`go-libs` uses a single-module Bill of Materials (BOM) architecture (`github.com/abeta-dev/go-libs@v0.6.1`) with zero business domain logic. Every package is independently importable; 31 Depth-0 pure internal leaf packages have zero internal `go-libs` imports, and 37 minimal-footprint leaf packages (`apperror`, `async`, `bodylimit`, `cache`, `circuitbreaker`, `clock`, `compress`, `cryptoutil`, `env`, `etag`, `fsm`, `health`, `httpmw`, `httputil`, `jwks`, `logger`, `loopbackguard`, `maputil`, `metrics`, `pagination`, `piimask`, `ratelimit`, `rbac`, `rbaccontext`, `requestid`, `retry`, `securityheaders`, `shutdown`, `sliceutil`, `sqlite`, `sse`, `stringutil`, `tenantguard`, `timeutil`, `uuidutil`, `validation`, `workerpool`) never pull heavy third-party frameworks (`gin`, `pgx`, or `opentelemetry`) into downstream consumer binaries.
 
 ## Quick Installation
 
@@ -32,11 +32,11 @@ npx skills add abeta-dev/go-libs
 
 - `skills/go-libs/SKILL.md`: Umbrella router across all 41 packages and repository verification gates.
 - `skills/go-libs-resilience/SKILL.md`: `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics`.
-- `skills/go-libs-http-gin/SKILL.md`: `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `validation`.
+- `skills/go-libs-http-gin/SKILL.md`: `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `validation`.
 - `skills/go-libs-data-security/SKILL.md`: `db`, `sqlite`, `rbac`, `rbaccontext`, `jwks`, `cryptoutil`, `telemetry`, `logger`.
 - `skills/go-libs-foundation/SKILL.md`: `apperror`, `env`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil`.
 
-## 42-Package Catalog & Primary Exported APIs
+## 43-Package Catalog & Primary Exported APIs
 
 ### 1. Resilience, Concurrency & Runtime Infrastructure (10 Packages)
 
@@ -95,6 +95,8 @@ npx skills add abeta-dev/go-libs
   - Exports: `bodylimit.New`, `bodylimit.MB`, `bodylimit.KB`, `bodylimit.String`.
 - `github.com/abeta-dev/go-libs/validation` (`@v0.6.1`): Human-readable `go-playground/validator/v10` struct validation error formatter.
   - Exports: `validation.FormatErrors`, `validation.FieldError`.
+- `github.com/abeta-dev/go-libs/tenantguard` (`@v0.6.1`): Zero-dependency `net/http` cross-tenant IDOR guard verifying tenant header membership with fail-closed `400`/`403` enforcement and context propagation.
+  - Exports: `tenantguard.RequireTenant`, `tenantguard.Config`, `tenantguard.MembershipChecker`, `tenantguard.WithTenantID`, `tenantguard.TenantIDFromContext`, `tenantguard.DefaultHeaderName`.
 
 ### 3. Data Access, Security, RBAC & Observability (8 Packages)
 
