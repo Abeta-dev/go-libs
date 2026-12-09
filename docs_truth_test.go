@@ -45,6 +45,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			document:    "piimask/README.md",
 			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP"},
 		},
+		{
+			packageName: "ginmw",
+			document:    "README.md",
+			exports:     []string{"EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig"},
+		},
+		{
+			packageName: "ginmw",
+			document:    "ginmw/README.md",
+			exports:     []string{"EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig"},
+		},
 	} {
 		assertion := assertion
 		t.Run(assertion.packageName, func(t *testing.T) {

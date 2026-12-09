@@ -329,7 +329,7 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 
 | Package | Import suffix | Key exports & Description |
 |---|---|---|
-| `ginmw` | `/ginmw` | `AuthMiddleware`, `GenerateToken`, `GetClaims`, `Compress`, `RateLimit`, `Recovery`, `RequestID`, `SecurityHeaders`, `Idempotency`, `Logger`, `RequireTenant`, `RespondSuccess`, `RespondError`, `REDMetrics` — unified Gin web framework middleware suite |
+| `ginmw` | `/ginmw` | `AuthMiddleware`, `GenerateToken`, `GetClaims`, `Compress`, `EdgeCache`, `EdgeCacheWithConfig`, `RateLimit`, `Recovery`, `RequestID`, `SecurityHeaders`, `Idempotency`, `Logger`, `RequireTenant`, `RespondSuccess`, `RespondError`, `REDMetrics` — unified Gin web framework middleware suite |
 
 | Function | Purpose |
 |---|---|
@@ -348,6 +348,7 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 | `ginmw.Compress(cfg...)` | SSE-safe RFC 9110 Brotli (`br`) & Gzip (`gzip`) response compression and request decompression |
 | `ginmw.PrecompressedFileServer(dir, opts...)` | Precompressed `.br` / `.gz` static & SPA file server with optional CSRF `<meta>` injection (`PrecompressedFS` for `fs.FS`) |
 | `ginmw.ETag(opts...)` | Version-gated `ETag` / `304 Not Modified` middleware (`WriteVersionedJSON` for direct handlers) |
+| `ginmw.EdgeCache(maxAgeSeconds)` | Shared edge/CDN caching (`s-maxage`, `stale-while-revalidate=2N`, `Vary` append; `EdgeCacheWithConfig` with `EdgeCacheConfig`) |
 | `ginmw.SecurityHeaders(name)` | OWASP defensive headers (`SecurityHeadersWithOptions` supports `WithDisableHSTS` / `WithCacheControl`) |
 | `ginmw.LoopbackGuard(g)` | Local-first DNS-rebinding, Same-Origin, and per-boot CSRF guard (`NewLoopbackGuard`) |
 | `ginmw.SSE(fn, opts...)` | First-class Server-Sent Events (`text/event-stream`) Gin handler adapter |
