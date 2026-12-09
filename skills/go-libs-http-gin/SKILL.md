@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, stdlib httpmw, SSE, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.7.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
+description: HTTP server/client, stdlib httpmw, SSE, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.7.1 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.7.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.7.1` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`

@@ -1,6 +1,6 @@
 # AGENTS.md — `go-libs` (`github.com/abeta-dev/go-libs`)
 
-This repository provides **43 focused, production-hardened Go packages** (`v0.7.0`, `Go 1.26.0`, **100.0% statement coverage**) covering HTTP & Gin middleware, stdlib `net/http` parity, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
+This repository provides **43 focused, production-hardened Go packages** (`v0.7.1`, `Go 1.26.0`, **100.0% statement coverage**) covering HTTP & Gin middleware, stdlib `net/http` parity, SSE streaming, ETag/version-gated caching, loopback CSRF guards, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
 
 ## Mandatory Grounding Before Generation (Fixed Analysis Order)
 
@@ -63,5 +63,5 @@ go test -race ./...
 - **Strict `N + 2` Deprecation Window Gate**: `scripts/check_deprecation.sh` enforces `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <Replacement> instead.` with at least a 2-minor-release (`N + 2`) deprecation window and blocks premature removal against previous release tags.
 - **Coverage Gate**: `scripts/check_coverage.sh` enforces `100.0%` statement coverage across all 43 packages and zero drift against `README.md` and `.github/badges/coverage.json`.
 - **PR Docs, `llms.txt`, CodeGraph & Path-Agnostic Guardrails (`./scripts/check_docs_guardrails.sh`)**: Automatically invoked by `check_version.sh` on every PR to enforce byte-for-byte `llms.txt` ↔ `docs/llms.txt` parity, `vX.Y.Z` lock-step across all canonical docs/skills/portal, live 43-package inventory & `docs/CODEGRAPH.md` completeness, and zero hardcoded local or home-directory paths across all tracked files.
-- **Version Parity Gate**: All `@v` version references in `README.md`, `CONTRIBUTING.md`, and `docs/**/*.md` must match the latest release tag (`@v0.7.0`).
+- **Version Parity Gate**: All `@v` version references in `README.md`, `CONTRIBUTING.md`, and `docs/**/*.md` must match the latest release tag (`@v0.7.1`).
 - **Toolchain Gate**: Requires `Go 1.26.0` (`go.mod` directive `go 1.26.0`).
