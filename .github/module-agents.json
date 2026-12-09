@@ -233,7 +233,7 @@
       "packages": [],
       "rules": [
         "Bash 3.2 compatibility across all scripts/*.sh (scripts/test_shell_compatibility.sh)",
-        "41-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
+        "43-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
         "SHA-pinned GitHub Actions with explicit least-privilege permissions and Node 24 opt-in",
         "Companion agent skills synchronized with repository APIs and verification gates"
       ]
