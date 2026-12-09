@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, stdlib httpmw, SSE, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.6.1 (ginmw, httpmw, compress, etag, loopbackguard, sse, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
+description: HTTP server/client, stdlib httpmw, SSE, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.7.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.6.1` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.7.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -21,6 +21,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/recovery`
 - `github.com/abeta-dev/go-libs/securityheaders`
 - `github.com/abeta-dev/go-libs/bodylimit`
+- `github.com/abeta-dev/go-libs/tenantguard`
 - `github.com/abeta-dev/go-libs/validation`
 
 ## 1. Canonical Gin Middleware Topology (`ginmw`)
@@ -59,6 +60,8 @@ r.Use(
 - Use `etag.Middleware` / `ginmw.ETag` (or `etag.WriteVersionedJSON`) with `etag.WithAppVersion(v)`, `etag.WithIgnoreJSONKeys("cached_at_iso", "generated_at_iso")`, and `etag.WithCacheControl("private, no-cache")` for `304 Not Modified` caching and `X-Client-App-Version` auto-bust.
 - For local-first desktop BFFs (`http://127.0.0.1`), combine `securityheaders.New(securityheaders.WithDisableHSTS(), securityheaders.WithCacheControl("private, no-cache"))`, `loopbackguard.ValidateLoopbackAddr(addr)`, and `loopbackguard.New()` (DNS-rebinding `Host` allowlist + `Sec-Fetch-Site` / `Origin` + constant-time per-boot CSRF token).
 - Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, sync progress, and SDUI delta streams.
+- Use `ginmw.EdgeCache(maxAge, swr)` / `ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{...})` to emit CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), strip legacy `Pragma`, merge `Vary` non-destructively, and clamp responses marked `no-store`.
+- Use `tenantguard.RequireTenant(tenantguard.Config{Checker: membershipChecker})` on `net/http` routes for zero-dependency, fail-closed `400`/`403` cross-tenant IDOR protection.
 - Use `httpmw.Chain(...)` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.
 
 ## 4. Standardized JSON Envelopes & Validation (`httputil` + `validation`)
