@@ -143,12 +143,12 @@ npx skills add abeta-dev/go-libs
 1. **`go-libs@v0.7.0`** (`github.com/abeta-dev/go-libs`): 43 zero-business-logic foundational Go packages for HTTP/Gin & stdlib `httpmw` middleware, SSE, ETag, loopback CSRF guards, resilience, concurrency, PostgreSQL & embedded SQLite WAL, RBAC, and OpenTelemetry.
    - Docs Portal: https://abeta-dev.github.io/go-libs/
    - GoDoc: https://pkg.go.dev/github.com/abeta-dev/go-libs
-2. **`go-fintech-india@v0.5.0`** (`github.com/abeta-dev/go-fintech-india`): Zero-dependency Indian FinTech & statutory compliance engine (`17` domain files: exact `int64` paise `Money` math, deterministic `CalculateGST` intra/inter-state `CGST+SGST`/`IGST` tax-split, statutory `CalculateTDS` section calculator with Section 206AA enforcement, `GSTIN` Mod-36, `PAN`, `Aadhaar` Verhoeff D5, `<100ns` offline `IFSC`/`MICR`, NPCI `UPI` URIs, Razorpay/Cashfree/PhonePe webhooks, Indian `FY`/Advance Tax, MCA Schedule III aging).
+2. **`go-fintech-india@v0.7.0`** (`github.com/abeta-dev/go-fintech-india`): Zero-dependency Indian FinTech & statutory compliance engine (`21` domain files, `270` exported symbols: exact `int64` paise `Money` math, deterministic `CalculateGST` `CGST+SGST`/`IGST`, statutory `CalculateTDS` + Section 206AA, EPF/EPS & ESIC calculators + ECR/CSV, Form 24Q salary TDS, Tally Prime XML vouchers, bulk PII scanner/redactor, `GSTIN` Mod-36, `PAN`, `Aadhaar` Verhoeff D5, `<100ns` offline `IFSC`/`MICR`, NPCI `UPI` URIs, Razorpay/Cashfree/PhonePe webhooks, Indian `FY`/Advance Tax, MCA Schedule III aging).
    - Docs Portal: https://abeta-dev.github.io/go-fintech-india/
    - GoDoc: https://pkg.go.dev/github.com/abeta-dev/go-fintech-india
 3. **`go-app-kit@v0.9.0`** (`github.com/abeta-dev/go-app-kit`): **9** enterprise application workflow engines (`outbox`, `pdf` with Chromium CDP + wkhtmltopdf, `notifications` with 24h cascade router, `audit`, `export`, atomic local & S3/GCS `storage`, flock & Postgres `scheduler`, `expirywatch`, and DPDP/GDPR `consent` ledger).
    - Docs Portal: https://abeta-dev.github.io/go-app-kit/
    - GoDoc: https://pkg.go.dev/github.com/abeta-dev/go-app-kit
-4. **`cloud-native-observability@v0.4.0`** (`github.com/abeta-dev/cloud-native-observability`): OpenTelemetry Collector + LGTM stack, Google SRE multi-window burn-rate SLOs, ArgoCD GitOps, and 3-layer Terraform IaC.
+4. **`cloud-native-observability@v0.5.0`** (`github.com/abeta-dev/cloud-native-observability`): OpenTelemetry Collector + LGTM stack, Frontend RUM error telemetry, Transactional Outbox/CDC observability, Google SRE multi-window burn-rate SLOs, ArgoCD GitOps, and 3-layer Terraform IaC.
    - Docs Portal: https://abeta-dev.github.io/cloud-native-observability/
    - Repository: https://github.com/abeta-dev/cloud-native-observability
