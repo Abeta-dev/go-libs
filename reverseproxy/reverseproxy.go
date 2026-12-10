@@ -275,7 +275,7 @@ func (p *Proxy) forward(
 	upCtx, cancel := context.WithTimeout(r.Context(), rt.timeout)
 	defer cancel()
 
-	upReq, err := http.NewRequestWithContext(upCtx, r.Method, targetURL, bytes.NewReader(body))
+	upReq, err := http.NewRequestWithContext(upCtx, r.Method, targetURL, bytes.NewReader(body)) //nolint:gosec // G704: BaseURL and routes are operator-configured allowlists
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func (p *Proxy) handleExecError(w http.ResponseWriter, err error) {
 	p.onError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "upstream request failed")
 }
 
-func readBoundedBody(body io.ReadCloser, maxBytes int64) ([]byte, int, string, string) {
+func readBoundedBody(body io.ReadCloser, maxBytes int64) (data []byte, status int, code, msg string) {
 	if body == nil {
 		return nil, 0, "", ""
 	}

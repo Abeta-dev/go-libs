@@ -28,3 +28,4 @@
 - [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 46-package count sync, and 0 hardcoded local paths).
 - [ ] **Documentation & AI Context Sync**: Updated `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/llms.txt` (`llms.txt`), `docs/CODEGRAPH.md`, `docs/FLOWS.md`, `AGENTS.md`, and `skills/*/SKILL.md` where applicable.
 - [ ] **Public API Contract**: Added Godoc comments and testable `Example*()` functions for all newly exported symbols.
+- [ ] **`/impeccable` & Knowledge Graph Hygiene**: Verified `impeccable detect --json docs/index.html` returns `[]` (`0` anti-patterns), `SECURITY.md` + `TESTING_PARAMETERS.md` + `nightly.yml` are updated, version bump is applied when shipping features/fixes, and local `graphify-out/` knowledge graphs are rebuilt path-agnostically.

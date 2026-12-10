@@ -13,7 +13,7 @@ import (
 
 const (
 	redactedOTP   = "[REDACTED_OTP]"
-	redactedToken = "Bearer [REDACTED_TOKEN]"
+	redactedToken = "Bearer [REDACTED_TOKEN]" //nolint:gosec // G101: static redaction placeholder, not a credential
 	redactedKey   = "[REDACTED_KEY]"
 )
 
@@ -114,16 +114,15 @@ func ScrubOTPsAndSecrets(text string) (scrubbed string, count int) {
 	return out, count
 }
 
-func replaceWhole(text string, re *regexp.Regexp, repl string) (string, int) {
-	n := 0
-	out := re.ReplaceAllStringFunc(text, func(string) string {
-		n++
+func replaceWhole(text string, re *regexp.Regexp, repl string) (out string, count int) {
+	out = re.ReplaceAllStringFunc(text, func(string) string {
+		count++
 		return repl
 	})
-	return out, n
+	return out, count
 }
 
-func replaceDigitsGroup(text string, re *regexp.Regexp, repl string) (string, int) {
+func replaceDigitsGroup(text string, re *regexp.Regexp, repl string) (out string, count int) {
 	matches := re.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return text, 0

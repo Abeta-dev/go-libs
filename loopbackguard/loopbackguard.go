@@ -31,7 +31,7 @@ var (
 	ErrNonLoopbackAddress = errors.New("loopbackguard: listen address must bind to a loopback interface")
 )
 
-var randReader io.Reader = rand.Reader
+var randReader = rand.Reader
 
 // ValidateLoopbackAddr verifies that addr binds exclusively to a loopback interface
 // (localhost, 127.0.0.0/8, or ::1), optionally with a valid TCP port (0..65535).

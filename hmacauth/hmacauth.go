@@ -201,29 +201,9 @@ type Config struct {
 // r.Body up to MaxBodyBytes, verifies the canonical HMAC-SHA256 signature against
 // r.URL.Path, and enforces anti-replay via NonceStore.
 func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
-	if strings.TrimSpace(cfg.Secret) == "" {
-		return nil, ErrMissingSecret
-	}
-	if cfg.MaxClockSkew <= 0 {
-		cfg.MaxClockSkew = DefaultMaxClockSkew
-	}
-	if strings.TrimSpace(cfg.TimestampHeader) == "" {
-		cfg.TimestampHeader = DefaultTimestampHeader
-	}
-	if strings.TrimSpace(cfg.NonceHeader) == "" {
-		cfg.NonceHeader = DefaultNonceHeader
-	}
-	if strings.TrimSpace(cfg.SignatureHeader) == "" {
-		cfg.SignatureHeader = DefaultSignatureHeader
-	}
-	if cfg.MaxBodyBytes <= 0 {
-		cfg.MaxBodyBytes = DefaultMaxBodyBytes
-	}
-	if cfg.Now == nil {
-		cfg.Now = time.Now
-	}
-	if cfg.NonceStore == nil {
-		cfg.NonceStore = NewNonceStore(cfg.MaxClockSkew*2, DefaultNonceMaxEntries)
+	cfg, err := normalizeConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -268,6 +248,34 @@ func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
 	}, nil
 }
 
+func normalizeConfig(cfg Config) (Config, error) {
+	if strings.TrimSpace(cfg.Secret) == "" {
+		return cfg, ErrMissingSecret
+	}
+	if cfg.MaxClockSkew <= 0 {
+		cfg.MaxClockSkew = DefaultMaxClockSkew
+	}
+	if strings.TrimSpace(cfg.TimestampHeader) == "" {
+		cfg.TimestampHeader = DefaultTimestampHeader
+	}
+	if strings.TrimSpace(cfg.NonceHeader) == "" {
+		cfg.NonceHeader = DefaultNonceHeader
+	}
+	if strings.TrimSpace(cfg.SignatureHeader) == "" {
+		cfg.SignatureHeader = DefaultSignatureHeader
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.NonceStore == nil {
+		cfg.NonceStore = NewNonceStore(cfg.MaxClockSkew*2, DefaultNonceMaxEntries)
+	}
+	return cfg, nil
+}
+
 func isAllowedPeer(remoteAddr string) bool {
 	host := strings.TrimSpace(remoteAddr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -299,7 +307,7 @@ func parseTimestamp(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func bufferAndRestoreBody(r *http.Request, maxBytes int64) ([]byte, int, string, string) {
+func bufferAndRestoreBody(r *http.Request, maxBytes int64) (body []byte, status int, code, msg string) {
 	if r.Body == nil {
 		return nil, 0, "", ""
 	}
