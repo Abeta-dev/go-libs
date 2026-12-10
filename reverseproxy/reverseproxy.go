@@ -252,6 +252,19 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.handleExecError(w, execErr)
 }
 
+// CircuitStates returns a snapshot map keyed by "METHOD /path" to the current
+// circuit breaker state string ("CLOSED", "OPEN", or "HALF_OPEN") for every
+// configured allowlisted route.
+func (p *Proxy) CircuitStates() map[string]string {
+	states := make(map[string]string)
+	for path, entry := range p.routesByPath {
+		for method, rt := range entry.methods {
+			states[method+" "+path] = rt.breaker.State().String()
+		}
+	}
+	return states
+}
+
 func (p *Proxy) forward(
 	r *http.Request,
 	w http.ResponseWriter,

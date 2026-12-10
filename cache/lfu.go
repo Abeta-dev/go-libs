@@ -6,7 +6,6 @@ import (
 	"context"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/abeta-dev/go-libs/clock"
@@ -189,36 +188,12 @@ func (c *lfuBackend[T]) GetOrFetchWithStatus(ctx context.Context, key string, tt
 		return val, FetchStatusHit, nil
 	}
 
-	var executed atomic.Bool
-	ch := c.sf.DoChan(key, func() (any, error) {
-		executed.Store(true)
-		bgCtx := context.WithoutCancel(ctx)
-		newValue, fetchErr := fetchFn(bgCtx)
-		if fetchErr != nil {
-			var zero T
-			return zero, fetchErr
-		}
+	return doSingleflight(ctx, &c.sf, key, fetchFn, func(newValue T) {
 		c.Set(key, newValue, ttl)
 		if onStore != nil {
 			onStore()
 		}
-		return newValue, nil
 	})
-
-	select {
-	case <-ctx.Done():
-		var zero T
-		return zero, "", ctx.Err()
-	case res := <-ch:
-		if res.Err != nil {
-			var zero T
-			return zero, "", res.Err
-		}
-		if executed.Load() {
-			return res.Val.(T), FetchStatusMiss, nil
-		}
-		return res.Val.(T), FetchStatusCoalesced, nil
-	}
 }
 
 // Delete removes an item from the cache and reports whether it existed.

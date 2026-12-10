@@ -432,6 +432,55 @@ func (c *TypedCache[T]) storeSampledItem(key string, newValue T, ttl time.Durati
 	c.replaceKeyTags(key, tags)
 }
 
+type singleflightPanic struct {
+	value any
+}
+
+func doSingleflight[T any](
+	ctx context.Context,
+	sf *singleflight.Group,
+	key string,
+	fetchFn func(context.Context) (T, error),
+	storeFn func(T),
+) (T, FetchStatus, error) {
+	var executed atomic.Bool
+	ch := sf.DoChan(key, func() (val any, err error) {
+		executed.Store(true)
+		defer func() {
+			if r := recover(); r != nil {
+				val = singleflightPanic{value: r}
+				err = nil
+			}
+		}()
+		bgCtx := context.WithoutCancel(ctx)
+		newValue, fetchErr := fetchFn(bgCtx)
+		if fetchErr != nil {
+			var zero T
+			return zero, fetchErr
+		}
+		storeFn(newValue)
+		return newValue, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		var zero T
+		return zero, "", ctx.Err()
+	case res := <-ch:
+		if sp, ok := res.Val.(singleflightPanic); ok {
+			panic(sp.value)
+		}
+		if res.Err != nil {
+			var zero T
+			return zero, "", res.Err
+		}
+		if executed.Load() {
+			return res.Val.(T), FetchStatusMiss, nil
+		}
+		return res.Val.(T), FetchStatusCoalesced, nil
+	}
+}
+
 func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, ttl time.Duration, tags []string, fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {
 	if err := ctx.Err(); err != nil {
 		var zero T
@@ -450,34 +499,9 @@ func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, tt
 	c.metrics.Misses.Inc()
 
 	// Cache miss or expired: use singleflight to fetch
-	var executed atomic.Bool
-	ch := c.sf.DoChan(key, func() (any, error) {
-		executed.Store(true)
-		bgCtx := context.WithoutCancel(ctx)
-		newValue, fetchErr := fetchFn(bgCtx)
-		if fetchErr != nil {
-			var zero T
-			return zero, fetchErr
-		}
-
+	return doSingleflight(ctx, &c.sf, key, fetchFn, func(newValue T) {
 		c.storeSampledItem(key, newValue, ttl, tags)
-		return newValue, nil
 	})
-
-	select {
-	case <-ctx.Done():
-		var zero T
-		return zero, "", ctx.Err()
-	case res := <-ch:
-		if res.Err != nil {
-			var zero T
-			return zero, "", res.Err
-		}
-		if executed.Load() {
-			return res.Val.(T), FetchStatusMiss, nil
-		}
-		return res.Val.(T), FetchStatusCoalesced, nil
-	}
 }
 
 // GetOrFetch attempts to get a value from cache. If it misses or is expired,

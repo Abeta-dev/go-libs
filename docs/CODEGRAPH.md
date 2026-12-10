@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.8.0`) |
 | **Indexed Go Packages** | `46` (`33` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `830` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `832` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -34,7 +34,7 @@ This deterministic AST index maps every production package, internal/external de
 | `ginmw` | 4 | 0 | `compress`, `etag`, `httputil`, `idempotency`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 82 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 13 |
 | `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
-| `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 20 |
+| `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 21 |
 | `httpmw` | 2 | 0 | `bodylimit`, `compress`, `etag`, `httputil`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | _stdlib only_ | 44 |
 | `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `idempotency` | 3 | 1 | `db` | `github.com/jackc/pgx/v5` | 43 |
@@ -51,7 +51,7 @@ This deterministic AST index maps every production package, internal/external de
 | `recovery` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/trace` | 3 |
 | `requestid` | 0 | 2 | _none (pure leaf)_ | `github.com/google/uuid` | 3 |
 | `retry` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 9 |
-| `reverseproxy` | 2 | 0 | `circuitbreaker` | _stdlib only_ | 12 |
+| `reverseproxy` | 2 | 0 | `circuitbreaker` | _stdlib only_ | 13 |
 | `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `shutdown` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `sliceutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
@@ -109,7 +109,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 ### `cache` (58 symbols)
 
 - **Types / Interfaces / Structs**: `Item` (`cache/cache.go:36`), `Metrics` (`cache/cache.go:43`), `EvictionPolicy` (`cache/cache.go:50`), `Option` (`cache/cache.go:72`), `Cache` (`cache/cache.go:109`), `TypedCache` (`cache/cache.go:123`), `MemoryCache` (`cache/cache.go:395`), `FetchStatus` (`cache/tags.go:12`), `InvalidatingCache` (`cache/tags.go:30`)
-- **Functions / Methods**: `WithEvictionPolicy` (`cache/cache.go:65`), `WithClock` (`cache/cache.go:76`), `WithMetrics` (`cache/cache.go:85`), `WithEvictionInterval` (`cache/cache.go:93`), `WithCapacity` (`cache/cache.go:102`), `NewTypedCache` (`cache/cache.go:190`), `*TypedCache[T].Close` (`cache/cache.go:386`), `NewMemoryCache` (`cache/cache.go:398`), `*TypedCache[T].GetOrFetch` (`cache/cache.go:485`), `*TypedCache[T].Get` (`cache/cache.go:491`), `*TypedCache[T].Set` (`cache/cache.go:529`), `*TypedCache[T].Len` (`cache/cache.go:582`), `*TypedCache[T].Delete` (`cache/cache.go:601`), `*fifoBackend[T].Get` (`cache/fifo.go:65`), `*fifoBackend[T].Set` (`cache/fifo.go:93`), `*fifoBackend[T].GetOrFetch` (`cache/fifo.go:122`), `*fifoBackend[T].GetOrFetchWithStatus` (`cache/fifo.go:129`), `*fifoBackend[T].Delete` (`cache/fifo.go:172`), `*fifoBackend[T].DeletePrefix` (`cache/fifo.go:185`), `*fifoBackend[T].Len` (`cache/fifo.go:201`), `*lfuBackend[T].Get` (`cache/lfu.go:114`), `*lfuBackend[T].Set` (`cache/lfu.go:143`), `*lfuBackend[T].GetOrFetch` (`cache/lfu.go:175`), `*lfuBackend[T].GetOrFetchWithStatus` (`cache/lfu.go:182`), `*lfuBackend[T].Delete` (`cache/lfu.go:225`), `*lfuBackend[T].DeletePrefix` (`cache/lfu.go:238`), `*lfuBackend[T].Len` (`cache/lfu.go:254`), `*lruBackend[T].Get` (`cache/lru.go:64`), `*lruBackend[T].Set` (`cache/lru.go:93`), `*lruBackend[T].GetOrFetch` (`cache/lru.go:123`), `*lruBackend[T].GetOrFetchWithStatus` (`cache/lru.go:130`), `*lruBackend[T].Delete` (`cache/lru.go:173`), `*lruBackend[T].DeletePrefix` (`cache/lru.go:186`), `*lruBackend[T].Len` (`cache/lru.go:202`), `FetchStatus.String` (`cache/tags.go:25`), `*TypedCache[T].GetOrFetchWithStatus` (`cache/tags.go:54`), `*TypedCache[T].GetOrFetchWithTags` (`cache/tags.go:60`), `*TypedCache[T].SetWithTags` (`cache/tags.go:79`), `*TypedCache[T].DeletePrefix` (`cache/tags.go:90`), `*TypedCache[T].InvalidateTag` (`cache/tags.go:135`), `*TypedCache[T].InvalidateTags` (`cache/tags.go:141`)
+- **Functions / Methods**: `WithEvictionPolicy` (`cache/cache.go:65`), `WithClock` (`cache/cache.go:76`), `WithMetrics` (`cache/cache.go:85`), `WithEvictionInterval` (`cache/cache.go:93`), `WithCapacity` (`cache/cache.go:102`), `NewTypedCache` (`cache/cache.go:190`), `*TypedCache[T].Close` (`cache/cache.go:386`), `NewMemoryCache` (`cache/cache.go:398`), `*TypedCache[T].GetOrFetch` (`cache/cache.go:509`), `*TypedCache[T].Get` (`cache/cache.go:515`), `*TypedCache[T].Set` (`cache/cache.go:553`), `*TypedCache[T].Len` (`cache/cache.go:606`), `*TypedCache[T].Delete` (`cache/cache.go:625`), `*fifoBackend[T].Get` (`cache/fifo.go:64`), `*fifoBackend[T].Set` (`cache/fifo.go:92`), `*fifoBackend[T].GetOrFetch` (`cache/fifo.go:121`), `*fifoBackend[T].GetOrFetchWithStatus` (`cache/fifo.go:128`), `*fifoBackend[T].Delete` (`cache/fifo.go:147`), `*fifoBackend[T].DeletePrefix` (`cache/fifo.go:160`), `*fifoBackend[T].Len` (`cache/fifo.go:176`), `*lfuBackend[T].Get` (`cache/lfu.go:113`), `*lfuBackend[T].Set` (`cache/lfu.go:142`), `*lfuBackend[T].GetOrFetch` (`cache/lfu.go:174`), `*lfuBackend[T].GetOrFetchWithStatus` (`cache/lfu.go:181`), `*lfuBackend[T].Delete` (`cache/lfu.go:200`), `*lfuBackend[T].DeletePrefix` (`cache/lfu.go:213`), `*lfuBackend[T].Len` (`cache/lfu.go:229`), `*lruBackend[T].Get` (`cache/lru.go:63`), `*lruBackend[T].Set` (`cache/lru.go:92`), `*lruBackend[T].GetOrFetch` (`cache/lru.go:122`), `*lruBackend[T].GetOrFetchWithStatus` (`cache/lru.go:129`), `*lruBackend[T].Delete` (`cache/lru.go:148`), `*lruBackend[T].DeletePrefix` (`cache/lru.go:161`), `*lruBackend[T].Len` (`cache/lru.go:177`), `FetchStatus.String` (`cache/tags.go:25`), `*TypedCache[T].GetOrFetchWithStatus` (`cache/tags.go:54`), `*TypedCache[T].GetOrFetchWithTags` (`cache/tags.go:60`), `*TypedCache[T].SetWithTags` (`cache/tags.go:79`), `*TypedCache[T].DeletePrefix` (`cache/tags.go:90`), `*TypedCache[T].InvalidateTag` (`cache/tags.go:135`), `*TypedCache[T].InvalidateTags` (`cache/tags.go:141`)
 - **Constants / Vars**: `DefaultCapacity` (`cache/cache.go:19`), `EvictionSampledLRU` (`cache/cache.go:54`), `EvictionLRU` (`cache/cache.go:56`), `EvictionLFU` (`cache/cache.go:58`), `EvictionFIFO` (`cache/cache.go:60`), `FetchStatusHit` (`cache/tags.go:16`), `FetchStatusMiss` (`cache/tags.go:18`), `FetchStatusCoalesced` (`cache/tags.go:21`)
 
 ### `circuitbreaker` (23 symbols)
@@ -177,10 +177,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:50`), `VerifySignature` (`hmacauth/hmacauth.go:70`), `NewNonceStore` (`hmacauth/hmacauth.go:102`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:120`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:163`), `NewMiddleware` (`hmacauth/hmacauth.go:203`)
 - **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:26`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:28`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:30`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:32`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:34`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:36`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:38`), `ErrMissingSecret` (`hmacauth/hmacauth.go:42`)
 
-### `httpclient` (20 symbols)
+### `httpclient` (21 symbols)
 
 - **Types / Interfaces / Structs**: `RateLimiter` (`httpclient/options.go:17`), `Metrics` (`httpclient/options.go:22`), `Option` (`httpclient/options.go:43`)
-- **Functions / Methods**: `New` (`httpclient/client.go:13`), `NewRoundTripper` (`httpclient/client.go:20`), `WithTransport` (`httpclient/options.go:46`), `WithCircuitBreaker` (`httpclient/options.go:55`), `WithRetry` (`httpclient/options.go:62`), `WithRateLimiter` (`httpclient/options.go:69`), `WithRateLimiterKey` (`httpclient/options.go:79`), `WithRateLimiterFunc` (`httpclient/options.go:87`), `WithPerAttemptTimeout` (`httpclient/options.go:94`), `WithTotalTimeout` (`httpclient/options.go:101`), `WithMetrics` (`httpclient/options.go:108`), `WithTelemetry` (`httpclient/options.go:115`), `WithClock` (`httpclient/options.go:122`), `*resilientTransport.RoundTrip` (`httpclient/roundtripper.go:34`)
+- **Functions / Methods**: `New` (`httpclient/client.go:13`), `NewRoundTripper` (`httpclient/client.go:20`), `WithTransport` (`httpclient/options.go:46`), `WithCircuitBreaker` (`httpclient/options.go:55`), `WithRetry` (`httpclient/options.go:62`), `WithRateLimiter` (`httpclient/options.go:69`), `WithRateLimiterKey` (`httpclient/options.go:79`), `WithRateLimiterFunc` (`httpclient/options.go:87`), `WithPerAttemptTimeout` (`httpclient/options.go:94`), `WithTotalTimeout` (`httpclient/options.go:101`), `WithMetrics` (`httpclient/options.go:108`), `WithTelemetry` (`httpclient/options.go:115`), `WithClock` (`httpclient/options.go:122`), `*cancelOnCloseReadCloser.Close` (`httpclient/roundtripper.go:35`), `*resilientTransport.RoundTrip` (`httpclient/roundtripper.go:59`)
 - **Constants / Vars**: `ErrRateLimited` (`httpclient/errors.go:9`), `ErrAttemptTimeout` (`httpclient/errors.go:12`), `DefaultMaxRetryBodySize` (`httpclient/roundtripper.go:23`)
 
 ### `httpmw` (44 symbols)
@@ -268,10 +268,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `Do` (`retry/retry.go:70`), `DoWithResult` (`retry/retry.go:79`)
 - **Constants / Vars**: `Constant` (`retry/retry.go:37`), `Linear` (`retry/retry.go:39`), `Exponential` (`retry/retry.go:41`), `ExponentialJitter` (`retry/retry.go:44`), `ErrMaxAttemptsReached` (`retry/retry.go:64`)
 
-### `reverseproxy` (12 symbols)
+### `reverseproxy` (13 symbols)
 
 - **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:44`), `Config` (`reverseproxy/reverseproxy.go:52`), `Proxy` (`reverseproxy/reverseproxy.go:78`)
-- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:88`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:225`)
+- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:88`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:225`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:258`)
 - **Constants / Vars**: `DefaultTimeout` (`reverseproxy/reverseproxy.go:22`), `DefaultMaxBodyBytes` (`reverseproxy/reverseproxy.go:24`), `DefaultBreakerMaxFailures` (`reverseproxy/reverseproxy.go:26`), `DefaultBreakerResetTimeout` (`reverseproxy/reverseproxy.go:28`), `ErrInvalidBaseURL` (`reverseproxy/reverseproxy.go:33`), `ErrNoRoutes` (`reverseproxy/reverseproxy.go:35`), `ErrInvalidRoute` (`reverseproxy/reverseproxy.go:37`)
 
 ### `securityheaders` (11 symbols)
