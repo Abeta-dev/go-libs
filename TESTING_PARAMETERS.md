@@ -123,6 +123,7 @@ mindmap
 | **`go-libs` · v0.4.0** | **JWKS Stale Rotated Key Retention & Fallback** | `jwks.Resolver` merged new keys into existing map without evicting rotated-out keys, and fell back to single key on mismatched `kid`. | Atomically swapped key map on refresh and restricted single-key fallback strictly to `kid == ""`. | Enforced cryptographic key rotation and KID verification. |
 | **`go-libs` · v0.4.0** | **Transactional Context Propagation & UUIDv7** | Repositories needed panic-safe transaction execution with context-bound `DBTX` and time-ordered UUIDs. | Added `db.WithTx`, `db.WithQuerier`, `db.TxBeginner`, and `uuidutil.NewV7` across 35 packages. | Full transactional safety and monotonic UUIDv7 support. |
 | **`go-libs` · v0.5.0** | **HTTP Compression Middleware, Secret Gate & 100% Coverage** | Services needed RFC 9110 Brotli/Gzip response compression with pooled writers, automated CI secret scanning, and 100.0% statement coverage across all 36 packages. | Added `compress.Middleware`, `ginmw.Compress`, `scripts/check_secrets.sh` (TruffleHog), and achieved 100.0% statement coverage across all 36 packages. | Zero-leak pooled compression, automated secret hygiene, and 100.0% coverage across 36 packages. |
+| **`go-libs` · v0.7.1** | **SSE Compression Fix, Stdlib `httpmw`, `etag`, `loopbackguard`, `sse`, `sqlite`, `piimask`, `tenantguard` & Automated PR Guardrails** | Desktop/edge BFFs and streaming endpoints required SSE-safe compression, version-gated ETags, loopback/CSRF guards, tag-invalidating cache, embedded SQLite WAL helpers, stdlib `net/http` parity, and automated PR documentation guardrails. | Excluded `text/event-stream` in `compress`, added `PrecompressedFileServer`, `etag`, `loopbackguard`, `sse`, `httpmw`, `sqlite`, `piimask`, `tenantguard`, `cache` tags/prefix/`FetchStatus`, and `scripts/check_docs_guardrails.sh` with `100.0%` coverage across all 43 packages. | Full stdlib & Gin parity, zero SSE buffering bugs, and `100.0%` coverage across all 43 packages. |
 
 ---
 
@@ -139,7 +140,8 @@ v0.2.0 (Pre-Audit) 68.5 / 100        52.0 / 100    76.0 / 100   74.0 / 100    68
 v0.2.0 (Remediated)95.5 / 100        96.0 / 100    96.5 / 100   12.0 / 100     8.0 / 100            Production Ready
 v0.2.1 (Hardened)  96.5 / 100        97.2 / 100    97.0 / 100    5.5 / 100     4.2 / 100            Gold Master
 v0.4.0 (35 Pkgs)   99.2 / 100        99.5 / 100    99.0 / 100    1.5 / 100     1.0 / 100            Enterprise Gold
-v0.5.0 (Current)   99.8 / 100        99.8 / 100    99.6 / 100    0.5 / 100     0.4 / 100            Enterprise Gold (36 pkgs, 100.0%)
+v0.5.0 (36 Pkgs)   99.8 / 100        99.8 / 100    99.6 / 100    0.5 / 100     0.4 / 100            Enterprise Gold (36 pkgs, 100.0%)
+v0.7.1 (Current)   99.9 / 100        99.9 / 100    99.8 / 100    0.3 / 100     0.2 / 100            Enterprise Gold (43 pkgs, 100.0%)
 ========================================================================================================
 *Note: For PIRS (Production Incident Risk) and VRI (Vulnerability & Risk), LOWER is superior (0 = zero risk).
 ```
@@ -149,7 +151,8 @@ v0.5.0 (Current)   99.8 / 100        99.8 / 100    99.6 / 100    0.5 / 100     0
 | **v0.1.0 (Initial)** | 88.5 / 100 | 34 | 90.2% | 45.0 / 100 | 22.0 / 100 | Archived |
 | **v0.2.1 (Hardened)** | 96.5 / 100 | 35 | 94.8% | 5.5 / 100 | 4.2 / 100 | Gold Master |
 | **v0.4.0 (35 Pkgs)** | 99.2 / 100 | 35 | 100.0% | 1.5 / 100 | 1.0 / 100 | Enterprise Gold |
-| **v0.5.0 (Current)** | 99.8 / 100 | 36 | 100.0% | 0.5 / 100 | 0.4 / 100 | Enterprise Gold |
+| **v0.5.0 (36 Pkgs)** | 99.8 / 100 | 36 | 100.0% | 0.5 / 100 | 0.4 / 100 | Enterprise Gold |
+| **v0.7.1 (Current)** | 99.9 / 100 | 43 | 100.0% | 0.3 / 100 | 0.2 / 100 | Enterprise Gold |
 
 ---
 

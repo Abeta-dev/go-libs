@@ -26,7 +26,7 @@ jobs:
 
       - name: Run High-Concurrency Stress Under Race Detector
         run: |
-          echo "Running -race -count=10 on all resilience packages..."
+          echo "Running -race -count=10 on all resilience, streaming, security, and embedded storage packages..."
           go test -race -count=10 -v \
             ./circuitbreaker/... \
             ./ratelimit/... \
@@ -34,4 +34,10 @@ jobs:
             ./cache/... \
             ./idempotency/... \
             ./shutdown/... \
-            ./retry/...
+            ./retry/... \
+            ./sse/... \
+            ./sqlite/... \
+            ./etag/... \
+            ./loopbackguard/... \
+            ./compress/... \
+            ./tenantguard/...
