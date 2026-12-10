@@ -231,3 +231,108 @@ func TestTypedCache_DeletePrefixAndTags_AllPolicies(t *testing.T) {
 		})
 	}
 }
+
+func TestTypedCache_SingleflightPanicRecovery_AllPolicies(t *testing.T) {
+	policies := []struct {
+		name   string
+		policy cache.EvictionPolicy
+	}{
+		{"SampledLRU", cache.EvictionSampledLRU},
+		{"LRU", cache.EvictionLRU},
+		{"LFU", cache.EvictionLFU},
+		{"FIFO", cache.EvictionFIFO},
+	}
+
+	for _, tc := range policies {
+		t.Run(tc.name, func(t *testing.T) {
+			c := cache.NewTypedCache[string](
+				cache.WithCapacity[string](16),
+				cache.WithEvictionPolicy[string](tc.policy),
+			)
+			defer c.Close()
+
+			// 1. Direct panic in fetchFn must re-panic synchronously on the caller goroutine
+			//    (catchable by defer recover / HTTP recovery.Middleware) rather than crashing
+			//    on an unrecoverable singleflight background goroutine.
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var wg sync.WaitGroup
+			panics := make(chan any, 2)
+
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { panics <- recover() }()
+				_, _, _ = c.GetOrFetchWithTags(
+					context.Background(),
+					"panic-key",
+					time.Minute,
+					[]string{"tag-panic"},
+					func(_ context.Context) (string, error) {
+						close(entered)
+						<-release
+						panic("fetch exploded")
+					},
+				)
+			}()
+
+			<-entered
+
+			// Coalesced follower also recovers synchronously on its own goroutine.
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { panics <- recover() }()
+				_, _, _ = c.GetOrFetchWithStatus(
+					context.Background(),
+					"panic-key",
+					time.Minute,
+					func(_ context.Context) (string, error) {
+						return "never-called", nil
+					},
+				)
+			}()
+
+			time.Sleep(15 * time.Millisecond)
+			close(release)
+			wg.Wait()
+			close(panics)
+
+			recoveredCount := 0
+			for p := range panics {
+				if p != "fetch exploded" {
+					t.Fatalf("expected recovered panic %q, got %v", "fetch exploded", p)
+				}
+				recoveredCount++
+			}
+			if recoveredCount != 2 {
+				t.Fatalf("expected 2 synchronously recovered panics, got %d", recoveredCount)
+			}
+
+			// 2. Panicking fetch must NOT cache anything and must NOT wedge subsequent calls.
+			if _, ok := c.Get("panic-key"); ok {
+				t.Fatal("panicking fetch must not store entry in cache")
+			}
+			val, status, err := c.GetOrFetchWithStatus(context.Background(), "panic-key", time.Minute, func(_ context.Context) (string, error) {
+				return "recovered-ok", nil
+			})
+			if err != nil || val != "recovered-ok" || status != cache.FetchStatusMiss {
+				t.Fatalf("expected subsequent fetch to succeed, got val=%q status=%q err=%v", val, status, err)
+			}
+
+			// 3. Background panic after caller ctx cancellation must not crash the process.
+			ctx, cancel := context.WithCancel(context.Background())
+			bgDone := make(chan struct{})
+			_, _, err = c.GetOrFetchWithStatus(ctx, "bg-panic-key", time.Minute, func(_ context.Context) (string, error) {
+				cancel()
+				time.Sleep(10 * time.Millisecond)
+				defer close(bgDone)
+				panic("late background panic")
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled, got %v", err)
+			}
+			<-bgDone
+		})
+	}
+}

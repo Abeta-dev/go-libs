@@ -27,6 +27,31 @@ type multiReadCloser struct {
 	io.Closer
 }
 
+type cancelOnCloseReadCloser struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnCloseReadCloser) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+func attachCancelToResponse(resp *http.Response, cancel context.CancelFunc) {
+	if cancel == nil {
+		return
+	}
+	if resp == nil || resp.Body == nil {
+		cancel()
+		return
+	}
+	resp.Body = &cancelOnCloseReadCloser{
+		ReadCloser: resp.Body,
+		cancel:     cancel,
+	}
+}
+
 type resilientTransport struct {
 	opts options
 }
@@ -36,25 +61,34 @@ func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		return nil, err
 	}
 
-	ctx := req.Context()
-	if rt.opts.totalTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, rt.opts.totalTimeout)
-		defer cancel()
-	}
-
 	// Layer 1 (Outermost): Rate Limiting
 	// Drop excess requests immediately before spending circuit breaker or retry budget.
 	if err := rt.checkRateLimit(req); err != nil {
 		return nil, err
 	}
 
+	ctx := req.Context()
+	var totalCancel context.CancelFunc
+	if rt.opts.totalTimeout > 0 {
+		ctx, totalCancel = context.WithTimeout(ctx, rt.opts.totalTimeout)
+	}
+
+	//nolint:bodyclose // response body ownership transfers to caller (wrapped with totalCancel)
+	resp, err := rt.dispatch(ctx, req)
+	if err != nil {
+		attachCancelToResponse(nil, totalCancel)
+		return nil, err
+	}
+	attachCancelToResponse(resp, totalCancel)
+	return resp, nil
+}
+
+func (rt *resilientTransport) dispatch(ctx context.Context, req *http.Request) (*http.Response, error) {
 	// Layer 2: Circuit Breaker
 	// Fail fast immediately if downstream is known dead, avoiding unnecessary network attempts.
 	if rt.opts.circuitBreaker != nil {
 		return rt.roundTripCircuitBreaker(ctx, req)
 	}
-
 	return rt.executeRetries(ctx, req)
 }
 
@@ -182,11 +216,6 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 	if rt.opts.perAttemptTimeout > 0 {
 		attemptCtx, cancel = context.WithTimeout(ctx, rt.opts.perAttemptTimeout)
 	}
-	defer func() {
-		if cancel != nil {
-			cancel()
-		}
-	}()
 
 	var span trace.Span
 	if rt.opts.tracer != nil {
@@ -220,15 +249,18 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 
 	switch {
 	case err != nil:
+		attachCancelToResponse(nil, cancel)
 		rt.opts.metrics.Failures.Inc()
 		if attemptCtx.Err() != nil && ctx.Err() == nil {
 			return nil, true, ErrAttemptTimeout
 		}
 		return nil, true, err
 	case resp.StatusCode >= 500:
+		attachCancelToResponse(resp, cancel)
 		rt.opts.metrics.Failures.Inc()
 		return resp, true, fmt.Errorf("httpclient: server error HTTP %d", resp.StatusCode)
 	default:
+		attachCancelToResponse(resp, cancel)
 		return resp, false, nil
 	}
 }

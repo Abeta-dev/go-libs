@@ -187,12 +187,22 @@ func TestProxy_AllowlistHeadersBodyLimitCircuitBreakerAndSSE(t *testing.T) {
 	})
 
 	t.Run("per_route_circuit_breaker_trips_on_5xx_and_returns_503", func(t *testing.T) {
+		initialStates := proxy.CircuitStates()
+		if initialStates["GET /api/flaky"] != "CLOSED" || initialStates["POST /api/items"] != "CLOSED" {
+			t.Fatalf("expected CLOSED initial circuit states, got %+v", initialStates)
+		}
+
 		for i := 0; i < 2; i++ {
 			rec := httptest.NewRecorder()
 			proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/flaky", nil))
 			if rec.Code != http.StatusInternalServerError || rec.Body.String() != "upstream down" {
 				t.Fatalf("attempt %d: expected preserved 500 body, got %d %q", i, rec.Code, rec.Body.String())
 			}
+		}
+
+		openStates := proxy.CircuitStates()
+		if openStates["GET /api/flaky"] != "OPEN" || openStates["POST /api/items"] != "CLOSED" {
+			t.Fatalf("expected GET /api/flaky OPEN and POST /api/items CLOSED, got %+v", openStates)
 		}
 
 		hitsBefore := upstreamHits.Load()
