@@ -58,9 +58,9 @@ var (
 )
 
 var (
-	defaultDriverCandidates           = []string{"sqlite", "sqlite3", "sqlite3_custom"}
-	randReader              io.Reader = rand.Reader
-	renameFile                        = os.Rename
+	defaultDriverCandidates = []string{"sqlite", "sqlite3", "sqlite3_custom"}
+	randReader              = rand.Reader
+	renameFile              = os.Rename
 )
 
 // Querier is implemented by *sql.DB, *sql.Conn, *sql.Tx, and *sqlite.DB.

@@ -269,7 +269,7 @@ fi
 # 11. Nightly stress matrix coverage for core concurrent/streaming/embedded packages
 if [ -s ".github/workflows/nightly.yml" ]; then
   MISSING_NIGHTLY=""
-  for npkg in circuitbreaker ratelimit workerpool cache idempotency shutdown retry sse sqlite etag loopbackguard compress tenantguard; do
+  for npkg in circuitbreaker ratelimit workerpool cache idempotency shutdown retry sse sqlite etag loopbackguard compress tenantguard hmacauth deltasync reverseproxy; do
     if ! grep -Fq "./${npkg}/..." .github/workflows/nightly.yml; then
       MISSING_NIGHTLY="${MISSING_NIGHTLY} ${npkg}"
     fi
@@ -277,7 +277,7 @@ if [ -s ".github/workflows/nightly.yml" ]; then
   if [ -n "${MISSING_NIGHTLY}" ]; then
     fail_guard ".github/workflows/nightly.yml is missing stress-test coverage for:${MISSING_NIGHTLY}"
   else
-    echo "   - Nightly race stress matrix (13 concurrent/streaming/embedded pkgs): verified ✅"
+    echo "   - Nightly race stress matrix (16 concurrent/streaming/embedded pkgs): verified ✅"
   fi
 fi
 
