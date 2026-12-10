@@ -106,3 +106,98 @@ func TestHashClientIP(t *testing.T) {
 		t.Fatalf("expected valid ipv6 digest, got %q", ipv6)
 	}
 }
+
+func TestScrubOTPsAndSecrets(t *testing.T) {
+	t.Parallel()
+
+	// Build synthetic API keys dynamically to avoid tripping static secret scanners.
+	skKey := "sk-" + strings.Repeat("a1b2", 5)
+	aizaKey := "AIza" + strings.Repeat("Xy90", 6)
+	ghpKey := "ghp_" + strings.Repeat("Z8w7", 6)
+	bearerTok := "eyJhbGciOiJIUzI1NiJ9." + strings.Repeat("p", 24)
+
+	tests := []struct {
+		name      string
+		input     string
+		want      string
+		wantCount int
+	}{
+		{
+			name:      "empty",
+			input:     "",
+			want:      "",
+			wantCount: 0,
+		},
+		{
+			name:      "google verification code",
+			input:     "Your Google verification code is G-482910.",
+			want:      "Your Google verification code is [REDACTED_OTP].",
+			wantCount: 1,
+		},
+		{
+			name:      "direct otp and mpin and passcode",
+			input:     "OTP: 482910, MPIN is 4321, passcode - 99887766, pin is 7744",
+			want:      "OTP: [REDACTED_OTP], MPIN is [REDACTED_OTP], passcode - [REDACTED_OTP], pin is [REDACTED_OTP]",
+			wantCount: 4,
+		},
+		{
+			name:      "verification code one-time security code and cvv",
+			input:     "verification code: 123456; one-time password is 654321; security code 112233; CVV: 842; CVV: 4829",
+			want:      "verification code: [REDACTED_OTP]; one-time password is [REDACTED_OTP]; security code [REDACTED_OTP]; CVV: [REDACTED_OTP]; CVV: [REDACTED_OTP]",
+			wantCount: 5,
+		},
+		{
+			name:      "reverse phrasing digits before keyword",
+			input:     "482910 is your OTP and 839201 is the verification code",
+			want:      "[REDACTED_OTP] is your OTP and [REDACTED_OTP] is the verification code",
+			wantCount: 2,
+		},
+		{
+			name:      "bank sms preserves currency and iso date while redacting otp",
+			input:     "Your OTP for INR 12000 (Rs. 500, ₹1,499, $49.99) on 2026-12-10 is 482910.",
+			want:      "Your OTP for INR 12000 (Rs. 500, ₹1,499, $49.99) on 2026-12-10 is [REDACTED_OTP].",
+			wantCount: 1,
+		},
+		{
+			name:      "bearer token redacted without double counting",
+			input:     "Authorization: Bearer " + bearerTok + " and Bearer " + skKey,
+			want:      "Authorization: Bearer [REDACTED_TOKEN] and Bearer [REDACTED_TOKEN]",
+			wantCount: 2,
+		},
+		{
+			name:      "api key prefixes redacted",
+			input:     "keys: " + skKey + ", " + aizaKey + ", " + ghpKey,
+			want:      "keys: [REDACTED_KEY], [REDACTED_KEY], [REDACTED_KEY]",
+			wantCount: 3,
+		},
+		{
+			name:      "protected currency and date right after keyword skipped",
+			input:     "OTP is 2026-12-10; 12-2026 is your OTP; OTP is ₹1,499; OTP is INR 12000; OTP is 49.99",
+			want:      "OTP is 2026-12-10; 12-2026 is your OTP; OTP is ₹1,499; OTP is INR 12000; OTP is 49.99",
+			wantCount: 0,
+		},
+		{
+			name:      "protected skipped then valid otp redacted in same pass",
+			input:     "OTP is INR 12000; OTP is 482910",
+			want:      "OTP is INR 12000; OTP is [REDACTED_OTP]",
+			wantCount: 1,
+		},
+		{
+			name:      "preserves normal currency amounts dates and non-secret numbers",
+			input:     "Invoice #987654 for ₹1,499, Rs. 500, INR 12000, $49.99 dated 2026-12-10 with Bearer short123",
+			want:      "Invoice #987654 for ₹1,499, Rs. 500, INR 12000, $49.99 dated 2026-12-10 with Bearer short123",
+			wantCount: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, count := piimask.ScrubOTPsAndSecrets(tc.input)
+			if got != tc.want || count != tc.wantCount {
+				t.Fatalf("ScrubOTPsAndSecrets(%q) = (%q, %d), want (%q, %d)", tc.input, got, count, tc.want, tc.wantCount)
+			}
+		})
+	}
+}

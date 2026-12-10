@@ -254,3 +254,176 @@ func TestGuard_MiddlewareDefenseInDepth(t *testing.T) {
 		}
 	})
 }
+
+func TestGuard_StrictRefererFallbackHeadersCookieAndAutoNativeBypass(t *testing.T) {
+	g, err := New(
+		WithCSRFToken("csrf-secret-token"),
+		WithAllowedOrigins("http://localhost:5173"),
+		WithStrictReferer(true),
+		WithFallbackCSRFHeaders(" ", "X-XSRF-Token", "X-Alt-CSRF"),
+		WithCSRFCookie("csrf_tok"),
+		WithAutoNativeBypass(true),
+		WithRequireLoopbackPeer(true),
+	)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	okHandler := g.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	makeReq := func(method, target string) *http.Request {
+		r := httptest.NewRequest(method, target, nil)
+		r.Host = "127.0.0.1:8080"
+		r.RemoteAddr = "127.0.0.1:51234"
+		return r
+	}
+
+	t.Run("strict_referer_checks", func(t *testing.T) {
+		// Same-origin Referer passes
+		rSame := makeReq(http.MethodGet, "/api/me")
+		rSame.Header.Set("Referer", "http://127.0.0.1:8080/dashboard?tab=1")
+		rec := httptest.NewRecorder()
+		okHandler.ServeHTTP(rec, rSame)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("same-origin Referer expected 200, got %d %s", rec.Code, rec.Body.String())
+		}
+
+		// Explicitly allowed origin Referer passes
+		rAllowed := makeReq(http.MethodGet, "/api/me")
+		rAllowed.Header.Set("Referer", "http://localhost:5173/settings")
+		recAllowed := httptest.NewRecorder()
+		okHandler.ServeHTTP(recAllowed, rAllowed)
+		if recAllowed.Code != http.StatusOK {
+			t.Fatalf("allowed-origin Referer expected 200, got %d %s", recAllowed.Code, recAllowed.Body.String())
+		}
+
+		// Cross-origin, malformed, relative, and non-http Referers blocked with ORIGIN_MISMATCH
+		for _, badRef := range []string{
+			"https://evil.example.com/attack",
+			"http://[::1",
+			"/relative/path",
+			"javascript://127.0.0.1:8080/x",
+		} {
+			rBad := makeReq(http.MethodGet, "/api/me")
+			rBad.Header.Set("Referer", badRef)
+			recBad := httptest.NewRecorder()
+			okHandler.ServeHTTP(recBad, rBad)
+			if recBad.Code != http.StatusForbidden || !strings.Contains(recBad.Body.String(), "ORIGIN_MISMATCH") {
+				t.Fatalf("Referer %q: expected ORIGIN_MISMATCH 403, got %d %s", badRef, recBad.Code, recBad.Body.String())
+			}
+		}
+
+		// When Origin is present, Origin governs (and valid Origin passes)
+		rOrigin := makeReq(http.MethodGet, "/api/me")
+		rOrigin.Header.Set("Origin", "http://127.0.0.1:8080")
+		rOrigin.Header.Set("Referer", "https://evil.example.com/ignored-when-origin-present")
+		recOrigin := httptest.NewRecorder()
+		okHandler.ServeHTTP(recOrigin, rOrigin)
+		if recOrigin.Code != http.StatusOK {
+			t.Fatalf("valid Origin with Referer expected 200, got %d", recOrigin.Code)
+		}
+	})
+
+	t.Run("fallback_csrf_headers_and_cookie", func(t *testing.T) {
+		// Primary header valid
+		rPrimary := makeReq(http.MethodPost, "/api/save")
+		rPrimary.Header.Set("Origin", "http://127.0.0.1:8080")
+		rPrimary.Header.Set(DefaultCSRFHeader, g.Token())
+		rec := httptest.NewRecorder()
+		okHandler.ServeHTTP(rec, rPrimary)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("primary header expected 200, got %d", rec.Code)
+		}
+
+		// Second fallback header valid when primary absent and first fallback wrong
+		rFallback := makeReq(http.MethodPost, "/api/save")
+		rFallback.Header.Set("Origin", "http://127.0.0.1:8080")
+		rFallback.Header.Set("X-XSRF-Token", "wrong")
+		rFallback.Header.Set("X-Alt-CSRF", g.Token())
+		recFallback := httptest.NewRecorder()
+		okHandler.ServeHTTP(recFallback, rFallback)
+		if recFallback.Code != http.StatusOK {
+			t.Fatalf("fallback header expected 200, got %d %s", recFallback.Code, recFallback.Body.String())
+		}
+
+		// Cookie fallback succeeds when no CSRF header is present
+		rCookie := makeReq(http.MethodPost, "/api/save")
+		rCookie.Header.Set("Origin", "http://127.0.0.1:8080")
+		rCookie.AddCookie(&http.Cookie{Name: "csrf_tok", Value: g.Token()})
+		recCookie := httptest.NewRecorder()
+		okHandler.ServeHTTP(recCookie, rCookie)
+		if recCookie.Code != http.StatusOK {
+			t.Fatalf("cookie fallback expected 200, got %d %s", recCookie.Code, recCookie.Body.String())
+		}
+
+		// Invalid header does NOT fall through to valid cookie
+		rBadHeaderGoodCookie := makeReq(http.MethodPost, "/api/save")
+		rBadHeaderGoodCookie.Header.Set("Origin", "http://127.0.0.1:8080")
+		rBadHeaderGoodCookie.Header.Set(DefaultCSRFHeader, "wrong-header")
+		rBadHeaderGoodCookie.AddCookie(&http.Cookie{Name: "csrf_tok", Value: g.Token()})
+		recBadHdr := httptest.NewRecorder()
+		okHandler.ServeHTTP(recBadHdr, rBadHeaderGoodCookie)
+		if recBadHdr.Code != http.StatusForbidden || !strings.Contains(recBadHdr.Body.String(), "CSRF_INVALID") {
+			t.Fatalf("expected CSRF_INVALID when header is wrong even with valid cookie, got %d", recBadHdr.Code)
+		}
+
+		// Wrong cookie rejected
+		rBadCookie := makeReq(http.MethodPost, "/api/save")
+		rBadCookie.Header.Set("Origin", "http://127.0.0.1:8080")
+		rBadCookie.AddCookie(&http.Cookie{Name: "csrf_tok", Value: "wrong"})
+		recBadCookie := httptest.NewRecorder()
+		okHandler.ServeHTTP(recBadCookie, rBadCookie)
+		if recBadCookie.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for wrong cookie, got %d", recBadCookie.Code)
+		}
+
+		// Missing both headers and cookie rejected for browser request
+		rMissing := makeReq(http.MethodPost, "/api/save")
+		rMissing.Header.Set("Referer", "http://127.0.0.1:8080/app")
+		recMissing := httptest.NewRecorder()
+		okHandler.ServeHTTP(recMissing, rMissing)
+		if recMissing.Code != http.StatusForbidden || !strings.Contains(recMissing.Body.String(), "CSRF_INVALID") {
+			t.Fatalf("expected CSRF_INVALID for browser POST without token, got %d", recMissing.Code)
+		}
+	})
+
+	t.Run("auto_native_bypass", func(t *testing.T) {
+		// Native non-browser POST (no Origin, Referer, Sec-Fetch-*) passes without CSRF token
+		rNative := makeReq(http.MethodPost, "/api/save")
+		rNative.Header.Set("Sec-Fetch-Mode", "   ") // whitespace-only ignored
+		recNative := httptest.NewRecorder()
+		okHandler.ServeHTTP(recNative, rNative)
+		if recNative.Code != http.StatusOK {
+			t.Fatalf("native non-browser POST expected 200, got %d %s", recNative.Code, recNative.Body.String())
+		}
+
+		// Native non-browser POST still enforces Host DNS-rebinding check
+		rEvilHost := makeReq(http.MethodPost, "/api/save")
+		rEvilHost.Host = "evil.example.com:8080"
+		recEvilHost := httptest.NewRecorder()
+		okHandler.ServeHTTP(recEvilHost, rEvilHost)
+		if recEvilHost.Code != http.StatusForbidden || !strings.Contains(recEvilHost.Body.String(), "DNS_REBINDING_BLOCKED") {
+			t.Fatalf("native POST with evil Host expected DNS_REBINDING_BLOCKED 403, got %d", recEvilHost.Code)
+		}
+
+		// Native non-browser POST still enforces loopback peer check
+		rEvilPeer := makeReq(http.MethodPost, "/api/save")
+		rEvilPeer.RemoteAddr = "203.0.113.10:5000"
+		recEvilPeer := httptest.NewRecorder()
+		okHandler.ServeHTTP(recEvilPeer, rEvilPeer)
+		if recEvilPeer.Code != http.StatusForbidden || !strings.Contains(recEvilPeer.Body.String(), "NON_LOOPBACK_PEER") {
+			t.Fatalf("native POST with non-loopback peer expected NON_LOOPBACK_PEER 403, got %d", recEvilPeer.Code)
+		}
+
+		// Request with any Sec-Fetch-* header is treated as a browser request requiring CSRF
+		rSecFetch := makeReq(http.MethodPost, "/api/save")
+		rSecFetch.Header.Set("Sec-Fetch-Mode", "cors")
+		recSecFetch := httptest.NewRecorder()
+		okHandler.ServeHTTP(recSecFetch, rSecFetch)
+		if recSecFetch.Code != http.StatusForbidden || !strings.Contains(recSecFetch.Body.String(), "CSRF_INVALID") {
+			t.Fatalf("Sec-Fetch-* POST without CSRF expected CSRF_INVALID 403, got %d", recSecFetch.Code)
+		}
+	})
+}

@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+
+package deltasync
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Record represents a single versioned entity participating in bidirectional LWW delta sync.
+type Record[T any] struct {
+	SyncID         string `json:"sync_id"`
+	EntityType     string `json:"entity_type"`
+	Payload        T      `json:"payload"`
+	UpdatedAtMs    int64  `json:"updated_at_ms"`
+	Deleted        bool   `json:"deleted"`
+	OriginDeviceID string `json:"origin_device_id"`
+}
+
+// MergeStats summarizes the disposition of incoming records during MergeLWW.
+type MergeStats struct {
+	AcceptedIncoming int `json:"accepted_incoming"`
+	Deduped          int `json:"deduped"`
+	KeptLocal        int `json:"kept_local"`
+	Rejected         int `json:"rejected"`
+}
+
+// MergeResult holds the merged record state, deterministic outgoing delta records
+// for the syncing peer, the advanced cursor timestamp, and merge statistics.
+type MergeResult[T any] struct {
+	Merged       map[string]Record[T] `json:"merged"`
+	Outgoing     []Record[T]          `json:"outgoing"`
+	NextCursorMs int64                `json:"next_cursor_ms"`
+	Stats        MergeStats           `json:"stats"`
+}
+
+const (
+	conflictKeepLocal = -1
+	conflictDeduped   = 0
+	conflictAcceptInc = 1
+)
+
+// MergeLWW merges incoming records into a cloned copy of local using deterministic
+// Last-Write-Wins conflict resolution without mutating the caller's local map:
+//
+//   - Incoming records with an empty SyncID or an EntityType not present in
+//     allowedTypes (when allowedTypes is non-empty) are rejected.
+//   - Higher UpdatedAtMs wins.
+//   - On an exact UpdatedAtMs tie: identical (Deleted, OriginDeviceID) is deduped;
+//     otherwise Deleted == true wins (preventing zombie resurrection);
+//     otherwise the lexicographically higher OriginDeviceID wins.
+//   - Outgoing contains all merged records with UpdatedAtMs > sinceCursorMs and
+//     OriginDeviceID != deviceID, deterministically sorted by (UpdatedAtMs, SyncID).
+//   - NextCursorMs is the maximum UpdatedAtMs across the merged state and sinceCursorMs.
+func MergeLWW[T any](
+	local map[string]Record[T],
+	incoming []Record[T],
+	deviceID string,
+	sinceCursorMs int64,
+	allowedTypes map[string]struct{},
+) MergeResult[T] {
+	merged := make(map[string]Record[T], len(local)+len(incoming))
+	maps.Copy(merged, local)
+
+	var stats MergeStats
+	for _, inc := range incoming {
+		if !isValidIncoming(inc, allowedTypes) {
+			stats.Rejected++
+			continue
+		}
+
+		existing, exists := merged[inc.SyncID]
+		if !exists {
+			merged[inc.SyncID] = inc
+			stats.AcceptedIncoming++
+			continue
+		}
+
+		switch resolveConflict(existing, inc) {
+		case conflictAcceptInc:
+			merged[inc.SyncID] = inc
+			stats.AcceptedIncoming++
+		case conflictDeduped:
+			stats.Deduped++
+		default:
+			stats.KeptLocal++
+		}
+	}
+
+	nextCursorMs := sinceCursorMs
+	outgoing := make([]Record[T], 0)
+	for _, rec := range merged {
+		if rec.UpdatedAtMs > nextCursorMs {
+			nextCursorMs = rec.UpdatedAtMs
+		}
+		if rec.UpdatedAtMs > sinceCursorMs && rec.OriginDeviceID != deviceID {
+			outgoing = append(outgoing, rec)
+		}
+	}
+
+	slices.SortFunc(outgoing, func(a, b Record[T]) int {
+		if c := cmp.Compare(a.UpdatedAtMs, b.UpdatedAtMs); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.SyncID, b.SyncID)
+	})
+
+	return MergeResult[T]{
+		Merged:       merged,
+		Outgoing:     outgoing,
+		NextCursorMs: nextCursorMs,
+		Stats:        stats,
+	}
+}
+
+func isValidIncoming[T any](inc Record[T], allowedTypes map[string]struct{}) bool {
+	if strings.TrimSpace(inc.SyncID) == "" {
+		return false
+	}
+	if len(allowedTypes) > 0 {
+		if _, ok := allowedTypes[inc.EntityType]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveConflict[T any](existing, incoming Record[T]) int {
+	if incoming.UpdatedAtMs > existing.UpdatedAtMs {
+		return conflictAcceptInc
+	}
+	if incoming.UpdatedAtMs < existing.UpdatedAtMs {
+		return conflictKeepLocal
+	}
+	if incoming.Deleted == existing.Deleted && incoming.OriginDeviceID == existing.OriginDeviceID {
+		return conflictDeduped
+	}
+	if incoming.Deleted != existing.Deleted {
+		if incoming.Deleted {
+			return conflictAcceptInc
+		}
+		return conflictKeepLocal
+	}
+	if incoming.OriginDeviceID > existing.OriginDeviceID {
+		return conflictAcceptInc
+	}
+	return conflictKeepLocal
+}
+
+// PruneTombstones deletes all tombstoned (Deleted == true) records from records
+// whose UpdatedAtMs is strictly less than olderThanMs and returns the number
+// of removed entries.
+func PruneTombstones[T any](records map[string]Record[T], olderThanMs int64) int {
+	pruned := 0
+	for id, rec := range records {
+		if rec.Deleted && rec.UpdatedAtMs < olderThanMs {
+			delete(records, id)
+			pruned++
+		}
+	}
+	return pruned
+}

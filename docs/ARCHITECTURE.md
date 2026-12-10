@@ -36,7 +36,8 @@ Layer 4: Transport Adapters
 Layer 3: Cross-Cutting Middleware & HTTP Utilities
          ├── idempotency, pagination, rbac, rbaccontext
          ├── health, recovery, securityheaders, ratelimit, requestid, httputil
-         ├── compress (Brotli/Gzip + PrecompressedFileServer), etag, loopbackguard, sse, tenantguard
+         ├── compress (Brotli/Gzip + PrecompressedFileServer), etag, loopbackguard, reverseproxy, sse, tenantguard
+         ├── hmacauth (canonical HMAC-SHA256 signing, anti-replay, private/Tailscale peer guard)
          ├── httpclient (resilient client composing rate limit, circuit breaker, retry)
          └── db (PostgreSQL pgxpool), sqlite (embedded WAL helper), validation, telemetry
               │
@@ -53,7 +54,7 @@ Layer 1: Low-Level Foundation & Primitives (Zero internal/external dependencies)
          ├── clock (Clock, RealClock, FakeClock mockable time abstraction)
          ├── metrics (Counter, Gauge, Histogram interfaces & noop fallbacks)
          ├── apperror (canonical application error codes)
-         ├── sliceutil, maputil, stringutil, piimask, timeutil, cryptoutil
+         ├── sliceutil, maputil, stringutil, piimask, deltasync, timeutil, cryptoutil
          ├── env (typed OS environment parsing)
          └── logger (contextual slog wrapper with sampling and redaction)
 ```
@@ -99,7 +100,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 
 ---
 
-## 4. Master Module Directory (43 Packages)
+## 4. Master Module Directory (46 Packages)
 
 | Package | Layer | Primary Responsibility | Key Types / Constructors |
 |---|:---:|---|---|
@@ -112,33 +113,36 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `compress` | 3 | RFC 9110 Brotli (`br`) & Gzip (`gzip`) SSE-safe compression + precompressed static/SPA server | `Middleware`, `Negotiate`, `PrecompressedFileServer`, `PrecompressedFS`, `Config` |
 | `cryptoutil` | 1 | Bcrypt hashing (cost 12) and CSPRNG string generation | `HashPassword`, `GenerateTempPassword` |
 | `db` | 3 | PostgreSQL pgxpool lifecycle, DBTX querier abstraction, and transactional helpers | `Connect`, `DBTX`, `WithTx`, `WithQuerier`, `GetQuerier`, `WithMaxConns` |
+| `deltasync` | 1 | Generic bidirectional LWW delta synchronization engine with tombstone-safe conflict resolution | `Record`, `MergeStats`, `MergeResult`, `MergeLWW`, `PruneTombstones` |
 | `env` | 1 | Zero-dependency typed environment variable retrieval | `String`, `Int`, `Bool`, `MustString` |
 | `etag` | 3 | RFC 9110 ETag / `If-None-Match` (`304`) & version-gated JSON middleware | `Middleware`, `Compute`, `Match`, `WriteVersionedJSON`, `WithAppVersion`, `WithIgnoreJSONKeys` |
 | `fsm` | 2 | Declarative in-memory finite state machine with O(1) state transitions | `Machine`, `NewMachine`, `Transition`, `CanTransition`, `ValidateTransition` |
 | `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Telemetry`, `AuthMiddleware`, `RBAC`, `REDMetrics`, `ETag`, `EdgeCache`, `LoopbackGuard`, `SSE` |
 | `health` | 3 | Kubernetes-compliant liveness and readiness probes | `Handler`, `New`, `WithChecker` |
+| `hmacauth` | 3 | Canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard | `SignRequest`, `VerifySignature`, `NonceStore`, `NewNonceStore`, `IsPrivateOrTailscaleIP`, `NewMiddleware` |
 | `httpclient` | 3 | Resilient composed HTTP client pipeline with circuit breaker, rate limit, and retry | `New`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker` |
 | `httpmw` | 4 | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite | `Chain`, `Use`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `SSE` |
 | `httputil` | 3 | Standard JSON response envelopes and domain error mapping | `OK`, `Created`, `ErrorFromDomain` |
 | `idempotency` | 3 | Two-phase atomic request locking and response replay | `Store`, `MemoryStore`, `PGStore`, `NewPGStore`, `Middleware` |
 | `jwks` | 3 | Thread-safe cached ECDSA P-256 JWKS public key resolver | `Resolver`, `NewResolver`, `GetECPublicKey` |
 | `logger` | 1 | Context-aware structured JSON logging via `log/slog` | `Default`, `WithContext`, `FromContext` |
-| `loopbackguard` | 3 | Local-first loopback guard, DNS-rebinding Host allowlist, Same-Origin & CSRF verification | `ValidateLoopbackAddr`, `Guard`, `New`, `GenerateCSRFToken` |
+| `loopbackguard` | 3 | Local-first loopback guard, DNS-rebinding Host allowlist, Same-Origin/Referer & CSRF verification | `ValidateLoopbackAddr`, `Guard`, `New`, `GenerateCSRFToken`, `WithStrictReferer`, `WithAutoNativeBypass` |
 | `maputil` | 1 | Generic type-safe map transformations | `Merge`, `Filter` |
 | `metrics` | 1 | Framework-agnostic instrumentation interfaces | `Counter`, `Gauge`, `Histogram` |
 | `pagination` | 3 | Clamped offset and cursor pagination and SQL calculations | `Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor` |
-| `piimask` | 1 | Rune-safe person name/identifier masking and salted SHA-256 client IP digests for DPDP/GDPR audit trails | `MaskPersonName`, `MaskIdentifier`, `HashClientIP` |
+| `piimask` | 1 | Rune-safe person name/identifier masking, salted SHA-256 IP digests, and OTP/secret scrubbing for DPDP/GDPR logs | `MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets` |
 | `ratelimit` | 3 | In-memory and PostgreSQL IP rate limiting (TokenBucket, SlidingWindow) | `NewTokenBucket`, `NewSlidingWindow`, `NewPGRateLimiter` |
 | `rbac` | 3 | Multi-segment wildcard permission evaluator | `Match`, `HasPermission` |
 | `rbaccontext` | 3 | Context-bound permission attachment and verification | `WithPermissions`, `Can`, `CanAll` |
 | `recovery` | 3 | Panic recovery middleware with structured logging | `Middleware`, `WithLogger` |
 | `requestid` | 3 | Correlation ID extraction and context propagation | `Middleware`, `FromContext` |
 | `retry` | 2 | Context-aware retry execution with backoff algorithms | `Do`, `DoWithResult`, `Constant`, `ExponentialJitter` |
+| `reverseproxy` | 3 | Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, and SSE flushing | `Route`, `Config`, `Proxy`, `New` |
 | `securityheaders` | 3 | OWASP defensive security headers middleware (`WithDisableHSTS`, `WithCacheControl`) | `New`, `Default`, `WithDisableHSTS`, `WithCacheControl` |
 | `shutdown` | 2 | Coordinated graceful OS signal teardown manager | `Manager`, `New`, `Register`, `Wait` |
 | `sliceutil` | 1 | Generic slice algorithms | `Reduce`, `GroupBy`, `Chunk`, `Unique`, `Flatten`, `First` |
 | `sqlite` | 3 | Driver-agnostic embedded SQLite WAL helper (`BEGIN IMMEDIATE`, `user_version`, `VACUUM INTO`) | `Open`, `Wrap`, `DB`, `WithImmediateTx`, `Migrate`, `Backup`, `Checkpoint` |
-| `sse` | 3 | First-class Server-Sent Events (`text/event-stream`) streaming helper | `Stream`, `Event`, `NewStream`, `Handler`, `WithHeartbeat` |
+| `sse` | 3 | First-class Server-Sent Events (`text/event-stream`) streaming & upstream relay helper | `Stream`, `Event`, `NewStream`, `Handler`, `RelayStream`, `WithHeartbeat`, `WithRelayHeartbeat` |
 | `stringutil` | 1 | Sensitive data masking, truncation, and secure random generators | `MaskEmail`, `MaskPhone`, `Truncate`, `RandomAlphanumeric`, `RandomSecureString` |
 | `telemetry` | 3 | OpenTelemetry provider initialization and span helpers | `InitProvider`, `NewTracerProvider`, `StartSpan` |
 | `tenantguard` | 3 | Zero-dependency `net/http` cross-tenant IDOR membership guard with fail-closed `400`/`403` enforcement | `RequireTenant`, `Config`, `MembershipChecker`, `WithTenantID`, `TenantIDFromContext` |
@@ -287,11 +291,11 @@ func main() {
 
 ## 8. AI Agent Skills & Context Routing (`AGENTS.md` + `skills/`)
 
-To prevent LLM context bloat across all 43 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
-- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 43-package router and truth-gate guide
+To prevent LLM context bloat across all 46 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
+- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 46-package router and truth-gate guide
 - [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus`), concurrency, and deterministic time
-- [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines, SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `sse`, `tenantguard`, `ginmw.EdgeCache`, HTTP client/utilities, idempotency, and pagination
-- [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, JWKS, dynamic RBAC, bcrypt `cryptoutil`, `logger`, and `telemetry`
-- [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `env`, `sliceutil`, `maputil`, `stringutil`, `piimask`, `timeutil`, and `uuidutil`
+- [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines, SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `reverseproxy`, `sse` (`RelayStream`), `tenantguard`, `ginmw.EdgeCache`, HTTP client/utilities, idempotency, and pagination
+- [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, `hmacauth`, JWKS, dynamic RBAC, bcrypt `cryptoutil`, `logger`, and `telemetry`
+- [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `deltasync`, `env`, `sliceutil`, `maputil`, `stringutil`, `piimask`, `timeutil`, and `uuidutil`
 
 

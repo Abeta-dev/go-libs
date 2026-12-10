@@ -1,15 +1,16 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), RBAC authorization, JWKS public key resolution, bcrypt cryptography, structured logging, and OpenTelemetry tracing using github.com/abeta-dev/go-libs@v0.7.1 (db, sqlite, rbac, rbaccontext, jwks, cryptoutil, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, bcrypt cryptography, structured logging, and OpenTelemetry tracing using github.com/abeta-dev/go-libs@v0.8.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, telemetry, logger — 100.0% statement coverage).
 ---
 
-# `go-libs-data-security` Subskill (`@v0.7.1` · `100.0%` coverage)
+# `go-libs-data-security` Subskill (`@v0.8.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/db`
 - `github.com/abeta-dev/go-libs/sqlite`
 - `github.com/abeta-dev/go-libs/rbac`
 - `github.com/abeta-dev/go-libs/rbaccontext`
+- `github.com/abeta-dev/go-libs/hmacauth`
 - `github.com/abeta-dev/go-libs/jwks`
 - `github.com/abeta-dev/go-libs/cryptoutil`
 - `github.com/abeta-dev/go-libs/telemetry`
@@ -34,11 +35,12 @@ err = db.WithTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
 
 For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.org/sqlite`, `mattn/go-sqlite3`, `ncruces/go-sqlite3`), open with `sqlite.Open(ctx, path, sqlite.WithBusyTimeout(5*time.Second))`, run schema migrations via `db.Migrate(ctx, migrations)` (`PRAGMA user_version`), serialize writes via `db.WithImmediateTx(ctx, fn)` (`BEGIN IMMEDIATE`), and take atomic online backups via `db.Backup(ctx, destPath)` (`VACUUM INTO` + atomic rename).
 
-## 2. JWKS Verification & Dynamic RBAC (`jwks`, `rbac`, `rbaccontext`)
+## 2. HMAC Request Signing, JWKS Verification & Dynamic RBAC (`hmacauth`, `jwks`, `rbac`, `rbaccontext`)
 
-1. Resolve and cache remote ECDSA P-256 JWKS public keys using `jwks.NewResolver(jwksURL, 15*time.Minute)` and `resolver.GetECPublicKey(kid)`.
-2. Evaluate wildcard permissions (`orders:*`, `invoices:approve`) using `rbac.NewEngine()` or `rbac.HasPermission(granted, required)`.
-3. Attach and verify request permissions in handlers via `rbaccontext.WithPermissions(ctx, perms)` and `rbaccontext.Can(ctx, "invoices:approve")`.
+1. Protect peer-to-peer or Tailscale/LAN sync endpoints with `hmacauth.NewMiddleware(hmacauth.Config{Secret, MaxClockSkew, RequirePrivateNetwork, NonceStore})`, `hmacauth.SignRequest`, `hmacauth.VerifySignature`, and `hmacauth.IsPrivateOrTailscaleIP`.
+2. Resolve and cache remote ECDSA P-256 JWKS public keys using `jwks.NewResolver(jwksURL, 15*time.Minute)` and `resolver.GetECPublicKey(kid)`.
+3. Evaluate wildcard permissions (`orders:*`, `invoices:approve`) using `rbac.NewEngine()` or `rbac.HasPermission(granted, required)`.
+4. Attach and verify request permissions in handlers via `rbaccontext.WithPermissions(ctx, perms)` and `rbaccontext.Can(ctx, "invoices:approve")`.
 
 ## 3. Password Hashing & CSPRNG Generation (`cryptoutil`)
 

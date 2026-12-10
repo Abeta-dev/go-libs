@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 
 	"github.com/abeta-dev/go-libs/sse"
 )
@@ -22,4 +23,16 @@ func ExampleHandler() {
 	// Output:
 	// event: token
 	// data: hello
+}
+
+func ExampleRelayStream() {
+	rec := httptest.NewRecorder()
+	err := sse.RelayStream(context.Background(), rec, strings.NewReader("event: delta\ndata: hi\n\n"))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(rec.Body.String())
+	// Output:
+	// event: delta
+	// data: hi
 }

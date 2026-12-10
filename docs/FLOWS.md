@@ -1,8 +1,8 @@
-# End-to-End Execution Flows — `go-libs` (`v0.7.1`)
+# End-to-End Execution Flows — `go-libs` (`v0.8.0`)
 
 > **Step 3 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> **`docs/FLOWS.md`** -> `skills/*/SKILL.md` -> `docs/CODEGRAPH.md` -> targeted source reads only for verification).
 
-This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.7.1`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
+This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.8.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
 
 ---
 
@@ -33,7 +33,7 @@ flowchart LR
 - **`securityheaders` & `loopbackguard` before `compress` & handlers**: Local desktop/edge BFFs disable HSTS with `securityheaders.WithDisableHSTS()` and set `securityheaders.WithCacheControl("private, no-cache")` when pairing with `etag`.
 - **`compress` excludes `text/event-stream`**: Streaming SSE responses bypass dynamic compression buffering automatically so tokens flush immediately.
 - **`etag` hashes canonical JSON**: Configured JSON keys (e.g., `cached_at_iso`, `generated_at_iso`) are excluded before hashing; `X-Client-App-Version` mismatch auto-busts `If-None-Match` and returns `200 OK` with fresh `X-App-Version` and `X-Page-Version`.
-- **`ginmw.EdgeCache` & `tenantguard` & `piimask`**: Use `ginmw.EdgeCache` / `EdgeCacheWithConfig` for CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`) with non-destructive `Vary` merging and `no-store` clamping; enforce cross-tenant membership on `net/http` routes with `tenantguard.RequireTenant` (fail-closed `400`/`403`); mask person names/identifiers and salt-hash client IPs in audit/consent logs using `piimask.MaskPersonName`, `piimask.MaskIdentifier`, and `piimask.HashClientIP`.
+- **`ginmw.EdgeCache` & `tenantguard` & `piimask`**: Use `ginmw.EdgeCache` / `EdgeCacheWithConfig` for CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`) with non-destructive `Vary` merging and `no-store` clamping; enforce cross-tenant membership on `net/http` routes with `tenantguard.RequireTenant` (fail-closed `400`/`403`); mask person names/identifiers, salt-hash client IPs, and scrub OTPs/Bearer tokens/API keys using `piimask.MaskPersonName`, `piimask.MaskIdentifier`, `piimask.HashClientIP`, and `piimask.ScrubOTPsAndSecrets`.
 
 ---
 
@@ -72,6 +72,7 @@ sequenceDiagram
 2. Reads optional `Last-Event-ID` header for client resume semantics.
 3. Optional heartbeat loop sends `: keepalive\n\n` comments on the configured interval to prevent proxy idle timeouts.
 4. `Send(sse.Event{ID, Event, Data, Retry})` writes framed SSE payloads and immediately flushes; exits cleanly when `r.Context().Done()` fires.
+5. For proxying upstream SSE streams, `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(interval))` streams lines/frames with immediate flushing, idle keepalive comments, and clean cancellation.
 
 ### Precompressed Static / SPA Assets (`compress.PrecompressedFileServer`)
 1. Cleans request path and prevents traversal outside `rootDir`.
@@ -84,8 +85,9 @@ sequenceDiagram
 
 1. **Bind-address validation**: `ValidateLoopbackAddr(addr)` refuses non-loopback listeners before `net.Listen`.
 2. **DNS-rebinding defense**: Request `Host` header must match the configured loopback allowlist (`127.0.0.1`, `localhost`, `[::1]`).
-3. **Browser fetch metadata & origin check**: Rejects cross-site requests via `Sec-Fetch-Site` and `Origin` verification.
-4. **State-changing CSRF verification**: Mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) require constant-time match against the per-boot ephemeral token (`X-CSRF-Token` header).
+3. **Browser fetch metadata & origin/referer check**: Rejects cross-site requests via `Sec-Fetch-Site`, `Origin`, and optional `WithStrictReferer(true)` verification.
+4. **State-changing CSRF verification**: Mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) require constant-time match against the per-boot ephemeral token via primary header, `WithFallbackCSRFHeaders(...)`, or `WithCSRFCookie(...)`, with optional `WithAutoNativeBypass(true)` for non-browser native clients.
+5. **Signed peer-to-peer sync & allowlisted proxying**: Combine `hmacauth.NewMiddleware` (canonical HMAC-SHA256 + `NonceStore` + `IsPrivateOrTailscaleIP`), `deltasync.MergeLWW` / `PruneTombstones`, and `reverseproxy.New` (exact `(Method, Path)` allowlist + per-route circuit breakers + SSE flushing) for multi-device BFFs.
 
 ---
 

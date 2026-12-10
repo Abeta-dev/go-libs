@@ -1,12 +1,13 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities and domain error handling using github.com/abeta-dev/go-libs@v0.7.1 (apperror, env, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, parsing environment config, or manipulating slices, maps, strings, business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, generic LWW delta-sync, OTP/secret scrubbing, and domain error handling using github.com/abeta-dev/go-libs@v0.8.0 (apperror, deltasync, env, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, parsing environment config, merging multi-device deltas, scrubbing secrets, or manipulating slices, maps, strings, business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
-# `go-libs-foundation` Subskill (`@v0.7.1` · `100.0%` coverage)
+# `go-libs-foundation` Subskill (`@v0.8.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
+- `github.com/abeta-dev/go-libs/deltasync`
 - `github.com/abeta-dev/go-libs/env`
 - `github.com/abeta-dev/go-libs/sliceutil`
 - `github.com/abeta-dev/go-libs/maputil`
@@ -42,7 +43,8 @@ Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`,
 
 ## 4. String Masking, Time & UUIDv4/UUIDv7 Helpers (`stringutil`, `timeutil`, `uuidutil`)
 
-- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, and deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`.
+- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, and OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`.
+- **`deltasync`**: Generic bidirectional Last-Write-Wins delta synchronization via `deltasync.MergeLWW(local, incoming, deviceID, sinceCursorMs, allowedTypes)` and tombstone compaction via `deltasync.PruneTombstones(records, olderThanMs)`.
 - **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`.
 - **`timeutil`**: `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t)`, `timeutil.EndOfDay(t)`, `timeutil.NowIn(tz)`.
 - **`uuidutil`**:

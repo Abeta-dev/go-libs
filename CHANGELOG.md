@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
+### Added
+- `hmacauth`: Added `SignRequest`, `VerifySignature`, `NonceStore`, `NewNonceStore`, `IsPrivateOrTailscaleIP`, `Config`, `NewMiddleware`, `DefaultTimestampHeader`, `DefaultNonceHeader`, `DefaultSignatureHeader`, `DefaultMaxClockSkew`, `DefaultMaxBodyBytes`, `DefaultNonceTTL`, `DefaultNonceMaxEntries`, and `ErrMissingSecret` for zero-dependency canonical HMAC-SHA256 request signing/verification, bounded sliding-window anti-replay tracking, and private/Tailscale CGNAT peer filtering.
+- `deltasync`: Added `Record`, `MergeStats`, `MergeResult`, `MergeLWW`, and `PruneTombstones` for zero-dependency generic bidirectional Last-Write-Wins (LWW) delta synchronization with deterministic tombstone-safe conflict resolution and cursor advancement.
+- `reverseproxy`: Added `Route`, `Config`, `Proxy`, `New`, `DefaultTimeout`, `DefaultMaxBodyBytes`, `DefaultBreakerMaxFailures`, `DefaultBreakerResetTimeout`, `ErrInvalidBaseURL`, `ErrNoRoutes`, and `ErrInvalidRoute` for minimal-footprint allowlisted HTTP reverse proxying with per-route circuit breakers, body limits, strict header allowlisting, and SSE chunk flushing.
+- `loopbackguard`: Added `WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, and `WithAutoNativeBypass` for Referer same-origin validation when `Origin` is absent, ordered fallback CSRF headers, CSRF cookie fallback, and automatic native non-browser bypass.
+- `piimask`: Added `ScrubOTPsAndSecrets` for redacting Google `G-######` codes, context-anchored OTP/MPIN/CVV/passcodes, HTTP Bearer tokens, and common API key prefixes while preserving currency amounts and ISO dates.
+- `sse`: Added `RelayStream`, `RelayOption`, `WithRelayHeartbeat`, and `ErrNilSource` for proxying upstream `io.Reader` Server-Sent Events streams with immediate flushing, clean context cancellation, and idle keepalive comments.
+
+### Documentation
+- **Release `v0.8.0` Grounding & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 46 packages (33 Depth-0 pure leaves, 40 minimal-footprint leaves), updated `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, `.github/CODEOWNERS`, and `.github/module-agents.json` with 100.0% statement coverage.
+
 ## [0.7.1] - 2026-12-10
 
 ### Changed

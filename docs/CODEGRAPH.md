@@ -1,16 +1,16 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.7.1)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.8.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.7.1`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.8.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.7.1`) |
-| **Indexed Go Packages** | `43` (`31` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `788` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.8.0`) |
+| **Indexed Go Packages** | `46` (`33` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `830` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -22,38 +22,41 @@ This deterministic AST index maps every production package, internal/external de
 | `async` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `bodylimit` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 4 |
 | `cache` | 1 | 0 | `clock`, `metrics` | `golang.org/x/sync/singleflight` | 58 |
-| `circuitbreaker` | 1 | 1 | `clock`, `metrics` | _stdlib only_ | 23 |
+| `circuitbreaker` | 1 | 2 | `clock`, `metrics` | _stdlib only_ | 23 |
 | `clock` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 37 |
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 22 |
 | `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 8 |
 | `db` | 2 | 1 | `ratelimit` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn`, `github.com/jackc/pgx/v5/pgxpool` | 24 |
+| `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `etag` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `fsm` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `ginmw` | 4 | 0 | `compress`, `etag`, `httputil`, `idempotency`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 82 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 13 |
+| `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 20 |
 | `httpmw` | 2 | 0 | `bodylimit`, `compress`, `etag`, `httputil`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | _stdlib only_ | 44 |
 | `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `idempotency` | 3 | 1 | `db` | `github.com/jackc/pgx/v5` | 43 |
 | `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
 | `logger` | 1 | 2 | `clock` | _stdlib only_ | 39 |
-| `loopbackguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 22 |
+| `loopbackguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 26 |
 | `maputil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 2 |
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
-| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 3 |
+| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 4 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 38 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `rbaccontext` | 1 | 2 | `rbac` | _stdlib only_ | 5 |
 | `recovery` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/trace` | 3 |
 | `requestid` | 0 | 2 | _none (pure leaf)_ | `github.com/google/uuid` | 3 |
 | `retry` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 9 |
+| `reverseproxy` | 2 | 0 | `circuitbreaker` | _stdlib only_ | 12 |
 | `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `shutdown` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `sliceutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `sqlite` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 46 |
-| `sse` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 19 |
+| `sse` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `stringutil` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 18 |
 | `tenantguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
@@ -67,6 +70,7 @@ This deterministic AST index maps every production package, internal/external de
 - **`clock`** — imported by `5` internal packages
 - **`metrics`** — imported by `5` internal packages
 - **`ratelimit`** — imported by `3` internal packages
+- **`circuitbreaker`** — imported by `2` internal packages
 - **`compress`** — imported by `2` internal packages
 - **`etag`** — imported by `2` internal packages
 - **`httputil`** — imported by `2` internal packages
@@ -77,7 +81,6 @@ This deterministic AST index maps every production package, internal/external de
 - **`securityheaders`** — imported by `2` internal packages
 - **`sse`** — imported by `2` internal packages
 - **`bodylimit`** — imported by `1` internal packages
-- **`circuitbreaker`** — imported by `1` internal packages
 - **`db`** — imported by `1` internal packages
 - **`idempotency`** — imported by `1` internal packages
 - **`rbac`** — imported by `1` internal packages
@@ -137,6 +140,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `WithQuerier` (`db/context.go:41`), `GetQuerier` (`db/context.go:47`), `WithTx` (`db/context.go:61`), `WithMaxConns` (`db/db.go:17`), `WithMinConns` (`db/db.go:24`), `Connect` (`db/db.go:38`), `WithPGRateLimiterTableName` (`db/ratelimit.go:50`), `WithPGRateLimiterTimeout` (`db/ratelimit.go:57`), `NewPGRateLimiter` (`db/ratelimit.go:66`), `*PGRateLimiter.Allow` (`db/ratelimit.go:98`), `*PGRateLimiter.AllowWithContext` (`db/ratelimit.go:103`), `*PGRateLimiter.AllowN` (`db/ratelimit.go:108`), `*PGRateLimiter.AllowNWithContext` (`db/ratelimit.go:113`), `*PGRateLimiter.Remaining` (`db/ratelimit.go:163`), `*PGRateLimiter.Reset` (`db/ratelimit.go:199`)
 - **Constants / Vars**: `ConnKey` (`db/context.go:38`), `DefaultRateLimitTableName` (`db/ratelimit.go:18`), `RateLimitSchemaDDL` (`db/ratelimit.go:21`)
 
+### `deltasync` (5 symbols)
+
+- **Types / Interfaces / Structs**: `Record` (`deltasync/deltasync.go:13`), `MergeStats` (`deltasync/deltasync.go:23`), `MergeResult` (`deltasync/deltasync.go:32`)
+- **Functions / Methods**: `MergeLWW` (`deltasync/deltasync.go:57`), `PruneTombstones` (`deltasync/deltasync.go:155`)
+
 ### `env` (6 symbols)
 
 - **Functions / Methods**: `String` (`env/env.go:17`), `Int` (`env/env.go:26`), `Bool` (`env/env.go:40`), `Duration` (`env/env.go:54`), `MustString` (`env/env.go:68`), `MustInt` (`env/env.go:77`)
@@ -162,6 +170,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 - **Types / Interfaces / Structs**: `Response` (`health/health.go:34`), `CheckResult` (`health/health.go:43`), `RuntimeInfo` (`health/health.go:49`), `Checker` (`health/health.go:62`), `Service` (`health/health.go:67`), `Option` (`health/health.go:74`)
 - **Functions / Methods**: `WithStartTime` (`health/health.go:77`), `WithChecker` (`health/health.go:83`), `WithRuntimeInfo` (`health/health.go:88`), `New` (`health/health.go:93`), `*Service.Handler` (`health/health.go:106`), `LivenessHandler` (`health/health.go:176`), `ReadinessHandler` (`health/health.go:185`)
+
+### `hmacauth` (16 symbols)
+
+- **Types / Interfaces / Structs**: `NonceStore` (`hmacauth/hmacauth.go:92`), `Config` (`hmacauth/hmacauth.go:175`)
+- **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:50`), `VerifySignature` (`hmacauth/hmacauth.go:70`), `NewNonceStore` (`hmacauth/hmacauth.go:102`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:120`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:163`), `NewMiddleware` (`hmacauth/hmacauth.go:203`)
+- **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:26`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:28`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:30`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:32`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:34`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:36`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:38`), `ErrMissingSecret` (`hmacauth/hmacauth.go:42`)
 
 ### `httpclient` (20 symbols)
 
@@ -198,10 +212,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `Default` (`logger/logger.go:24`), `WithContext` (`logger/logger.go:47`), `FromContext` (`logger/logger.go:56`), `WithField` (`logger/logger.go:66`), `WithFields` (`logger/logger.go:72`), `WithLogger` (`logger/middleware.go:26`), `WithRequestIDHeader` (`logger/middleware.go:35`), `WithExtraAttributes` (`logger/middleware.go:44`), `*statusRecorder.WriteHeader` (`logger/middleware.go:56`), `*statusRecorder.Write` (`logger/middleware.go:61`), `Middleware` (`logger/middleware.go:106`), `WithRedactedKeys` (`logger/redactor.go:25`), `WithRedactedPattern` (`logger/redactor.go:36`), `WithMask` (`logger/redactor.go:45`), `NewRedactingHandler` (`logger/redactor.go:77`), `*RedactingHandler.Enabled` (`logger/redactor.go:96`), `*RedactingHandler.Handle` (`logger/redactor.go:101`), `*RedactingHandler.WithAttrs` (`logger/redactor.go:118`), `*RedactingHandler.WithGroup` (`logger/redactor.go:132`), `WithSamplingClock` (`logger/sampler.go:30`), `WithBypassLevel` (`logger/sampler.go:38`), `WithSamplingKeyFunc` (`logger/sampler.go:45`), `WithSampler` (`logger/sampler.go:52`), `*tokenBucketSampler.Allow` (`logger/sampler.go:87`), `NewSamplingHandler` (`logger/sampler.go:121`), `*SamplingHandler.Enabled` (`logger/sampler.go:145`), `*SamplingHandler.Handle` (`logger/sampler.go:151`), `*SamplingHandler.WithAttrs` (`logger/sampler.go:162`), `*SamplingHandler.WithGroup` (`logger/sampler.go:172`)
 - **Constants / Vars**: `DefaultRequestIDHeader` (`logger/middleware.go:13`), `DefaultMask` (`logger/redactor.go:13`), `DefaultRedactedKeys` (`logger/redactor.go:54`)
 
-### `loopbackguard` (22 symbols)
+### `loopbackguard` (26 symbols)
 
-- **Types / Interfaces / Structs**: `Option` (`loopbackguard/loopbackguard.go:106`), `Guard` (`loopbackguard/loopbackguard.go:213`)
-- **Functions / Methods**: `ValidateLoopbackAddr` (`loopbackguard/loopbackguard.go:39`), `GenerateCSRFToken` (`loopbackguard/loopbackguard.go:80`), `WithAllowedHosts` (`loopbackguard/loopbackguard.go:110`), `WithAllowedOrigins` (`loopbackguard/loopbackguard.go:122`), `WithCSRFToken` (`loopbackguard/loopbackguard.go:134`), `WithCSRFHeader` (`loopbackguard/loopbackguard.go:142`), `WithDisableCSRF` (`loopbackguard/loopbackguard.go:152`), `WithSafeMethods` (`loopbackguard/loopbackguard.go:160`), `WithExemptPaths` (`loopbackguard/loopbackguard.go:176`), `WithStrictSecFetchSite` (`loopbackguard/loopbackguard.go:188`), `WithRequireLoopbackPeer` (`loopbackguard/loopbackguard.go:195`), `WithRandReader` (`loopbackguard/loopbackguard.go:203`), `New` (`loopbackguard/loopbackguard.go:220`), `*Guard.Token` (`loopbackguard/loopbackguard.go:258`), `*Guard.VerifyToken` (`loopbackguard/loopbackguard.go:264`), `*Guard.Middleware` (`loopbackguard/loopbackguard.go:272`)
+- **Types / Interfaces / Structs**: `Option` (`loopbackguard/loopbackguard.go:110`), `Guard` (`loopbackguard/loopbackguard.go:257`)
+- **Functions / Methods**: `ValidateLoopbackAddr` (`loopbackguard/loopbackguard.go:39`), `GenerateCSRFToken` (`loopbackguard/loopbackguard.go:80`), `WithAllowedHosts` (`loopbackguard/loopbackguard.go:114`), `WithAllowedOrigins` (`loopbackguard/loopbackguard.go:126`), `WithCSRFToken` (`loopbackguard/loopbackguard.go:138`), `WithCSRFHeader` (`loopbackguard/loopbackguard.go:146`), `WithFallbackCSRFHeaders` (`loopbackguard/loopbackguard.go:156`), `WithCSRFCookie` (`loopbackguard/loopbackguard.go:168`), `WithStrictReferer` (`loopbackguard/loopbackguard.go:177`), `WithAutoNativeBypass` (`loopbackguard/loopbackguard.go:188`), `WithDisableCSRF` (`loopbackguard/loopbackguard.go:196`), `WithSafeMethods` (`loopbackguard/loopbackguard.go:204`), `WithExemptPaths` (`loopbackguard/loopbackguard.go:220`), `WithStrictSecFetchSite` (`loopbackguard/loopbackguard.go:232`), `WithRequireLoopbackPeer` (`loopbackguard/loopbackguard.go:239`), `WithRandReader` (`loopbackguard/loopbackguard.go:247`), `New` (`loopbackguard/loopbackguard.go:264`), `*Guard.Token` (`loopbackguard/loopbackguard.go:302`), `*Guard.VerifyToken` (`loopbackguard/loopbackguard.go:308`), `*Guard.Middleware` (`loopbackguard/loopbackguard.go:316`)
 - **Constants / Vars**: `DefaultCSRFHeader` (`loopbackguard/loopbackguard.go:22`), `DefaultCSRFTokenBytes` (`loopbackguard/loopbackguard.go:24`), `ErrInvalidAddress` (`loopbackguard/loopbackguard.go:29`), `ErrNonLoopbackAddress` (`loopbackguard/loopbackguard.go:31`)
 
 ### `maputil` (2 symbols)
@@ -219,9 +233,9 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:18`), `NewCursorResponse` (`pagination/cursor.go:34`), `NewTypedCursorResponse` (`pagination/cursor.go:52`), `EncodeCursor` (`pagination/cursor.go:62`), `DecodeCursor` (`pagination/cursor.go:67`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
 - **Constants / Vars**: `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
 
-### `piimask` (3 symbols)
+### `piimask` (4 symbols)
 
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:17`), `MaskIdentifier` (`piimask/piimask.go:41`), `HashClientIP` (`piimask/piimask.go:55`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:37`), `MaskIdentifier` (`piimask/piimask.go:61`), `HashClientIP` (`piimask/piimask.go:75`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:92`)
 
 ### `ratelimit` (38 symbols)
 
@@ -254,6 +268,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `Do` (`retry/retry.go:70`), `DoWithResult` (`retry/retry.go:79`)
 - **Constants / Vars**: `Constant` (`retry/retry.go:37`), `Linear` (`retry/retry.go:39`), `Exponential` (`retry/retry.go:41`), `ExponentialJitter` (`retry/retry.go:44`), `ErrMaxAttemptsReached` (`retry/retry.go:64`)
 
+### `reverseproxy` (12 symbols)
+
+- **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:44`), `Config` (`reverseproxy/reverseproxy.go:52`), `Proxy` (`reverseproxy/reverseproxy.go:78`)
+- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:88`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:225`)
+- **Constants / Vars**: `DefaultTimeout` (`reverseproxy/reverseproxy.go:22`), `DefaultMaxBodyBytes` (`reverseproxy/reverseproxy.go:24`), `DefaultBreakerMaxFailures` (`reverseproxy/reverseproxy.go:26`), `DefaultBreakerResetTimeout` (`reverseproxy/reverseproxy.go:28`), `ErrInvalidBaseURL` (`reverseproxy/reverseproxy.go:33`), `ErrNoRoutes` (`reverseproxy/reverseproxy.go:35`), `ErrInvalidRoute` (`reverseproxy/reverseproxy.go:37`)
+
 ### `securityheaders` (11 symbols)
 
 - **Types / Interfaces / Structs**: `Config` (`securityheaders/securityheaders.go:36`), `Option` (`securityheaders/securityheaders.go:57`)
@@ -275,11 +295,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `WithQuerier` (`sqlite/sqlite.go:77`), `GetQuerier` (`sqlite/sqlite.go:82`), `WithDriver` (`sqlite/sqlite.go:108`), `WithBusyTimeout` (`sqlite/sqlite.go:115`), `WithJournalMode` (`sqlite/sqlite.go:124`), `WithSynchronous` (`sqlite/sqlite.go:131`), `WithForeignKeys` (`sqlite/sqlite.go:138`), `WithTempStoreMemory` (`sqlite/sqlite.go:145`), `WithCacheSizeKB` (`sqlite/sqlite.go:152`), `WithMaxOpenConns` (`sqlite/sqlite.go:162`), `WithReadOnly` (`sqlite/sqlite.go:171`), `WithEnsureDir` (`sqlite/sqlite.go:179`), `Open` (`sqlite/sqlite.go:239`), `Wrap` (`sqlite/sqlite.go:283`), `*DB.SQL` (`sqlite/sqlite.go:345`), `*DB.Close` (`sqlite/sqlite.go:348`), `*DB.Ping` (`sqlite/sqlite.go:351`), `*DB.ExecContext` (`sqlite/sqlite.go:354`), `*DB.QueryContext` (`sqlite/sqlite.go:359`), `*DB.QueryRowContext` (`sqlite/sqlite.go:364`), `*DB.WithImmediateTx` (`sqlite/sqlite.go:372`), `*DB.WithTx` (`sqlite/sqlite.go:410`), `*DB.UserVersion` (`sqlite/sqlite.go:439`), `*DB.Migrate` (`sqlite/sqlite.go:466`), `*DB.Backup` (`sqlite/sqlite.go:540`), `*DB.Checkpoint` (`sqlite/sqlite.go:579`)
 - **Constants / Vars**: `SyncOff` (`sqlite/sqlite.go:25`), `SyncNormal` (`sqlite/sqlite.go:27`), `SyncFull` (`sqlite/sqlite.go:29`), `CheckpointPassive` (`sqlite/sqlite.go:37`), `CheckpointFull` (`sqlite/sqlite.go:39`), `CheckpointRestart` (`sqlite/sqlite.go:41`), `CheckpointTruncate` (`sqlite/sqlite.go:43`), `DefaultBusyTimeout` (`sqlite/sqlite.go:48`), `DefaultJournalMode` (`sqlite/sqlite.go:50`), `ErrNoSQLiteDriver` (`sqlite/sqlite.go:55`), `ErrInvalidConfig` (`sqlite/sqlite.go:57`)
 
-### `sse` (19 symbols)
+### `sse` (23 symbols)
 
-- **Types / Interfaces / Structs**: `Event` (`sse/sse.go:28`), `Option` (`sse/sse.go:47`), `Stream` (`sse/sse.go:96`)
-- **Functions / Methods**: `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
-- **Constants / Vars**: `ContentTypeEventStream` (`sse/sse.go:18`), `ErrStreamingUnsupported` (`sse/sse.go:22`), `ErrStreamClosed` (`sse/sse.go:24`)
+- **Types / Interfaces / Structs**: `RelayOption` (`sse/relay.go:24`), `Event` (`sse/sse.go:28`), `Option` (`sse/sse.go:47`), `Stream` (`sse/sse.go:96`)
+- **Functions / Methods**: `WithRelayHeartbeat` (`sse/relay.go:28`), `RelayStream` (`sse/relay.go:45`), `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
+- **Constants / Vars**: `ErrNilSource` (`sse/relay.go:15`), `ContentTypeEventStream` (`sse/sse.go:18`), `ErrStreamingUnsupported` (`sse/sse.go:22`), `ErrStreamClosed` (`sse/sse.go:24`)
 
 ### `stringutil` (11 symbols)
 
@@ -317,11 +337,3 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Metrics` (`workerpool/workerpool.go:23`), `Option` (`workerpool/workerpool.go:32`), `Pool` (`workerpool/workerpool.go:56`)
 - **Functions / Methods**: `WithLogger` (`workerpool/workerpool.go:35`), `WithPanicHandler` (`workerpool/workerpool.go:42`), `WithMetrics` (`workerpool/workerpool.go:49`), `New` (`workerpool/workerpool.go:72`), `*Pool.Submit` (`workerpool/workerpool.go:163`), `*Pool.SubmitContext` (`workerpool/workerpool.go:197`), `*Pool.Stop` (`workerpool/workerpool.go:240`), `*Pool.StopWait` (`workerpool/workerpool.go:251`), `*Pool.Drain` (`workerpool/workerpool.go:258`), `*Pool.IsClosed` (`workerpool/workerpool.go:263`)
 - **Constants / Vars**: `ErrPoolClosed` (`workerpool/workerpool.go:17`), `ErrQueueFull` (`workerpool/workerpool.go:20`)
-
-## 4. Verification Lookup Commands
-
-Before reading full source files, verify a symbol signature directly with `go doc`:
-
-```bash
-go doc github.com/abeta-dev/go-libs/<pkg>.<SymbolName>
-```
