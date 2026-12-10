@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, stdlib httpmw, SSE, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.7.1 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
+description: HTTP server/client, stdlib httpmw, allowlisted reverseproxy, SSE streaming/relay, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.8.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.7.1` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.8.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -11,6 +11,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/compress`
 - `github.com/abeta-dev/go-libs/etag`
 - `github.com/abeta-dev/go-libs/loopbackguard`
+- `github.com/abeta-dev/go-libs/reverseproxy`
 - `github.com/abeta-dev/go-libs/sse`
 - `github.com/abeta-dev/go-libs/httpclient`
 - `github.com/abeta-dev/go-libs/httputil`
@@ -58,8 +59,9 @@ r.Use(
 ## 3. Version-Gated ETag & Local-First Loopback Security (`etag`, `securityheaders`, `loopbackguard`, `sse`, `httpmw`)
 
 - Use `etag.Middleware` / `ginmw.ETag` (or `etag.WriteVersionedJSON`) with `etag.WithAppVersion(v)`, `etag.WithIgnoreJSONKeys("cached_at_iso", "generated_at_iso")`, and `etag.WithCacheControl("private, no-cache")` for `304 Not Modified` caching and `X-Client-App-Version` auto-bust.
-- For local-first desktop BFFs (`http://127.0.0.1`), combine `securityheaders.New(securityheaders.WithDisableHSTS(), securityheaders.WithCacheControl("private, no-cache"))`, `loopbackguard.ValidateLoopbackAddr(addr)`, and `loopbackguard.New()` (DNS-rebinding `Host` allowlist + `Sec-Fetch-Site` / `Origin` + constant-time per-boot CSRF token).
-- Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, sync progress, and SDUI delta streams.
+- For local-first desktop BFFs (`http://127.0.0.1`), combine `securityheaders.New(securityheaders.WithDisableHSTS(), securityheaders.WithCacheControl("private, no-cache"))`, `loopbackguard.ValidateLoopbackAddr(addr)`, and `loopbackguard.New(...)` (`WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass`).
+- Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, or `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(15*time.Second))` to proxy upstream SSE streams with idle keepalives.
+- Use `reverseproxy.New(reverseproxy.Config{...})` for minimal-footprint allowlisted `(Method, Path)` proxying with per-route `MaxBodyBytes`, per-route `circuitbreaker.Breaker`, strict header allowlisting, and SSE chunk flushing.
 - Use `ginmw.EdgeCache(maxAge, swr)` / `ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{...})` to emit CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), strip legacy `Pragma`, merge `Vary` non-destructively, and clamp responses marked `no-store`.
 - Use `tenantguard.RequireTenant(tenantguard.Config{Checker: membershipChecker})` on `net/http` routes for zero-dependency, fail-closed `400`/`403` cross-tenant IDOR protection.
 - Use `httpmw.Chain(...)` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.

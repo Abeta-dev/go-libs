@@ -8,6 +8,7 @@ First-class Server-Sent Events (`text/event-stream`) streaming helper for AI tok
 - **Unbuffered Proxy-Safe Headers**: Sets `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform`, `Connection: keep-alive`, and `X-Accel-Buffering: no`.
 - **Thread-Safe Framing & Heartbeats**: Serializes event frames and periodic `WithHeartbeat` comment keepalives cleanly without goroutine leaks.
 - **Resumption & Cancellation**: Exposes `LastEventID()` from the `Last-Event-ID` header and cancels `Context()` cleanly on client disconnect or `Close()`.
+- **Upstream Stream Relay (`RelayStream`)**: Proxies raw `io.Reader` SSE streams with immediate line/frame flushing, clean `ctx.Done()` cancellation, and optional idle keepalive comments (`WithRelayHeartbeat`).
 
 ## Usage
 

@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>go-libs · Production-Hardened Go Microservice Foundations</title>
-  <meta name="description" content="43 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
+  <meta name="description" content="46 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
   <meta name="theme-color" content="#0b0f19">
 
   <!-- Open Graph -->
   <meta property="og:title" content="go-libs · Production-Hardened Go Microservice Foundations">
-  <meta property="og:description" content="43 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
+  <meta property="og:description" content="46 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://abeta-dev.github.io/go-libs/">
 
@@ -1047,11 +1047,11 @@
           <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
         </svg>
         <span>go-libs</span>
-        <span class="brand-badge">v0.7.1</span>
+        <span class="brand-badge">v0.8.0</span>
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (43)</a></li>
+        <li><a href="#packages">Packages (46)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,16 +1080,16 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 43 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 46 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
-        <span>Release v0.7.1 · Go 1.26.0+ · Single-Module BOM</span>
+        <span>Release v0.8.0 · Go 1.26.0+ · Single-Module BOM</span>
       </div>
 
       <div class="install-row">
         <div class="install-box">
           <span class="install-prompt">$</span>
-          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.7.1</code>
+          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.8.0</code>
           <button type="button" class="copy-btn" onclick="copyInstall(this)">Copy</button>
         </div>
       </div>
@@ -1118,7 +1118,7 @@
       <!-- Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-val">43</div>
+          <div class="stat-val">46</div>
           <div class="stat-lbl">Hardened Packages</div>
         </div>
         <div class="stat-card">
@@ -1179,8 +1179,10 @@
             <span class="pkg-chip">compress</span>
             <span class="pkg-chip">etag</span>
             <span class="pkg-chip">loopbackguard</span>
+            <span class="pkg-chip">reverseproxy</span>
             <span class="pkg-chip">sse</span>
             <span class="pkg-chip">tenantguard</span>
+            <span class="pkg-chip">hmacauth</span>
             <span class="pkg-chip">httpclient</span>
             <span class="pkg-chip">ratelimit</span>
             <span class="pkg-chip">securityheaders</span>
@@ -1233,6 +1235,7 @@
             <span class="pkg-chip">maputil</span>
             <span class="pkg-chip">stringutil</span>
             <span class="pkg-chip">piimask</span>
+            <span class="pkg-chip">deltasync</span>
             <span class="pkg-chip">timeutil</span>
             <span class="pkg-chip">uuidutil</span>
             <span class="pkg-chip">cryptoutil</span>
@@ -1260,10 +1263,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (43 Packages) -->
+    <!-- Interactive Package Directory (46 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (43 Packages)</h2>
+        <h2>Package Directory (46 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1272,14 +1275,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (43)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (46)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (9)</button>
-            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (11)</button>
-            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (15)</button>
-            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (6)</button>
+            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (12)</button>
+            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (16)</button>
+            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (7)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 43 of 43 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 46 of 46 packages</div>
         </div>
       </div>
 
@@ -1668,7 +1671,7 @@ func main() {
         <a href="https://github.com/abeta-dev/go-libs/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
       </div>
       <div class="footer-ecosystem" aria-label="Abeta Go Ecosystem">
-        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.7.1</a>
+        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.8.0</a>
         <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.7.1</a>
         <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.9.2</a>
         <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability v0.5.1</a>
@@ -1791,6 +1794,13 @@ func main() {
         exports: ["Connect", "WithTx", "WithQuerier", "GetQuerier", "DBTX"]
       },
       {
+        name: "deltasync",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with deterministic tombstone-safe conflict resolution.",
+        exports: ["Record", "MergeStats", "MergeResult", "MergeLWW", "PruneTombstones"]
+      },
+      {
         name: "env",
         category: "primitives",
         coverage: "100.0%",
@@ -1824,6 +1834,13 @@ func main() {
         coverage: "100.0%",
         desc: "Non-blocking parallel HTTP health probe service for Kubernetes liveness & readiness probes.",
         exports: ["New", "Checker", "Service", "LivenessHandler", "ReadinessHandler"]
+      },
+      {
+        name: "hmacauth",
+        category: "security",
+        coverage: "100.0%",
+        desc: "Zero-dependency canonical HMAC-SHA256 request signing, bounded anti-replay NonceStore, and private/Tailscale peer guard.",
+        exports: ["SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "IsPrivateOrTailscaleIP", "NewMiddleware"]
       },
       {
         name: "httpclient",
@@ -1871,8 +1888,8 @@ func main() {
         name: "loopbackguard",
         category: "http",
         coverage: "100.0%",
-        desc: "Local-first loopback address validator, DNS-rebinding Host allowlist, Same-Origin guard, and constant-time per-boot CSRF protection.",
-        exports: ["ValidateLoopbackAddr", "New", "Guard", "GenerateCSRFToken", "WithAllowedHosts", "WithStrictSecFetchSite"]
+        desc: "Local-first loopback address validator, DNS-rebinding Host allowlist, Same-Origin/Referer guard, and constant-time CSRF protection.",
+        exports: ["ValidateLoopbackAddr", "New", "Guard", "WithStrictReferer", "WithFallbackCSRFHeaders", "WithCSRFCookie", "WithAutoNativeBypass"]
       },
       {
         name: "maputil",
@@ -1899,8 +1916,8 @@ func main() {
         name: "piimask",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Rune-safe person name and identifier masking plus deterministic salted SHA-256 client IP digests for DPDP/GDPR audit and consent trails.",
-        exports: ["MaskPersonName", "MaskIdentifier", "HashClientIP"]
+        desc: "Rune-safe person name/identifier masking, salted SHA-256 IP digests, and OTP/Bearer/API-key scrubbing for DPDP/GDPR logs.",
+        exports: ["MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets"]
       },
       {
         name: "ratelimit",
@@ -1945,6 +1962,13 @@ func main() {
         exports: ["Do", "DoWithResult", "Config", "Strategy", "ExponentialJitter"]
       },
       {
+        name: "reverseproxy",
+        category: "http",
+        coverage: "100.0%",
+        desc: "Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing.",
+        exports: ["Route", "Config", "Proxy", "New"]
+      },
+      {
         name: "securityheaders",
         category: "http",
         coverage: "100.0%",
@@ -1976,8 +2000,8 @@ func main() {
         name: "sse",
         category: "http",
         coverage: "100.0%",
-        desc: "First-class Server-Sent Events (text/event-stream) streaming helper with flushing, heartbeats, Last-Event-ID, and clean context cancellation.",
-        exports: ["NewStream", "Handler", "Stream", "Event", "WithHeartbeat", "WithRetry"]
+        desc: "First-class Server-Sent Events (text/event-stream) streaming and upstream relay helper with flushing, idle heartbeats, and Last-Event-ID.",
+        exports: ["NewStream", "Handler", "RelayStream", "WithRelayHeartbeat", "Event", "WithHeartbeat"]
       },
       {
         name: "stringutil",

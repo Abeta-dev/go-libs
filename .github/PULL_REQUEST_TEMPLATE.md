@@ -12,19 +12,19 @@
 - [ ] `ci` / `chore`: Build, dependency, or verification gate update
 
 ## Subsystem / Package(s) Affected
-- [ ] **HTTP & Gin Middleware**: `ginmw` · `bodylimit` · `compress` · `health` · `httpclient` · `httputil` · `idempotency` · `pagination` · `recovery` · `requestid` · `securityheaders` · `validation`
+- [ ] **HTTP & Gin Middleware**: `ginmw` · `httpmw` · `bodylimit` · `compress` · `etag` · `health` · `httpclient` · `httputil` · `idempotency` · `loopbackguard` · `pagination` · `recovery` · `requestid` · `reverseproxy` · `securityheaders` · `sse` · `tenantguard` · `validation`
 - [ ] **Resilience & Concurrency**: `async` · `cache` · `circuitbreaker` · `clock` · `fsm` · `metrics` · `ratelimit` · `retry` · `shutdown` · `workerpool`
-- [ ] **Data, Security & Observability**: `cryptoutil` · `db` · `jwks` · `logger` · `rbac` · `rbaccontext` · `telemetry`
-- [ ] **Foundational Utilities**: `apperror` · `env` · `maputil` · `sliceutil` · `stringutil` · `timeutil` · `uuidutil`
+- [ ] **Data, Security & Observability**: `cryptoutil` · `db` · `hmacauth` · `jwks` · `logger` · `rbac` · `rbaccontext` · `sqlite` · `telemetry`
+- [ ] **Foundational Utilities**: `apperror` · `deltasync` · `env` · `maputil` · `piimask` · `sliceutil` · `stringutil` · `timeutil` · `uuidutil`
 - [ ] **Reference Service & Docs**: `examples/microservice` · `docs/` · `skills/` · `.github/workflows/`
 
 ## Mandatory Quality & Security Gates
 - [ ] `./scripts/check_secrets.sh` passed with **0 leaked credentials or verified TruffleHog findings**.
-- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 43-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
-- [ ] `./scripts/check_leaf_imports.sh` passed (all 31 Depth-0 pure leaves and 37 minimal-footprint leaf packages remain isolated).
-- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 43 packages and zero badge drift.
+- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 46-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
+- [ ] `./scripts/check_leaf_imports.sh` passed (all 33 Depth-0 pure leaves and 40 minimal-footprint leaf packages remain isolated).
+- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 46 packages and zero badge drift.
 - [ ] `go test -race ./...` and `(cd examples/microservice && go test -race -cover ./...)` passed with **0 data races** and **100.0% coverage**.
 - [ ] `golangci-lint run ./...` passed with **0 issues**.
-- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 43-package count sync, and 0 hardcoded local paths).
+- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 46-package count sync, and 0 hardcoded local paths).
 - [ ] **Documentation & AI Context Sync**: Updated `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/llms.txt` (`llms.txt`), `docs/CODEGRAPH.md`, `docs/FLOWS.md`, `AGENTS.md`, and `skills/*/SKILL.md` where applicable.
 - [ ] **Public API Contract**: Added Godoc comments and testable `Example*()` functions for all newly exported symbols.

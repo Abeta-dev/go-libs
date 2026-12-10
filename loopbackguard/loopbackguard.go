@@ -94,10 +94,14 @@ type config struct {
 	allowedOrigins      map[string]struct{}
 	csrfToken           string
 	csrfHeader          string
+	fallbackCSRFHeaders []string
+	csrfCookie          string
 	disableCSRF         bool
 	safeMethods         map[string]struct{}
 	exemptPrefixes      []string
 	strictSecFetchSite  bool
+	strictReferer       bool
+	autoNativeBypass    bool
 	requireLoopbackPeer bool
 	randReader          io.Reader
 }
@@ -144,6 +148,46 @@ func WithCSRFHeader(header string) Option {
 		if trimmed := strings.TrimSpace(header); trimmed != "" {
 			c.csrfHeader = trimmed
 		}
+	}
+}
+
+// WithFallbackCSRFHeaders configures additional HTTP headers checked in order
+// after the primary CSRF header using constant-time token verification.
+func WithFallbackCSRFHeaders(headers ...string) Option {
+	return func(c *config) {
+		for _, h := range headers {
+			if trimmed := strings.TrimSpace(h); trimmed != "" {
+				c.fallbackCSRFHeaders = append(c.fallbackCSRFHeaders, trimmed)
+			}
+		}
+	}
+}
+
+// WithCSRFCookie configures an HTTP cookie inspected via r.Cookie(cookieName)
+// using constant-time token verification when no CSRF header token is present.
+func WithCSRFCookie(cookieName string) Option {
+	return func(c *config) {
+		c.csrfCookie = strings.TrimSpace(cookieName)
+	}
+}
+
+// WithStrictReferer validates the Referer header's scheme://host[:port] against
+// exact Same-Origin (r.Host) or allowedOrigins whenever Origin is absent and
+// Referer is present. Cross-origin Referer values are rejected with ORIGIN_MISMATCH.
+func WithStrictReferer(enabled bool) Option {
+	return func(c *config) {
+		c.strictReferer = enabled
+	}
+}
+
+// WithAutoNativeBypass automatically distinguishes browser requests (carrying
+// Origin, Referer, or any Sec-Fetch-* header) from native non-browser clients.
+// Browser requests enforce full CSRF + Origin/Referer checks, while non-browser
+// native requests still pass Loopback Peer and Host DNS-rebinding checks without
+// requiring a browser CSRF token.
+func WithAutoNativeBypass(enabled bool) Option {
+	return func(c *config) {
+		c.autoNativeBypass = enabled
 	}
 }
 
@@ -287,7 +331,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			writeForbidden(w, "CROSS_SITE_BLOCKED", "cross-site request blocked")
 			return
 		}
-		if g.requiresCSRF(r) && !g.VerifyToken(strings.TrimSpace(r.Header.Get(g.cfg.csrfHeader))) {
+		if g.requiresCSRF(r) && !g.verifyRequestCSRF(r) {
 			writeForbidden(w, "CSRF_INVALID", "invalid or missing CSRF token")
 			return
 		}
@@ -345,10 +389,18 @@ func (g *Guard) isAllowedHost(hostHeader string) bool {
 }
 
 func (g *Guard) isAllowedOrigin(r *http.Request) bool {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
-		return true
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		return g.matchesAllowedOrigin(origin, r.Host)
 	}
+	if g.cfg.strictReferer {
+		if referer := strings.TrimSpace(r.Header.Get("Referer")); referer != "" {
+			return g.matchesAllowedReferer(referer, r.Host)
+		}
+	}
+	return true
+}
+
+func (g *Guard) matchesAllowedOrigin(origin, reqHost string) bool {
 	normOrigin := strings.ToLower(strings.TrimRight(origin, "/"))
 	if _, ok := g.cfg.allowedOrigins[normOrigin]; ok {
 		return true
@@ -360,7 +412,55 @@ func (g *Guard) isAllowedOrigin(r *http.Request) bool {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return false
 	}
-	return strings.EqualFold(parsed.Host, strings.TrimSpace(r.Host))
+	return strings.EqualFold(parsed.Host, strings.TrimSpace(reqHost))
+}
+
+func (g *Guard) matchesAllowedReferer(referer, reqHost string) bool {
+	parsed, err := url.Parse(referer)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return false
+	}
+	return g.matchesAllowedOrigin(parsed.Scheme+"://"+parsed.Host, reqHost)
+}
+
+func (g *Guard) verifyRequestCSRF(r *http.Request) bool {
+	headerPresent := false
+	if candidate := strings.TrimSpace(r.Header.Get(g.cfg.csrfHeader)); candidate != "" {
+		headerPresent = true
+		if g.VerifyToken(candidate) {
+			return true
+		}
+	}
+	for _, hdr := range g.cfg.fallbackCSRFHeaders {
+		if candidate := strings.TrimSpace(r.Header.Get(hdr)); candidate != "" {
+			headerPresent = true
+			if g.VerifyToken(candidate) {
+				return true
+			}
+		}
+	}
+	if !headerPresent && g.cfg.csrfCookie != "" {
+		if cookie, err := r.Cookie(g.cfg.csrfCookie); err == nil {
+			return g.VerifyToken(strings.TrimSpace(cookie.Value))
+		}
+	}
+	return false
+}
+
+func isBrowserRequest(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get("Origin")) != "" || strings.TrimSpace(r.Header.Get("Referer")) != "" {
+		return true
+	}
+	for k, vals := range r.Header {
+		if strings.HasPrefix(strings.ToLower(k), "sec-fetch-") {
+			for _, v := range vals {
+				if strings.TrimSpace(v) != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (g *Guard) isAllowedSecFetchSite(r *http.Request) bool {
@@ -392,6 +492,9 @@ func (g *Guard) requiresCSRF(r *http.Request) bool {
 		if strings.HasPrefix(r.URL.Path, prefix) {
 			return false
 		}
+	}
+	if g.cfg.autoNativeBypass && !isBrowserRequest(r) {
+		return false
 	}
 	return true
 }

@@ -38,12 +38,42 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "piimask",
 			document:    "README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets"},
 		},
 		{
 			packageName: "piimask",
 			document:    "piimask/README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets"},
+		},
+		{
+			packageName: "hmacauth",
+			document:    "README.md",
+			exports:     []string{"SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "IsPrivateOrTailscaleIP", "Config", "NewMiddleware"},
+		},
+		{
+			packageName: "hmacauth",
+			document:    "hmacauth/README.md",
+			exports:     []string{"SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "IsPrivateOrTailscaleIP", "NewMiddleware"},
+		},
+		{
+			packageName: "deltasync",
+			document:    "README.md",
+			exports:     []string{"Record", "MergeStats", "MergeResult", "MergeLWW", "PruneTombstones"},
+		},
+		{
+			packageName: "deltasync",
+			document:    "deltasync/README.md",
+			exports:     []string{"Record", "MergeLWW", "PruneTombstones"},
+		},
+		{
+			packageName: "reverseproxy",
+			document:    "README.md",
+			exports:     []string{"Route", "Config", "Proxy", "New"},
+		},
+		{
+			packageName: "reverseproxy",
+			document:    "reverseproxy/README.md",
+			exports:     []string{"New"},
 		},
 		{
 			packageName: "ginmw",
