@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>go-libs · Production-Hardened Go Microservice Foundations</title>
-  <meta name="description" content="46 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
+  <meta name="description" content="50 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
   <meta name="theme-color" content="#0b0f19">
 
   <!-- Open Graph -->
   <meta property="og:title" content="go-libs · Production-Hardened Go Microservice Foundations">
-  <meta property="og:description" content="46 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
+  <meta property="og:description" content="50 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://abeta-dev.github.io/go-libs/">
 
@@ -1051,7 +1051,7 @@
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (46)</a></li>
+        <li><a href="#packages">Packages (50)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,7 +1080,7 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 46 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 50 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
         <span>Release v0.9.0 · Go 1.26.0+ · Single-Module BOM</span>
@@ -1118,7 +1118,7 @@
       <!-- Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-val">46</div>
+          <div class="stat-val">50</div>
           <div class="stat-lbl">Hardened Packages</div>
         </div>
         <div class="stat-card">
@@ -1182,6 +1182,7 @@
             <span class="pkg-chip">reverseproxy</span>
             <span class="pkg-chip">sse</span>
             <span class="pkg-chip">tenantguard</span>
+            <span class="pkg-chip">urlguard</span>
             <span class="pkg-chip">hmacauth</span>
             <span class="pkg-chip">httpclient</span>
             <span class="pkg-chip">ratelimit</span>
@@ -1231,14 +1232,17 @@
             <span class="pkg-chip">clock</span>
             <span class="pkg-chip">metrics</span>
             <span class="pkg-chip">apperror</span>
+            <span class="pkg-chip">configlayer</span>
             <span class="pkg-chip">sliceutil</span>
             <span class="pkg-chip">maputil</span>
+            <span class="pkg-chip">markdownutil</span>
             <span class="pkg-chip">stringutil</span>
             <span class="pkg-chip">piimask</span>
             <span class="pkg-chip">deltasync</span>
             <span class="pkg-chip">timeutil</span>
             <span class="pkg-chip">uuidutil</span>
             <span class="pkg-chip">cryptoutil</span>
+            <span class="pkg-chip">fieldcrypto</span>
             <span class="pkg-chip">env</span>
             <span class="pkg-chip">logger</span>
             <span class="pkg-chip">bodylimit</span>
@@ -1263,10 +1267,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (46 Packages) -->
+    <!-- Interactive Package Directory (50 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (46 Packages)</h2>
+        <h2>Package Directory (50 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1275,14 +1279,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (46)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (50)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (9)</button>
-            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (12)</button>
-            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (16)</button>
-            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (7)</button>
+            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (14)</button>
+            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (17)</button>
+            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (8)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 46 of 46 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 50 of 50 packages</div>
         </div>
       </div>
 
@@ -1780,6 +1784,13 @@ func main() {
         exports: ["Middleware", "Negotiate", "PrecompressedFileServer", "PrecompressedFS", "WithSPAFallback", "WithCSRFMetaToken"]
       },
       {
+        name: "configlayer",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency generic layered configuration resolver supporting last-wins and most-restrictive merge policies, string allowlists, and hard bounds clamping.",
+        exports: ["MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"]
+      },
+      {
         name: "cryptoutil",
         category: "primitives",
         coverage: "100.0%",
@@ -1813,6 +1824,13 @@ func main() {
         coverage: "100.0%",
         desc: "RFC 9110 ETag / If-None-Match (304) and version-gated JSON middleware with volatile JSON key stripping and client version auto-bust.",
         exports: ["Middleware", "Compute", "Match", "WriteVersionedJSON", "WithAppVersion", "WithIgnoreJSONKeys"]
+      },
+      {
+        name: "fieldcrypto",
+        category: "security",
+        coverage: "100.0%",
+        desc: "Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 encryption/MAC subkey separation, optional AAD binding, deterministic blind indexing, and legacy-key fallback.",
+        exports: ["Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix", "Encrypt", "Decrypt", "BlindIndex"]
       },
       {
         name: "fsm",
@@ -1899,6 +1917,13 @@ func main() {
         exports: ["Merge", "Filter"]
       },
       {
+        name: "markdownutil",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency single-pass O(n) safe Markdown inline link sanitizer and extractor resistant to XSS URI schemes and adversarial unbalanced delimiters.",
+        exports: ["Link", "LinkValidator", "DefaultLinkValidator", "SanitizeLinks", "ExtractLinks"]
+      },
+      {
         name: "metrics",
         category: "primitives",
         coverage: "Interfaces",
@@ -1944,8 +1969,8 @@ func main() {
         name: "recovery",
         category: "http",
         coverage: "100.0%",
-        desc: "Panic recovery HTTP middleware returning structured JSON error responses with stack traces in slog.",
-        exports: ["Middleware", "Option", "WithLogger"]
+        desc: "Panic recovery HTTP middleware returning structured JSON error responses with stack traces in slog and custom panic telemetry hooks.",
+        exports: ["Middleware", "Option", "WithLogger", "WithPanicHook", "WithDisableDefaultLog"]
       },
       {
         name: "requestid",
@@ -1972,8 +1997,8 @@ func main() {
         name: "securityheaders",
         category: "http",
         coverage: "100.0%",
-        desc: "OWASP defensive HTTP response headers with local-first WithDisableHSTS and ETag-compatible WithCacheControl options.",
-        exports: ["New", "Default", "WithDisableHSTS", "WithCacheControl", "WithCSP", "Config"]
+        desc: "OWASP defensive HTTP response headers with local-first WithDisableHSTS, ETag-compatible WithCacheControl, and dynamic per-request WithCSPResolver.",
+        exports: ["New", "Default", "WithDisableHSTS", "WithCacheControl", "WithCSP", "WithCSPResolver", "Config"]
       },
       {
         name: "shutdown",
@@ -2000,15 +2025,15 @@ func main() {
         name: "sse",
         category: "http",
         coverage: "100.0%",
-        desc: "First-class Server-Sent Events (text/event-stream) streaming and upstream relay helper with flushing, idle heartbeats, and Last-Event-ID.",
-        exports: ["NewStream", "Handler", "RelayStream", "WithRelayHeartbeat", "Event", "WithHeartbeat"]
+        desc: "First-class Server-Sent Events (text/event-stream) streaming, upstream relay, and sharded pub/sub Hub with quotas, silent observers, and Last-Event-ID.",
+        exports: ["NewStream", "Handler", "RelayStream", "Hub", "NewHub", "Subscribe", "Publish", "WithSilent", "Event"]
       },
       {
         name: "stringutil",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Allocation-conscious string operations, email/phone PII masking, and cryptographic random strings.",
-        exports: ["MaskEmail", "MaskPhone", "Truncate", "RandomSecureString", "RandomAlphanumeric"]
+        desc: "Allocation-conscious string operations, email/phone PII masking, cryptographic random strings, and validated prefixed IDs.",
+        exports: ["MaskEmail", "MaskPhone", "Truncate", "RandomSecureString", "RandomAlphanumeric", "PrefixedID"]
       },
       {
         name: "telemetry",
@@ -2030,6 +2055,13 @@ func main() {
         coverage: "100.0%",
         desc: "Business calendar operations, DateOnly, strict ParseISODate, weekend skipping, date range calculations, and timezone formatting.",
         exports: ["DateOnly", "ParseISODate", "ParseTime", "AddBusinessDays", "BusinessDays", "BusinessDaysBetween"]
+      },
+      {
+        name: "urlguard",
+        category: "http",
+        coverage: "100.0%",
+        desc: "Zero-dependency SSRF-safe outbound URL validator, canonicalizer, private/metadata IP classifier, and DNS-rebinding-resistant SafeDialContext.",
+        exports: ["Validate", "Clean", "IsBlockedIP", "SafeDialContext", "Resolver", "WithResolver", "WithAllowHTTP"]
       },
       {
         name: "uuidutil",

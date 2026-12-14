@@ -9,7 +9,7 @@ The `recovery` package provides panic-trapping HTTP middleware with structured s
 
 ## Why It Is Written Like That
 - **Structured JSON Logging with `slog`**: Uses standard library `log/slog` to format panic messages, call stacks, and request metadata into machine-readable JSON logs for log shippers (e.g. FluentBit, Datadog, Loki).
-- **Configurable Logger Injection**: Supports `WithLogger(*slog.Logger)` to integrate with existing microservice logger configurations.
+- **Configurable Logger & Panic Hooks**: Supports `WithLogger(*slog.Logger)`, `WithPanicHook(func(r *http.Request, recovered any, stack []byte))` for custom logging or telemetry frameworks without `slog` lock-in, and `WithDisableDefaultLog()` when logging exclusively through a panic hook.
 - **Zero Information Leakage**: Prevents internal stack traces from leaking to public API clients, adhering to OWASP security guidelines by returning generic 500 payloads.
 
 ## Alternatives Evaluated

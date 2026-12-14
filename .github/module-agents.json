@@ -11,10 +11,12 @@
     "circuitbreaker",
     "clock",
     "compress",
+    "configlayer",
     "cryptoutil",
     "deltasync",
     "env",
     "etag",
+    "fieldcrypto",
     "fsm",
     "health",
     "hmacauth",
@@ -24,6 +26,7 @@
     "logger",
     "loopbackguard",
     "maputil",
+    "markdownutil",
     "metrics",
     "pagination",
     "piimask",
@@ -41,6 +44,7 @@
     "stringutil",
     "tenantguard",
     "timeutil",
+    "urlguard",
     "uuidutil",
     "validation",
     "workerpool"
@@ -54,10 +58,12 @@
       "owner": "@umesh0492",
       "paths": [
         "apperror/",
+        "configlayer/",
         "deltasync/",
         "env/",
         "sliceutil/",
         "maputil/",
+        "markdownutil/",
         "stringutil/",
         "piimask/",
         "timeutil/",
@@ -65,10 +71,12 @@
       ],
       "packages": [
         "apperror",
+        "configlayer",
         "deltasync",
         "env",
         "sliceutil",
         "maputil",
+        "markdownutil",
         "stringutil",
         "piimask",
         "timeutil",
@@ -142,6 +150,7 @@
         "sse/",
         "bodylimit/",
         "tenantguard/",
+        "urlguard/",
         "validation/"
       ],
       "packages": [
@@ -162,6 +171,7 @@
         "sse",
         "bodylimit",
         "tenantguard",
+        "urlguard",
         "validation"
       ],
       "rules": [
@@ -185,6 +195,7 @@
         "hmacauth/",
         "jwks/",
         "cryptoutil/",
+        "fieldcrypto/",
         "telemetry/",
         "logger/"
       ],
@@ -196,6 +207,7 @@
         "hmacauth",
         "jwks",
         "cryptoutil",
+        "fieldcrypto",
         "telemetry",
         "logger"
       ],
@@ -242,7 +254,7 @@
       "packages": [],
       "rules": [
         "Bash 3.2 compatibility across all scripts/*.sh (scripts/test_shell_compatibility.sh)",
-        "46-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
+        "50-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
         "SHA-pinned GitHub Actions with explicit least-privilege permissions and Node 24 opt-in",
         "Companion agent skills synchronized with repository APIs and verification gates"
       ]

@@ -44,6 +44,9 @@ type Config struct {
 	// CSP is the Content-Security-Policy header value.
 	// Defaults to a strict deny-all policy appropriate for REST APIs.
 	CSP string
+	// CSPResolver optionally resolves a per-request Content-Security-Policy value.
+	// When it returns an empty string, the static CSP value is used as fallback.
+	CSPResolver func(*http.Request) string
 	// PermissionsPolicy value. Defaults to denying geo/mic/camera.
 	PermissionsPolicy string
 	// CacheControl overrides the default "no-store" Cache-Control header.
@@ -82,6 +85,15 @@ func WithDisableHSTS() Option {
 func WithCSP(policy string) Option {
 	return func(c *Config) {
 		c.CSP = policy
+	}
+}
+
+// WithCSPResolver configures a dynamic per-request Content-Security-Policy
+// resolver. When fn returns an empty string, the static CSP configured via
+// WithCSP (or DefaultConfig.CSP) is used as fallback.
+func WithCSPResolver(fn func(*http.Request) string) Option {
+	return func(c *Config) {
+		c.CSPResolver = fn
 	}
 }
 
@@ -153,7 +165,13 @@ func New(opts ...Option) func(http.Handler) http.Handler {
 				h.Set("Strict-Transport-Security", hsts)
 			}
 			h.Set("Permissions-Policy", cfg.PermissionsPolicy)
-			h.Set("Content-Security-Policy", cfg.CSP)
+			csp := cfg.CSP
+			if cfg.CSPResolver != nil {
+				if dynamicCSP := cfg.CSPResolver(r); dynamicCSP != "" {
+					csp = dynamicCSP
+				}
+			}
+			h.Set("Content-Security-Policy", csp)
 			if cfg.CacheControl != "" {
 				h.Set("Cache-Control", cfg.CacheControl)
 				if cfg.CacheControl == "no-store" {

@@ -1,6 +1,6 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, AES-256-GCM AEAD field encryption + HKDF keyring + bcrypt cryptography (cryptoutil), structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.9.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HKDF AES-256-GCM field encryption (fieldcrypto) and multi-KID AEAD FieldCipher + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.9.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, telemetry, logger — 100.0% statement coverage).
 ---
 
 # `go-libs-data-security` Subskill (`@v0.9.0` · `100.0%` coverage)
@@ -13,6 +13,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/hmacauth`
 - `github.com/abeta-dev/go-libs/jwks`
 - `github.com/abeta-dev/go-libs/cryptoutil`
+- `github.com/abeta-dev/go-libs/fieldcrypto`
 - `github.com/abeta-dev/go-libs/telemetry`
 - `github.com/abeta-dev/go-libs/logger`
 
@@ -42,12 +43,13 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 3. Evaluate wildcard permissions (`orders:*`, `invoices:approve`) using `rbac.NewEngine()` or `rbac.HasPermission(granted, required)`.
 4. Attach and verify request permissions in handlers via `rbaccontext.WithPermissions(ctx, perms)` and `rbaccontext.Can(ctx, "invoices:approve")`.
 
-## 3. AES-256-GCM AEAD Field Cipher, HKDF Keyring, HMAC & Password Hashing (`cryptoutil`)
+## 3. Field-Level AES-256-GCM Encryption, HKDF, HMAC & Password Hashing (`cryptoutil`, `fieldcrypto`)
 
 - Encrypt sensitive database fields fail-closed using `cryptoutil.DeriveKeyHKDF(ikm, salt, info)`, `cryptoutil.NewKeyring(primaryKID, keys)`, and `cryptoutil.NewFieldCipher(kr)` (`Seal(plaintext, aad)` -> `"v1:<kid>:<base64>"`, `Open(sealed, aad)`, `NeedsRotation(sealed)`).
 - Compare secrets and verify HMAC-SHA256 hex signatures in constant time with `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, and `cryptoutil.VerifyHMACSHA256Hex`.
 - Use `cryptoutil.HashPassword(plain)` (bcrypt cost 12) and `cryptoutil.ComparePassword(hash, plain)` / `cryptoutil.IsCorrectPassword(hash, plain)`.
 - Generate cryptographically secure temporary passwords using `cryptoutil.GenerateTempPassword(length)`.
+- Encrypt persisted database fields with HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, and `IsEncrypted`.
 
 ## 4. OpenTelemetry & Context-Aware `slog` Logging (`telemetry`, `logger`)
 

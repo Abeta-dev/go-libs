@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: MIT
+
+package fieldcrypto
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"strings"
+)
+
+const (
+	// DefaultVersionPrefix is the default version marker prepended to ciphertexts.
+	DefaultVersionPrefix = "v2:"
+	// DefaultInfo is the default HKDF-SHA256 domain separation context string.
+	DefaultInfo = "fieldcrypto"
+	// MinKeyLength is the minimum accepted master key length in bytes (256 bits).
+	MinKeyLength = 32
+
+	derivedKeyLength = 32
+)
+
+var (
+	// ErrInvalidKey is returned when a master key or legacy key fails length validation.
+	ErrInvalidKey = errors.New("fieldcrypto: invalid key length")
+	// ErrInvalidPrefix is returned when an empty or whitespace-only version prefix is configured.
+	ErrInvalidPrefix = errors.New("fieldcrypto: version prefix must be non-empty")
+	// ErrInvalidCiphertext is returned when a ciphertext is malformed or cannot be parsed.
+	ErrInvalidCiphertext = errors.New("fieldcrypto: invalid ciphertext")
+	// ErrDecryptionFailed is returned when authenticated decryption fails.
+	ErrDecryptionFailed = errors.New("fieldcrypto: decryption failed")
+)
+
+var (
+	defaultRandReader = rand.Reader
+	deriveSubkey      = func(secret []byte, info string) ([]byte, error) {
+		return hkdf.Key(sha256.New, secret, nil, info, derivedKeyLength)
+	}
+	newAESGCM = func(key []byte) (cipher.AEAD, error) {
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, err
+		}
+		return cipher.NewGCM(block)
+	}
+)
+
+type config struct {
+	info          string
+	versionPrefix string
+	legacyKey     []byte
+	legacyKeySet  bool
+	randReader    io.Reader
+}
+
+// Option configures a Keyring constructed by NewKeyring.
+type Option func(*config)
+
+// WithLegacyKey configures an optional raw AES key (16, 24, or 32 bytes) used
+// as a transparent decryption fallback for unversioned ciphertexts that lack
+// the current version prefix.
+func WithLegacyKey(key []byte) Option {
+	copied := append([]byte(nil), key...)
+	return func(c *config) {
+		c.legacyKey = copied
+		c.legacyKeySet = true
+	}
+}
+
+// WithInfo sets the HKDF-SHA256 domain separation context string.
+// Encryption subkeys derive under "<info>:enc" and blind-index MAC subkeys
+// derive under "<info>:mac". Empty or whitespace-only values are ignored.
+func WithInfo(info string) Option {
+	return func(c *config) {
+		if trimmed := strings.TrimSpace(info); trimmed != "" {
+			c.info = trimmed
+		}
+	}
+}
+
+// WithVersionPrefix sets the version prefix prepended to encrypted values.
+// Defaults to DefaultVersionPrefix ("v2:").
+func WithVersionPrefix(prefix string) Option {
+	return func(c *config) {
+		c.versionPrefix = prefix
+	}
+}
+
+// Keyring performs thread-safe versioned AES-256-GCM field encryption,
+// authenticated decryption with optional legacy fallback, and cryptographically
+// domain-separated HMAC-SHA256 blind indexing.
+type Keyring struct {
+	encAEAD    cipher.AEAD
+	macKey     []byte
+	legacyAEAD cipher.AEAD
+	prefix     string
+	randReader io.Reader
+}
+
+// NewKeyring derives isolated AES-256-GCM encryption and HMAC-SHA256 blind-index
+// subkeys from masterKey using HKDF-SHA256. masterKey must be at least
+// MinKeyLength (32) bytes. Error messages never include raw key material.
+func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
+	if len(masterKey) < MinKeyLength {
+		return nil, ErrInvalidKey
+	}
+
+	cfg := config{
+		info:          DefaultInfo,
+		versionPrefix: DefaultVersionPrefix,
+		randReader:    defaultRandReader,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	if strings.TrimSpace(cfg.versionPrefix) == "" {
+		return nil, ErrInvalidPrefix
+	}
+
+	encKey, err := deriveSubkey(masterKey, cfg.info+":enc")
+	if err != nil {
+		return nil, ErrInvalidKey
+	}
+	macKey, err := deriveSubkey(masterKey, cfg.info+":mac")
+	if err != nil {
+		return nil, ErrInvalidKey
+	}
+
+	encAEAD, err := newAESGCM(encKey)
+	if err != nil {
+		return nil, ErrInvalidKey
+	}
+
+	var legacyAEAD cipher.AEAD
+	if cfg.legacyKeySet {
+		if !isValidAESKeySize(len(cfg.legacyKey)) {
+			return nil, ErrInvalidKey
+		}
+		legacyAEAD, err = newAESGCM(cfg.legacyKey)
+		if err != nil {
+			return nil, ErrInvalidKey
+		}
+	}
+
+	return &Keyring{
+		encAEAD:    encAEAD,
+		macKey:     macKey,
+		legacyAEAD: legacyAEAD,
+		prefix:     cfg.versionPrefix,
+		randReader: cfg.randReader,
+	}, nil
+}
+
+func isValidAESKeySize(n int) bool {
+	return n == 16 || n == 24 || n == 32
+}
+
+// Encrypt encrypts plaintext using AES-256-GCM with a freshly generated CSPRNG
+// nonce and returns a version-prefixed base64 ciphertext.
+func (k *Keyring) Encrypt(plaintext string) (string, error) {
+	return k.EncryptWithAAD(plaintext, nil)
+}
+
+// EncryptWithAAD encrypts plaintext using AES-256-GCM bound to optional
+// additional authenticated data (AAD) and returns a version-prefixed base64
+// ciphertext.
+func (k *Keyring) EncryptWithAAD(plaintext string, aad []byte) (string, error) {
+	nonceSize := k.encAEAD.NonceSize()
+	nonce := make([]byte, nonceSize, nonceSize+len(plaintext)+k.encAEAD.Overhead())
+	if _, err := io.ReadFull(k.randReader, nonce); err != nil {
+		return "", err
+	}
+	sealed := k.encAEAD.Seal(nonce, nonce, []byte(plaintext), aad)
+	return k.prefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// Decrypt decrypts a versioned ciphertext (or an unversioned legacy ciphertext
+// when WithLegacyKey is configured).
+func (k *Keyring) Decrypt(ciphertext string) (string, error) {
+	return k.DecryptWithAAD(ciphertext, nil)
+}
+
+// DecryptWithAAD decrypts a versioned ciphertext (or an unversioned legacy
+// ciphertext when WithLegacyKey is configured) verifying the provided AAD.
+func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) {
+	if encoded, hasPrefix := strings.CutPrefix(ciphertext, k.prefix); hasPrefix {
+		return openBase64GCM(k.encAEAD, encoded, aad)
+	}
+	if k.legacyAEAD == nil {
+		return "", ErrInvalidCiphertext
+	}
+	return openBase64GCM(k.legacyAEAD, ciphertext, aad)
+}
+
+// BlindIndex returns a deterministic lowercase hex-encoded HMAC-SHA256 digest
+// of value computed with the keyring's HKDF-separated MAC subkey.
+func (k *Keyring) BlindIndex(value string) string {
+	mac := hmac.New(sha256.New, k.macKey)
+	mac.Write([]byte(value))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// IsEncrypted reports whether value carries the keyring's current version
+// prefix followed by a structurally valid base64-encoded AES-GCM payload.
+func (k *Keyring) IsEncrypted(value string) bool {
+	encoded, hasPrefix := strings.CutPrefix(value, k.prefix)
+	if !hasPrefix || encoded == "" {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	return len(raw) >= k.encAEAD.NonceSize()+k.encAEAD.Overhead()
+}
+
+func openBase64GCM(aead cipher.AEAD, encoded string, aad []byte) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", ErrInvalidCiphertext
+	}
+	nonceSize := aead.NonceSize()
+	if len(raw) < nonceSize+aead.Overhead() {
+		return "", ErrInvalidCiphertext
+	}
+	plaintext, err := aead.Open(nil, raw[:nonceSize], raw[nonceSize:], aad)
+	if err != nil {
+		return "", ErrDecryptionFailed
+	}
+	return string(plaintext), nil
+}

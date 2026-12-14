@@ -9,6 +9,7 @@ First-class Server-Sent Events (`text/event-stream`) streaming helper for AI tok
 - **Thread-Safe Framing & Heartbeats**: Serializes event frames and periodic `WithHeartbeat` comment keepalives cleanly without goroutine leaks.
 - **Resumption & Cancellation**: Exposes `LastEventID()` from the `Last-Event-ID` header and cancels `Context()` cleanly on client disconnect or `Close()`.
 - **Upstream Stream Relay (`RelayStream`)**: Proxies raw `io.Reader` SSE streams with immediate line/frame flushing, clean `ctx.Done()` cancellation, and optional idle keepalive comments (`WithRelayHeartbeat`).
+- **Sharded In-Memory Pub/Sub Hub (`Hub`, `NewHub`, `Subscribe`, `Publish`, `PublishJSON`)**: Lock-striped `hash/maphash` multi-subscriber fan-out with per-key stream quotas (`WithMaxPerKey`), non-blocking buffer-drop backpressure (`WithBufferSize`), silent observers excluded from `ActiveCount` (`WithSilent`), `TotalStreams`, `CloseKey`, and `CloseAll`.
 
 ## Usage
 

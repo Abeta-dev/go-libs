@@ -126,9 +126,57 @@ func RandomSecureString(length int) (string, error) {
 	return RandomStringFromCharset(length, charset)
 }
 
+const alphanumericCharset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+var (
+	// ErrInvalidPrefix is returned when a prefix is empty or contains disallowed characters.
+	ErrInvalidPrefix = errors.New("stringutil: prefix must be non-empty and contain only alphanumeric, hyphen, or underscore characters")
+	// ErrInvalidLength is returned when a requested random length is not positive.
+	ErrInvalidLength = errors.New("stringutil: length must be greater than zero")
+)
+
 // RandomAlphanumeric returns a cryptographically secure random string of the specified length
 // strictly consisting of alphanumeric characters ([a-zA-Z0-9]).
 func RandomAlphanumeric(length int) (string, error) {
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	return RandomStringFromCharset(length, charset)
+	return RandomStringFromCharset(length, alphanumericCharset)
+}
+
+// PrefixedIDFromReader generates an identifier of the form "<prefix>_<random>"
+// where random is an alphanumeric string of the given length drawn from r.
+// prefix must be non-empty and contain only ASCII letters, digits, hyphens, or underscores,
+// and length must be greater than zero.
+func PrefixedIDFromReader(r io.Reader, prefix string, length int) (string, error) {
+	if !isValidIDPrefix(prefix) {
+		return "", ErrInvalidPrefix
+	}
+	if length <= 0 {
+		return "", ErrInvalidLength
+	}
+	suffix, err := RandomStringFromReader(r, length, alphanumericCharset)
+	if err != nil {
+		return "", err
+	}
+	return prefix + "_" + suffix, nil
+}
+
+// PrefixedID generates a cryptographically secure prefixed identifier of the form
+// "<prefix>_<random>" using crypto/rand.
+func PrefixedID(prefix string, length int) (string, error) {
+	return PrefixedIDFromReader(randReader, prefix, length)
+}
+
+func isValidIDPrefix(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		c := prefix[i]
+		isLower := c >= 'a' && c <= 'z'
+		isUpper := c >= 'A' && c <= 'Z'
+		isDigit := c >= '0' && c <= '9'
+		if !isLower && !isUpper && !isDigit && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
 }

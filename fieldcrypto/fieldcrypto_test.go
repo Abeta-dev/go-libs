@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: MIT
+
+package fieldcrypto_test
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/abeta-dev/go-libs/fieldcrypto"
+)
+
+func testMasterKey(seed byte) []byte {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = seed + byte(i)
+	}
+	return key
+}
+
+func encryptRawLegacy(t *testing.T, legacyKey []byte, plaintext string, aad []byte) string {
+	t.Helper()
+	block, err := aes.NewCipher(legacyKey)
+	if err != nil {
+		t.Fatalf("aes.NewCipher: %v", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatalf("cipher.NewGCM: %v", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), aad)
+	return base64.StdEncoding.EncodeToString(sealed)
+}
+
+func TestKeyring_EncryptDecryptRoundTripAndAAD(t *testing.T) {
+	t.Parallel()
+
+	kr, err := fieldcrypto.NewKeyring(
+		testMasterKey(1),
+		nil,
+		fieldcrypto.WithInfo(""),
+		fieldcrypto.WithInfo("records-v2"),
+	)
+	if err != nil {
+		t.Fatalf("NewKeyring failed: %v", err)
+	}
+
+	for _, plain := range []string{"", "hello world", "utf8: 日本語 🔐", strings.Repeat("a", 4096)} {
+		ct1, err := kr.Encrypt(plain)
+		if err != nil {
+			t.Fatalf("Encrypt(%q) failed: %v", plain, err)
+		}
+		ct2, err := kr.Encrypt(plain)
+		if err != nil {
+			t.Fatalf("second Encrypt failed: %v", err)
+		}
+		if ct1 == ct2 {
+			t.Fatalf("expected distinct ciphertexts for repeated encryption")
+		}
+		if !strings.HasPrefix(ct1, fieldcrypto.DefaultVersionPrefix) {
+			t.Fatalf("expected prefix %q, got %q", fieldcrypto.DefaultVersionPrefix, ct1)
+		}
+		if !kr.IsEncrypted(ct1) {
+			t.Fatalf("IsEncrypted(%q) = false, want true", ct1)
+		}
+		got, err := kr.Decrypt(ct1)
+		if err != nil {
+			t.Fatalf("Decrypt failed: %v", err)
+		}
+		if got != plain {
+			t.Fatalf("Decrypt = %q, want %q", got, plain)
+		}
+	}
+
+	// AAD binding verification
+	aad := []byte("table:users|col:tax_id|id:42")
+	ctAAD, err := kr.EncryptWithAAD("sensitive-value", aad)
+	if err != nil {
+		t.Fatalf("EncryptWithAAD failed: %v", err)
+	}
+	got, err := kr.DecryptWithAAD(ctAAD, aad)
+	if err != nil || got != "sensitive-value" {
+		t.Fatalf("DecryptWithAAD = (%q, %v), want (sensitive-value, nil)", got, err)
+	}
+	if _, err := kr.DecryptWithAAD(ctAAD, []byte("wrong-aad")); !errors.Is(err, fieldcrypto.ErrDecryptionFailed) {
+		t.Fatalf("expected ErrDecryptionFailed for wrong AAD, got %v", err)
+	}
+	if _, err := kr.Decrypt(ctAAD); !errors.Is(err, fieldcrypto.ErrDecryptionFailed) {
+		t.Fatalf("expected ErrDecryptionFailed for missing AAD, got %v", err)
+	}
+}
+
+func TestKeyring_ValidationAndErrors(t *testing.T) {
+	t.Parallel()
+
+	shortKey := []byte("secret-key-too-short")
+	if _, err := fieldcrypto.NewKeyring(shortKey); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
+		t.Fatalf("expected ErrInvalidKey for short master key, got %v", err)
+	} else if strings.Contains(err.Error(), "secret-key") {
+		t.Fatalf("error leaked key material: %v", err)
+	}
+
+	if _, err := fieldcrypto.NewKeyring(testMasterKey(2), fieldcrypto.WithVersionPrefix("  ")); !errors.Is(err, fieldcrypto.ErrInvalidPrefix) {
+		t.Fatalf("expected ErrInvalidPrefix, got %v", err)
+	}
+
+	if _, err := fieldcrypto.NewKeyring(testMasterKey(2), fieldcrypto.WithLegacyKey([]byte("bad-len"))); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
+		t.Fatalf("expected ErrInvalidKey for invalid legacy key length, got %v", err)
+	}
+
+	kr, err := fieldcrypto.NewKeyring(testMasterKey(3), fieldcrypto.WithVersionPrefix("v3:"))
+	if err != nil {
+		t.Fatalf("NewKeyring failed: %v", err)
+	}
+
+	for _, bad := range []string{"", "unversioned", "v3:", "v3:!!!not-base64!!!", "v3:" + base64.StdEncoding.EncodeToString([]byte("short"))} {
+		if kr.IsEncrypted(bad) {
+			t.Fatalf("IsEncrypted(%q) = true, want false", bad)
+		}
+		if _, err := kr.Decrypt(bad); !errors.Is(err, fieldcrypto.ErrInvalidCiphertext) {
+			t.Fatalf("Decrypt(%q) = %v, want ErrInvalidCiphertext", bad, err)
+		}
+	}
+
+	// Tampered ciphertext fails authentication cleanly
+	ct, err := kr.Encrypt("payload")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(ct, "v3:"))
+	if err != nil {
+		t.Fatalf("base64 decode: %v", err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	tampered := "v3:" + base64.StdEncoding.EncodeToString(raw)
+	if _, err := kr.Decrypt(tampered); !errors.Is(err, fieldcrypto.ErrDecryptionFailed) {
+		t.Fatalf("expected ErrDecryptionFailed for tampered ciphertext, got %v", err)
+	}
+}
+
+func TestKeyring_LegacyFallbackAndKeyIsolation(t *testing.T) {
+	t.Parallel()
+
+	for _, keyLen := range []int{16, 24, 32} {
+		legacyKey := make([]byte, keyLen)
+		for i := range legacyKey {
+			legacyKey[i] = byte(0x50 + i)
+		}
+		origLegacy := append([]byte(nil), legacyKey...)
+
+		kr, err := fieldcrypto.NewKeyring(testMasterKey(7), fieldcrypto.WithLegacyKey(legacyKey))
+		if err != nil {
+			t.Fatalf("NewKeyring(legacyLen=%d): %v", keyLen, err)
+		}
+		// Mutate caller slice to verify defensive copy
+		for i := range legacyKey {
+			legacyKey[i] = 0
+		}
+
+		legacyCT := encryptRawLegacy(t, origLegacy, "legacy-secret", nil)
+		if kr.IsEncrypted(legacyCT) {
+			t.Fatalf("unversioned legacy ciphertext should not match current prefix IsEncrypted")
+		}
+		got, err := kr.Decrypt(legacyCT)
+		if err != nil || got != "legacy-secret" {
+			t.Fatalf("legacy Decrypt = (%q, %v), want (legacy-secret, nil)", got, err)
+		}
+
+		aad := []byte("row:99")
+		legacyAAD := encryptRawLegacy(t, origLegacy, "legacy-aad-secret", aad)
+		gotAAD, err := kr.DecryptWithAAD(legacyAAD, aad)
+		if err != nil || gotAAD != "legacy-aad-secret" {
+			t.Fatalf("legacy DecryptWithAAD = (%q, %v)", gotAAD, err)
+		}
+		if _, err := kr.DecryptWithAAD(legacyAAD, []byte("wrong")); !errors.Is(err, fieldcrypto.ErrDecryptionFailed) {
+			t.Fatalf("expected ErrDecryptionFailed on legacy AAD mismatch, got %v", err)
+		}
+		if _, err := kr.Decrypt("not-base64!!!"); !errors.Is(err, fieldcrypto.ErrInvalidCiphertext) {
+			t.Fatalf("expected ErrInvalidCiphertext on malformed legacy payload, got %v", err)
+		}
+	}
+}
+
+func TestKeyring_BlindIndexDomainSeparationAndConcurrency(t *testing.T) {
+	t.Parallel()
+
+	master := testMasterKey(11)
+	kr1, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithInfo("svc-a"))
+	if err != nil {
+		t.Fatalf("NewKeyring kr1: %v", err)
+	}
+	kr2, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithInfo("svc-b"))
+	if err != nil {
+		t.Fatalf("NewKeyring kr2: %v", err)
+	}
+
+	idx1 := kr1.BlindIndex("user@example.com")
+	idx1Repeat := kr1.BlindIndex("user@example.com")
+	idx2 := kr2.BlindIndex("user@example.com")
+
+	if len(idx1) != 64 {
+		t.Fatalf("expected 64-char hex digest, got len=%d (%q)", len(idx1), idx1)
+	}
+	if idx1 != idx1Repeat {
+		t.Fatalf("BlindIndex not deterministic: %q vs %q", idx1, idx1Repeat)
+	}
+	if idx1 == idx2 {
+		t.Fatalf("domain separation failed: distinct infos produced identical blind index")
+	}
+
+	// Verify BlindIndex does not equal HMAC computed with raw master key
+	rawMAC := hmac.New(sha256.New, master)
+	rawMAC.Write([]byte("user@example.com"))
+	if idx1 == hex.EncodeToString(rawMAC.Sum(nil)) {
+		t.Fatalf("BlindIndex must use HKDF-derived MAC subkey, not raw master key")
+	}
+
+	// Concurrency safety check under -race
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			msg := "concurrent-record"
+			ct, err := kr1.Encrypt(msg)
+			if err != nil {
+				t.Errorf("Encrypt: %v", err)
+				return
+			}
+			pt, err := kr1.Decrypt(ct)
+			if err != nil || pt != msg {
+				t.Errorf("Decrypt: (%q, %v)", pt, err)
+			}
+			if kr1.BlindIndex(msg) == "" || !kr1.IsEncrypted(ct) {
+				t.Errorf("unexpected BlindIndex or IsEncrypted result")
+			}
+		}(i)
+	}
+	wg.Wait()
+}

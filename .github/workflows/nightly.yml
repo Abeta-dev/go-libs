@@ -43,4 +43,7 @@ jobs:
             ./tenantguard/... \
             ./hmacauth/... \
             ./deltasync/... \
-            ./reverseproxy/...
+            ./reverseproxy/... \
+            ./fieldcrypto/... \
+            ./urlguard/... \
+            ./configlayer/...

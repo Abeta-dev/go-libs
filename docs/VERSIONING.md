@@ -15,7 +15,7 @@ This document outlines the versioning guarantees, breaking change communication 
   - **Strict `N + 2` Deprecation Window (`./scripts/check_deprecation.sh`)**: Any symbol slated for deprecation must carry a machine-verifiable Godoc annotation matching the exact format:
     `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <NewSymbol> instead.`
     where `(A > X) || (A == X && B >= Y + 2)` (at least **2 minor releases** between initial deprecation and removal). CI (`./scripts/check_deprecation.sh`) rejects malformed deprecation comments, windows shorter than `N + 2` minor releases, and premature symbol removals against the previous release tag.
-  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **33 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **40 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
+  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **37 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **44 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
   - Compile-time breaking changes are never introduced in patch releases.
 
 ---
@@ -28,7 +28,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
-### Complete Inventory (46 Packages: 28 Stable, 18 Early, 0 Deprecated)
+### Complete Inventory (50 Packages: 28 Stable, 22 Early, 0 Deprecated)
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
@@ -78,6 +78,10 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `deltasync` | **Early** | 100.0% | Zero-dependency generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with tombstone compaction. |
 | `hmacauth` | **Early** | 100.0% | Zero-dependency canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard. |
 | `reverseproxy` | **Early** | 100.0% | Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing. |
+| `configlayer` | **Early** | 100.0% | Zero-dependency generic layered configuration resolver with restrictive merge policies, allowlists, and hard bounds clamping. |
+| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, blind indexing, and legacy-key fallback. |
+| `markdownutil` | **Early** | 100.0% | Zero-dependency linear-time `O(n)` safe Markdown inline link sanitizer and extractor. |
+| `urlguard` | **Early** | 100.0% | Zero-dependency SSRF-safe outbound URL validator, private/metadata IP classifier, and DNS-rebinding-resistant dialer. |
 
 ---
 

@@ -53,6 +53,9 @@ if stringutil.IsBlank(req.Remarks) {
 if stringutil.ContainsAny(filename, ".exe", ".sh", ".bat") {
     return ErrDangerousFileType
 }
+
+// Prefixed cryptographic identifiers (<prefix>_<random>)
+id, err := stringutil.PrefixedID("req", 16)
 ```
 
 ---

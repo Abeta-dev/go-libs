@@ -154,3 +154,31 @@ func TestRandomStringFromCharset_EmptyCharset(t *testing.T) {
 	assert.Equal(t, "", str)
 	assert.Contains(t, err.Error(), "charset cannot be empty")
 }
+
+func TestPrefixedID(t *testing.T) {
+	id, err := stringutil.PrefixedID("usr-01_a", 16)
+	assert.NoError(t, err)
+	assert.True(t, strings.HasPrefix(id, "usr-01_a_"))
+	matched, err := regexp.MatchString(`^usr-01_a_[a-zA-Z0-9]{16}$`, id)
+	assert.NoError(t, err)
+	assert.True(t, matched, "unexpected prefixed ID: %s", id)
+
+	for _, badPrefix := range []string{"", "bad prefix", "bad/prefix", "bad.prefix", "prefix$"} {
+		_, err := stringutil.PrefixedID(badPrefix, 8)
+		assert.ErrorIs(t, err, stringutil.ErrInvalidPrefix)
+	}
+
+	for _, badLen := range []int{0, -1, -10} {
+		_, err := stringutil.PrefixedID("key", badLen)
+		assert.ErrorIs(t, err, stringutil.ErrInvalidLength)
+	}
+
+	detID, err := stringutil.PrefixedIDFromReader(strings.NewReader("0123456789abcdef"), "req", 8)
+	assert.NoError(t, err)
+	assert.True(t, strings.HasPrefix(detID, "req_"))
+	assert.Len(t, detID, len("req_")+8)
+
+	_, err = stringutil.PrefixedIDFromReader(errorReader{}, "req", 8)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "rand error")
+}

@@ -124,3 +124,27 @@ func TestNew_DisableHSTSAndCustomCacheControl(t *testing.T) {
 		assert.Empty(t, w.Header().Get("Cache-Control"))
 	})
 }
+
+func TestNew_WithCSPResolver(t *testing.T) {
+	mw := securityheaders.New(
+		securityheaders.WithCSP("default-src 'none'"),
+		securityheaders.WithCSPResolver(func(r *http.Request) string {
+			if r.URL.Path == "/docs" {
+				return "default-src 'self'; style-src 'self'"
+			}
+			return ""
+		}),
+	)
+
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	recDocs := httptest.NewRecorder()
+	h.ServeHTTP(recDocs, httptest.NewRequest(http.MethodGet, "/docs", nil))
+	assert.Equal(t, "default-src 'self'; style-src 'self'", recDocs.Header().Get("Content-Security-Policy"))
+
+	recAPI := httptest.NewRecorder()
+	h.ServeHTTP(recAPI, httptest.NewRequest(http.MethodGet, "/api", nil))
+	assert.Equal(t, "default-src 'none'", recAPI.Header().Get("Content-Security-Policy"))
+}
