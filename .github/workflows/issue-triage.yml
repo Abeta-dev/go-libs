@@ -1,0 +1,296 @@
+name: Issue Triage
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Optional issue number to triage"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  issue-triage:
+    name: Deterministic Issue Triage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: issue-triage-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
+      cancel-in-progress: false
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !endsWith(github.event.issue.user.login, '[bot]')
+    steps:
+      - name: Classify issue, apply existing labels, and post grounding guide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+        run: |
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          MARKER = "<!-- abeta-issue-triage -->"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event_name = os.environ.get("EVENT_NAME", "")
+
+
+          def gh_api(endpoint, method="GET", payload=None, paginate_slurp=False):
+              cmd = ["gh", "api"]
+              if paginate_slurp:
+                  cmd.extend(["--paginate", "--slurp"])
+              if method != "GET":
+                  cmd.extend(["--method", method])
+              cmd.append(endpoint)
+              stdin_data = None
+              if payload is not None:
+                  cmd.extend(["--input", "-"])
+                  stdin_data = json.dumps(payload)
+              proc = subprocess.run(
+                  cmd,
+                  input=stdin_data,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  raise RuntimeError(
+                      f"gh api {method} {endpoint} failed (rc={proc.returncode}): {proc.stderr.strip()}"
+                  )
+              return proc.stdout
+
+
+          if event_name == "workflow_dispatch":
+              issue_num = os.environ.get("INPUT_ISSUE_NUMBER", "").strip()
+              if not issue_num:
+                  print("No issue_number supplied for workflow_dispatch; nothing to triage.")
+                  sys.exit(0)
+              if not issue_num.isdigit():
+                  sys.exit(f"Invalid issue_number: {issue_num}")
+              issue_data = json.loads(gh_api(f"repos/{repo}/issues/{issue_num}"))
+              if "pull_request" in issue_data:
+                  print(f"#{issue_num} is a pull request; skipping issue triage.")
+                  sys.exit(0)
+              author = (issue_data.get("user") or {}).get("login", "")
+              if author.endswith("[bot]"):
+                  print(f"Skipping bot-authored issue #{issue_num} ({author}).")
+                  sys.exit(0)
+              title = issue_data.get("title") or ""
+              body = issue_data.get("body") or ""
+          else:
+              issue_num = os.environ.get("ISSUE_NUMBER", "").strip()
+              if not issue_num.isdigit():
+                  sys.exit(f"Invalid ISSUE_NUMBER: {issue_num}")
+              author = os.environ.get("ISSUE_AUTHOR", "").strip()
+              if author.endswith("[bot]"):
+                  print(f"Skipping bot-authored issue #{issue_num} ({author}).")
+                  sys.exit(0)
+              title = os.environ.get("ISSUE_TITLE", "")
+              body = os.environ.get("ISSUE_BODY", "")
+
+          haystack = f"{title}\n{body}".lower()
+
+          SECURITY_PATTERNS = [
+              r"\bcve-\d{4}-\d+\b",
+              r"\bvulnerabilit(?:y|ies)\b",
+              r"\bsecurity\b",
+              r"\b(?:xss|csrf|ssrf|idor|rce|sqli)\b",
+              r"\b(?:exploit|privilege escalation|timing attack|auth bypass|cors bypass|dns rebinding)\b",
+              r"\b(?:open redirect|header injection|path traversal|nonce reuse|key leak)\b",
+              r"\b(?:leaked secret|credential leak|secret leak)\b",
+          ]
+          BUG_PATTERNS = [
+              r"\bbug\b",
+              r"\bpanic\b",
+              r"\bnil pointer\b",
+              r"\b(?:data race|race condition|deadlock|goroutine leak)\b",
+              r"\b(?:crash|regression|broken|unexpected|fails?|failing)\b",
+              r"\bsteps to reproduce\b",
+          ]
+          ENHANCEMENT_PATTERNS = [
+              r"\b(?:feature|enhancement|proposal|rfc)\b",
+              r"\b(?:support for|new package|feature request)\b",
+              r"\b(?:add option|would be nice|improve)\b",
+          ]
+          DOCS_PATTERNS = [
+              r"\b(?:docs?|documentation|readme|godoc|typo|llms\.txt)\b",
+              r"\b(?:architecture\.md|flows\.md|codegraph|docs/index\.html)\b",
+          ]
+          DEPS_PATTERNS = [
+              r"\b(?:dependenc(?:y|ies)|go\.mod|go\.sum|dependabot|govulncheck)\b",
+              r"\b(?:bump|upgrade)\s+(?:go|golang\.org/x/|dependency|module)\b",
+          ]
+
+
+          def matches_any(patterns, text):
+              return any(re.search(pat, text) for pat in patterns)
+
+
+          is_security = matches_any(SECURITY_PATTERNS, haystack)
+          candidates = []
+          if is_security:
+              candidates.append("security")
+          if matches_any(BUG_PATTERNS, haystack):
+              candidates.append("bug")
+          if matches_any(ENHANCEMENT_PATTERNS, haystack):
+              candidates.append("enhancement")
+          if matches_any(DOCS_PATTERNS, haystack):
+              candidates.append("documentation")
+          if matches_any(DEPS_PATTERNS, haystack):
+              candidates.append("dependencies")
+
+          DOMAIN_PACKAGES = {
+              "skills/go-libs-foundation/SKILL.md": [
+                  "apperror", "configlayer", "deltasync", "env", "maputil",
+                  "markdownutil", "piimask", "sliceutil", "stringutil",
+                  "timeutil", "uuidutil",
+              ],
+              "skills/go-libs-resilience/SKILL.md": [
+                  "async", "cache", "circuitbreaker", "clock", "fsm",
+                  "metrics", "ratelimit", "retry", "shutdown", "workerpool",
+              ],
+              "skills/go-libs-http-gin/SKILL.md": [
+                  "bodylimit", "compress", "etag", "ginmw", "health",
+                  "httpclient", "httpmw", "httputil", "idempotency", "loopbackguard",
+                  "pagination", "recovery", "requestid", "reverseproxy",
+                  "securityheaders", "sse", "tenantguard", "urlguard", "validation",
+              ],
+              "skills/go-libs-data-security/SKILL.md": [
+                  "cryptoutil", "db", "fieldcrypto", "hmacauth", "jwks",
+                  "logger", "rbac", "rbaccontext", "sqlite", "telemetry",
+              ],
+          }
+
+          DOMAIN_KEYWORDS = {
+              "skills/go-libs-foundation/SKILL.md": [
+                  r"\b(?:config\s+layer|layered\s+config|markdown|pii\s*mask|scrubmap|prefixedid|uuidv7)\b",
+              ],
+              "skills/go-libs-resilience/SKILL.md": [
+                  r"\b(?:circuit\s+breaker|rate\s+limit|singleflight|worker\s+pool|graceful\s+shutdown)\b",
+              ],
+              "skills/go-libs-http-gin/SKILL.md": [
+                  r"\b(?:cors|content-disposition|ssrf|safe\s+dial|redirect\s+guard|sse\s+hub|timeout|tenant\s+guard|idor|reverse\s+proxy|loopback|csrf|red\s+metrics)\b",
+              ],
+              "skills/go-libs-data-security/SKILL.md": [
+                  r"\b(?:aead|aes-256-gcm|fieldcipher|hkdf|blind\s+index|hmac|jwks|rbac|pgxpool|sqlite|wal|opentelemetry|slog)\b",
+              ],
+          }
+
+          matched_pkgs = []
+          matched_skills = []
+          for skill_path, pkgs in DOMAIN_PACKAGES.items():
+              hits = [p for p in pkgs if re.search(rf"\b{re.escape(p)}\b", haystack)]
+              kw_hit = matches_any(DOMAIN_KEYWORDS.get(skill_path, []), haystack)
+              if hits:
+                  matched_pkgs.extend(hits)
+              if hits or kw_hit:
+                  matched_skills.append(skill_path)
+
+          raw_labels = gh_api(f"repos/{repo}/labels?per_page=100", paginate_slurp=True)
+          label_pages = json.loads(raw_labels) if raw_labels.strip() else []
+          existing_labels = {}
+          for page in label_pages:
+              for lbl in (page if isinstance(page, list) else []):
+                  name = lbl.get("name", "")
+                  if name:
+                      existing_labels[name.lower()] = name
+
+          labels_to_apply = []
+          for cand in candidates:
+              resolved = existing_labels.get(cand.lower())
+              if resolved and resolved not in labels_to_apply:
+                  labels_to_apply.append(resolved)
+
+          if labels_to_apply:
+              gh_api(
+                  f"repos/{repo}/issues/{issue_num}/labels",
+                  method="POST",
+                  payload={"labels": labels_to_apply},
+              )
+
+          base_url = f"https://github.com/{repo}/blob/main"
+          lines = [MARKER, "## 🧭 Automated Issue Triage", ""]
+
+          if is_security:
+              lines.extend(
+                  [
+                      "> [!CAUTION]",
+                      "> **Potential Security Report Detected**: Please do **not** post exploit details",
+                      "> or sensitive reproduction payloads in public issues. Follow",
+                      f"> [`SECURITY.md`]({base_url}/SECURITY.md) and submit confidential reports via",
+                      f"> [GitHub Private Vulnerability Reporting](https://github.com/{repo}/security/advisories/new).",
+                      "",
+                  ]
+              )
+
+          if labels_to_apply:
+              lbl_str = ", ".join(f"`{lbl}`" for lbl in labels_to_apply)
+              lines.append(f"- **Applied labels**: {lbl_str}")
+          else:
+              lines.append("- **Applied labels**: _None matched existing repository labels._")
+
+          if matched_pkgs:
+              pkg_str = ", ".join(f"`{p}`" for p in sorted(set(matched_pkgs)))
+              lines.append(f"- **Detected package(s)**: {pkg_str}")
+          if matched_skills:
+              skill_links = ", ".join(
+                  f"[`{sp}`]({base_url}/{sp})" for sp in matched_skills
+              )
+              lines.append(f"- **Relevant domain skill(s)**: {skill_links}")
+
+          lines.extend(
+              [
+                  "",
+                  "### Key Repository Grounding References",
+                  f"- [`AGENTS.md`]({base_url}/AGENTS.md) — 6-step grounding order, Module Code-Owner Agents, and verification gates",
+                  f"- [`llms.txt`]({base_url}/llms.txt) — Complete 50-package catalog and exported API index",
+                  f"- [`docs/ARCHITECTURE.md`]({base_url}/docs/ARCHITECTURE.md) — 4-tier layering rules and leaf-import boundaries",
+                  f"- [`SECURITY.md`]({base_url}/SECURITY.md) — Supported version series and private vulnerability disclosure policy",
+                  "",
+                  "_Thank you for opening an issue in `go-libs`! Maintainers can also trigger advisory PR reviews with `/ai-review` on follow-up pull requests._",
+              ]
+          )
+
+          comment_body = "\n".join(lines)
+          raw_comments = gh_api(
+              f"repos/{repo}/issues/{issue_num}/comments?per_page=100",
+              paginate_slurp=True,
+          )
+          comment_pages = json.loads(raw_comments) if raw_comments.strip() else []
+          comments = [c for page in comment_pages for c in (page if isinstance(page, list) else [])]
+          existing_id = None
+          for comment in comments:
+              author_login = (comment.get("user") or {}).get("login", "")
+              if author_login == "github-actions[bot]" and MARKER in (comment.get("body") or ""):
+                  existing_id = comment.get("id")
+
+          if existing_id is not None:
+              gh_api(
+                  f"repos/{repo}/issues/comments/{existing_id}",
+                  method="PATCH",
+                  payload={"body": comment_body},
+              )
+          else:
+              gh_api(
+                  f"repos/{repo}/issues/{issue_num}/comments",
+                  method="POST",
+                  payload={"body": comment_body},
+              )
+          PYEOF

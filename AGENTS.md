@@ -43,6 +43,14 @@ Run the Module Code-Owner Agent review locally against any branch or PR diff:
 ./scripts/module_agent_review.sh --base origin/main --head HEAD
 ```
 
+## GitHub Agents, Copilot Instructions & Fork-Safe Automation
+
+- **Repository & Scoped Copilot Instructions**: [`.github/copilot-instructions.md`](.github/copilot-instructions.md) plus path-scoped rules in [`.github/instructions/go.instructions.md`](.github/instructions/go.instructions.md), [`.github/instructions/docs.instructions.md`](.github/instructions/docs.instructions.md), and [`.github/instructions/workflows.instructions.md`](.github/instructions/workflows.instructions.md).
+- **Custom Agents (`.github/agents/`)**: [`pr-reviewer`](.github/agents/pr-reviewer.agent.md) (read-only PR rubric), [`security-auditor`](.github/agents/security-auditor.agent.md) (read-only Go & Actions security audit), [`docs-sync`](.github/agents/docs-sync.agent.md) (docs/`llms.txt`/portal sync), and [`go-module-engineer`](.github/agents/go-module-engineer.agent.md) (Go 1.26.0 package engineering).
+- **Copilot Environment Setup**: [`.github/workflows/copilot-setup-steps.yml`](.github/workflows/copilot-setup-steps.yml) pre-installs `Go 1.26.0`, `golangci-lint`, `govulncheck`, and SHA-256-verified `impeccable`.
+- **Fork-Safe Maintainer `/ai-review`**: Comment `/ai-review` (or trigger `workflow_dispatch`) on any PR to run [`.github/workflows/ai-pr-review.yml`](.github/workflows/ai-pr-review.yml), which verifies collaborator `admin`/`write` permission, checks out trusted `main` only, inspects PR diffs read-only (capped at 24 KiB) inside `<UNTRUSTED_PR_DATA>` delimiters, and posts advisory sticky feedback without ever approving or merging PRs.
+- **Zero-Secret Deterministic Issue Triage**: [`.github/workflows/issue-triage.yml`](.github/workflows/issue-triage.yml) classifies newly opened non-bot issues, applies matching existing labels, and routes security reports to [`SECURITY.md`](SECURITY.md).
+
 ## Mandatory Verification Gates
 
 Before committing or opening a PR in this repository, always run:
