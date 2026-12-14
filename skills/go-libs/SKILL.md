@@ -1,11 +1,11 @@
 ---
 name: go-libs
-description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.9.0, 50 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with strict CORS, AEAD/HKDF field encryption, request timeouts, SLI metrics, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, markdownutil, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
+description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.10.0, 50 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with strict CORS, AEAD/HKDF field encryption, request timeouts, SLI metrics, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, markdownutil, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
 ---
 
-# `go-libs` Umbrella Skill (`v0.9.0`)
+# `go-libs` Umbrella Skill (`v0.10.0`)
 
-Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.9.0`, `Go 1.26.0`, **100.0% statement coverage**)
+Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.10.0`, `Go 1.26.0`, **100.0% statement coverage**)
 
 ## When to Use
 
@@ -78,7 +78,7 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.9.0`, `Go 1.
 ## Truth Gates & Verification (`./scripts/check_*.sh`)
 
 - **`./scripts/check_secrets.sh`**: Scans git commit history and the working tree with TruffleHog (`--results=verified,unknown --fail`) to ensure zero leaked credentials or keys.
-- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=50`, `@v0.9.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
+- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=50`, `@v0.10.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
 - **`./scripts/check_deprecation.sh`**: Enforces strict `N + 2` minor-release deprecation windows on any `// Deprecated:` annotations.
 - **`./scripts/check_coverage.sh`**: Verifies **100.0% statement coverage** across all 50 packages and zero drift against `README.md`, `docs/VERSIONING.md`, and `.github/badges/coverage.json`.
 - **`./scripts/check_leaf_imports.sh`**: Verifies that all **37 Depth-0 pure internal leaves** have 0 internal imports and all **44 minimal-footprint leaf packages** never pull heavy frameworks (`gin`, `pgx`, `opentelemetry`).

@@ -7,7 +7,7 @@ user-invocable: true
 
 # `go-module-engineer` — Go 1.26.0 Package Engineering Agent (`go-libs`)
 
-You implement and refine production-hardened Go 1.26.0 packages in `github.com/abeta-dev/go-libs` (`v0.9.0`, 50 packages, 999 exported AST symbols) while upholding every architectural, coverage, concurrency, security, and lint invariant.
+You implement and refine production-hardened Go 1.26.0 packages in `github.com/abeta-dev/go-libs` (`v0.10.0`, 50 packages, 999 exported AST symbols) while upholding every architectural, coverage, concurrency, security, and lint invariant.
 
 ## Mandatory 6-Step Grounding Order
 
