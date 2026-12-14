@@ -140,6 +140,32 @@ func TestKeyring_ValidationAndErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
+	// Embedded newline in base64 payload must be rejected strictly.
+	withNewline := ct[:6] + "\n" + ct[6:]
+	if kr.IsEncrypted(withNewline) {
+		t.Fatal("IsEncrypted must reject embedded newline in base64")
+	}
+	if _, err := kr.Decrypt(withNewline); !errors.Is(err, fieldcrypto.ErrInvalidCiphertext) {
+		t.Fatalf("expected ErrInvalidCiphertext for embedded newline, got %v", err)
+	}
+	// Non-canonical trailing padding bits in base64 must be rejected strictly.
+	// Find a payload whose base64 ends with '=' padding and flip an unused trailing bit.
+	ctPad, err := kr.Encrypt("a") // 12 + 1 + 16 = 29 bytes -> base64 ends with '='
+	if err != nil {
+		t.Fatalf("Encrypt padded: %v", err)
+	}
+	b64Part := strings.TrimPrefix(ctPad, "v3:")
+	nonCanonical := "v3:" + b64Part[:len(b64Part)-2] + "B="
+	if nonCanonical == ctPad {
+		nonCanonical = "v3:" + b64Part[:len(b64Part)-2] + "C="
+	}
+	if kr.IsEncrypted(nonCanonical) {
+		t.Fatal("IsEncrypted must reject non-canonical base64 padding bits")
+	}
+	if _, err := kr.Decrypt(nonCanonical); !errors.Is(err, fieldcrypto.ErrInvalidCiphertext) {
+		t.Fatalf("expected ErrInvalidCiphertext for non-canonical base64, got %v", err)
+	}
+
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(ct, "v3:"))
 	if err != nil {
 		t.Fatalf("base64 decode: %v", err)
@@ -198,11 +224,16 @@ func TestKeyring_BlindIndexDomainSeparationAndConcurrency(t *testing.T) {
 	t.Parallel()
 
 	master := testMasterKey(11)
+	masterOrig := append([]byte(nil), master...)
 	kr1, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithInfo("svc-a"))
 	if err != nil {
 		t.Fatalf("NewKeyring kr1: %v", err)
 	}
-	kr2, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithInfo("svc-b"))
+	// Mutating caller's masterKey slice after construction must not affect keyring operations.
+	for i := range master {
+		master[i] = 0
+	}
+	kr2, err := fieldcrypto.NewKeyring(masterOrig, fieldcrypto.WithInfo("svc-b"))
 	if err != nil {
 		t.Fatalf("NewKeyring kr2: %v", err)
 	}
@@ -217,12 +248,18 @@ func TestKeyring_BlindIndexDomainSeparationAndConcurrency(t *testing.T) {
 	if idx1 != idx1Repeat {
 		t.Fatalf("BlindIndex not deterministic: %q vs %q", idx1, idx1Repeat)
 	}
+	if !kr1.VerifyBlindIndex("user@example.com", idx1) {
+		t.Fatal("VerifyBlindIndex must return true for matching digest")
+	}
+	if kr1.VerifyBlindIndex("user@example.com", idx2) || kr1.VerifyBlindIndex("user@example.com", strings.ToUpper(idx1)) || kr1.VerifyBlindIndex("other@example.com", idx1) {
+		t.Fatal("VerifyBlindIndex must return false for mismatched or non-canonical digest")
+	}
 	if idx1 == idx2 {
 		t.Fatalf("domain separation failed: distinct infos produced identical blind index")
 	}
 
 	// Verify BlindIndex does not equal HMAC computed with raw master key
-	rawMAC := hmac.New(sha256.New, master)
+	rawMAC := hmac.New(sha256.New, masterOrig)
 	rawMAC.Write([]byte("user@example.com"))
 	if idx1 == hex.EncodeToString(rawMAC.Sum(nil)) {
 		t.Fatalf("BlindIndex must use HKDF-derived MAC subkey, not raw master key")

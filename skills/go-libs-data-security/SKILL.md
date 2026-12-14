@@ -49,7 +49,7 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 - Compare secrets and verify HMAC-SHA256 hex signatures in constant time with `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, and `cryptoutil.VerifyHMACSHA256Hex`.
 - Use `cryptoutil.HashPassword(plain)` (bcrypt cost 12) and `cryptoutil.ComparePassword(hash, plain)` / `cryptoutil.IsCorrectPassword(hash, plain)`.
 - Generate cryptographically secure temporary passwords using `cryptoutil.GenerateTempPassword(length)`.
-- Encrypt persisted database fields with HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, and `IsEncrypted`.
+- Encrypt persisted database fields with HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, and `IsEncrypted`.
 
 ## 4. OpenTelemetry & Context-Aware `slog` Logging (`telemetry`, `logger`)
 

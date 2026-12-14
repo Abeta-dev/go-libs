@@ -1829,8 +1829,8 @@ func main() {
         name: "fieldcrypto",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 encryption/MAC subkey separation, optional AAD binding, deterministic blind indexing, and legacy-key fallback.",
-        exports: ["Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix", "Encrypt", "Decrypt", "BlindIndex"]
+        desc: "Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 encryption/MAC subkey separation, optional AAD binding, constant-time deterministic blind indexing, and legacy-key fallback.",
+        exports: ["Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix", "Encrypt", "Decrypt", "BlindIndex", "VerifyBlindIndex"]
       },
       {
         name: "fsm",
@@ -2060,8 +2060,8 @@ func main() {
         name: "urlguard",
         category: "http",
         coverage: "100.0%",
-        desc: "Zero-dependency SSRF-safe outbound URL validator, canonicalizer, private/metadata IP classifier, and DNS-rebinding-resistant SafeDialContext.",
-        exports: ["Validate", "Clean", "IsBlockedIP", "SafeDialContext", "Resolver", "WithResolver", "WithAllowHTTP"]
+        desc: "Zero-dependency SSRF-safe outbound URL validator, canonicalizer, private/metadata IP classifier, redirect-chain SafeCheckRedirect, and DNS-rebinding-resistant SafeDialContext.",
+        exports: ["Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "Resolver", "WithResolver", "WithAllowHTTP", "WithMaxRedirects"]
       },
       {
         name: "uuidutil",

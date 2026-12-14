@@ -131,6 +131,7 @@ func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
 	if err != nil {
 		return nil, ErrInvalidKey
 	}
+	defer clear(encKey)
 	macKey, err := deriveSubkey(masterKey, cfg.info+":mac")
 	if err != nil {
 		return nil, ErrInvalidKey
@@ -210,22 +211,35 @@ func (k *Keyring) BlindIndex(value string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// VerifyBlindIndex reports in constant time whether expected matches the
+// keyring's lowercase hex-encoded BlindIndex digest for value.
+func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
+	return hmac.Equal([]byte(k.BlindIndex(value)), []byte(expected))
+}
+
 // IsEncrypted reports whether value carries the keyring's current version
-// prefix followed by a structurally valid base64-encoded AES-GCM payload.
+// prefix followed by a structurally valid strict base64-encoded AES-GCM payload.
 func (k *Keyring) IsEncrypted(value string) bool {
 	encoded, hasPrefix := strings.CutPrefix(value, k.prefix)
 	if !hasPrefix || encoded == "" {
 		return false
 	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
+	raw, err := decodeStrictBase64(encoded)
 	if err != nil {
 		return false
 	}
 	return len(raw) >= k.encAEAD.NonceSize()+k.encAEAD.Overhead()
 }
 
+func decodeStrictBase64(encoded string) ([]byte, error) {
+	if strings.ContainsAny(encoded, "\r\n") {
+		return nil, ErrInvalidCiphertext
+	}
+	return base64.StdEncoding.Strict().DecodeString(encoded)
+}
+
 func openBase64GCM(aead cipher.AEAD, encoded string, aad []byte) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(encoded)
+	raw, err := decodeStrictBase64(encoded)
 	if err != nil {
 		return "", ErrInvalidCiphertext
 	}

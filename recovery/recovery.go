@@ -117,6 +117,13 @@ func recordPanic(cfg *config, r *http.Request, rec any) {
 		)
 	}
 	if cfg.panicHook != nil {
-		cfg.panicHook(r, rec, stack)
+		invokePanicHook(cfg.panicHook, r, rec, stack)
 	}
+}
+
+func invokePanicHook(hook func(r *http.Request, recovered any, stack []byte), r *http.Request, rec any, stack []byte) {
+	defer func() {
+		_ = recover()
+	}()
+	hook(r, rec, stack)
 }

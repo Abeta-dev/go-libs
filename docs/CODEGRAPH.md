@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.9.0`) |
 | **Indexed Go Packages** | `50` (`37` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `994` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `999` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -31,7 +31,7 @@ This deterministic AST index maps every production package, internal/external de
 | `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `etag` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
-| `fieldcrypto` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 19 |
+| `fieldcrypto` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 20 |
 | `fsm` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `ginmw` | 4 | 0 | `compress`, `etag`, `httputil`, `idempotency`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 94 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 13 |
@@ -64,7 +64,7 @@ This deterministic AST index maps every production package, internal/external de
 | `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 20 |
 | `tenantguard` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `timeutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 12 |
-| `urlguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 20 |
+| `urlguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `uuidutil` | 0 | 0 | _none (pure leaf)_ | `github.com/google/uuid` | 11 |
 | `validation` | 0 | 0 | _none (pure leaf)_ | `github.com/go-playground/validator/v10` | 2 |
 | `workerpool` | 1 | 0 | `metrics` | _stdlib only_ | 15 |
@@ -167,10 +167,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `WithAppVersion` (`etag/etag.go:46`), `WithPageVersion` (`etag/etag.go:54`), `WithIgnoreJSONKeys` (`etag/etag.go:63`), `WithCacheControl` (`etag/etag.go:78`), `WithWeak` (`etag/etag.go:86`), `WithClientVersionHeader` (`etag/etag.go:94`), `WithMaxBufferBytes` (`etag/etag.go:105`), `WithMethods` (`etag/etag.go:115`), `Compute` (`etag/etag.go:148`), `Match` (`etag/etag.go:222`), `WriteVersionedJSON` (`etag/etag.go:283`), `Middleware` (`etag/etag.go:337`), `*etagResponseWriter.WriteHeader` (`etag/etag.go:371`), `*etagResponseWriter.Write` (`etag/etag.go:383`), `*etagResponseWriter.Flush` (`etag/etag.go:397`), `*etagResponseWriter.Unwrap` (`etag/etag.go:406`)
 - **Constants / Vars**: `HeaderETag` (`etag/etag.go:17`), `HeaderIfNoneMatch` (`etag/etag.go:18`), `HeaderAppVersion` (`etag/etag.go:19`), `HeaderPageVersion` (`etag/etag.go:20`), `HeaderClientAppVersion` (`etag/etag.go:21`), `DefaultCacheControl` (`etag/etag.go:24`), `DefaultMaxBufferBytes` (`etag/etag.go:26`)
 
-### `fieldcrypto` (19 symbols)
+### `fieldcrypto` (20 symbols)
 
 - **Types / Interfaces / Structs**: `Option` (`fieldcrypto/fieldcrypto.go:64`), `Keyring` (`fieldcrypto/fieldcrypto.go:99`)
-- **Functions / Methods**: `WithLegacyKey` (`fieldcrypto/fieldcrypto.go:69`), `WithInfo` (`fieldcrypto/fieldcrypto.go:80`), `WithVersionPrefix` (`fieldcrypto/fieldcrypto.go:90`), `NewKeyring` (`fieldcrypto/fieldcrypto.go:110`), `*Keyring.Encrypt` (`fieldcrypto/fieldcrypto.go:170`), `*Keyring.EncryptWithAAD` (`fieldcrypto/fieldcrypto.go:177`), `*Keyring.Decrypt` (`fieldcrypto/fieldcrypto.go:189`), `*Keyring.DecryptWithAAD` (`fieldcrypto/fieldcrypto.go:195`), `*Keyring.BlindIndex` (`fieldcrypto/fieldcrypto.go:207`), `*Keyring.IsEncrypted` (`fieldcrypto/fieldcrypto.go:215`)
+- **Functions / Methods**: `WithLegacyKey` (`fieldcrypto/fieldcrypto.go:69`), `WithInfo` (`fieldcrypto/fieldcrypto.go:80`), `WithVersionPrefix` (`fieldcrypto/fieldcrypto.go:90`), `NewKeyring` (`fieldcrypto/fieldcrypto.go:110`), `*Keyring.Encrypt` (`fieldcrypto/fieldcrypto.go:171`), `*Keyring.EncryptWithAAD` (`fieldcrypto/fieldcrypto.go:178`), `*Keyring.Decrypt` (`fieldcrypto/fieldcrypto.go:190`), `*Keyring.DecryptWithAAD` (`fieldcrypto/fieldcrypto.go:196`), `*Keyring.BlindIndex` (`fieldcrypto/fieldcrypto.go:208`), `*Keyring.VerifyBlindIndex` (`fieldcrypto/fieldcrypto.go:216`), `*Keyring.IsEncrypted` (`fieldcrypto/fieldcrypto.go:222`)
 - **Constants / Vars**: `DefaultVersionPrefix` (`fieldcrypto/fieldcrypto.go:21`), `DefaultInfo` (`fieldcrypto/fieldcrypto.go:23`), `MinKeyLength` (`fieldcrypto/fieldcrypto.go:25`), `ErrInvalidKey` (`fieldcrypto/fieldcrypto.go:32`), `ErrInvalidPrefix` (`fieldcrypto/fieldcrypto.go:34`), `ErrInvalidCiphertext` (`fieldcrypto/fieldcrypto.go:36`), `ErrDecryptionFailed` (`fieldcrypto/fieldcrypto.go:38`)
 
 ### `fsm` (6 symbols)
@@ -244,7 +244,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 ### `markdownutil` (5 symbols)
 
 - **Types / Interfaces / Structs**: `Link` (`markdownutil/markdownutil.go:11`), `LinkValidator` (`markdownutil/markdownutil.go:18`)
-- **Functions / Methods**: `DefaultLinkValidator` (`markdownutil/markdownutil.go:23`), `SanitizeLinks` (`markdownutil/markdownutil.go:45`), `ExtractLinks` (`markdownutil/markdownutil.go:52`)
+- **Functions / Methods**: `DefaultLinkValidator` (`markdownutil/markdownutil.go:23`), `SanitizeLinks` (`markdownutil/markdownutil.go:47`), `ExtractLinks` (`markdownutil/markdownutil.go:54`)
 
 ### `metrics` (11 symbols)
 
@@ -322,12 +322,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 ### `sse` (47 symbols)
 
 - **Types / Interfaces / Structs**: `HubOption` (`sse/hub.go:33`), `SubscribeOption` (`sse/hub.go:70`), `Subscription` (`sse/hub.go:81`), `Hub` (`sse/hub.go:121`), `RelayOption` (`sse/relay.go:24`), `Event` (`sse/sse.go:28`), `Option` (`sse/sse.go:47`), `Stream` (`sse/sse.go:96`)
-- **Functions / Methods**: `WithShardCount` (`sse/hub.go:37`), `WithMaxPerKey` (`sse/hub.go:47`), `WithBufferSize` (`sse/hub.go:57`), `WithSilent` (`sse/hub.go:74`), `*Subscription.Events` (`sse/hub.go:91`), `*Subscription.Done` (`sse/hub.go:96`), `*Subscription.Silent` (`sse/hub.go:101`), `NewHub` (`sse/hub.go:129`), `*Hub.Subscribe` (`sse/hub.go:162`), `*Hub.Unsubscribe` (`sse/hub.go:199`), `*Hub.Publish` (`sse/hub.go:220`), `*Hub.PublishJSON` (`sse/hub.go:242`), `*Hub.ActiveCount` (`sse/hub.go:251`), `*Hub.TotalStreams` (`sse/hub.go:267`), `*Hub.CloseKey` (`sse/hub.go:281`), `*Hub.CloseAll` (`sse/hub.go:293`), `WithRelayHeartbeat` (`sse/relay.go:28`), `RelayStream` (`sse/relay.go:45`), `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
+- **Functions / Methods**: `WithShardCount` (`sse/hub.go:37`), `WithMaxPerKey` (`sse/hub.go:47`), `WithBufferSize` (`sse/hub.go:57`), `WithSilent` (`sse/hub.go:74`), `*Subscription.Events` (`sse/hub.go:91`), `*Subscription.Done` (`sse/hub.go:96`), `*Subscription.Silent` (`sse/hub.go:101`), `NewHub` (`sse/hub.go:129`), `*Hub.Subscribe` (`sse/hub.go:162`), `*Hub.Unsubscribe` (`sse/hub.go:200`), `*Hub.Publish` (`sse/hub.go:226`), `*Hub.PublishJSON` (`sse/hub.go:248`), `*Hub.ActiveCount` (`sse/hub.go:257`), `*Hub.TotalStreams` (`sse/hub.go:273`), `*Hub.CloseKey` (`sse/hub.go:287`), `*Hub.CloseAll` (`sse/hub.go:299`), `WithRelayHeartbeat` (`sse/relay.go:28`), `RelayStream` (`sse/relay.go:45`), `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
 - **Constants / Vars**: `DefaultHubShards` (`sse/hub.go:14`), `DefaultHubBufferSize` (`sse/hub.go:16`), `ErrTooManyStreams` (`sse/hub.go:21`), `ErrHubClosed` (`sse/hub.go:23`), `ErrNilSource` (`sse/relay.go:15`), `ContentTypeEventStream` (`sse/sse.go:18`), `ErrStreamingUnsupported` (`sse/sse.go:22`), `ErrStreamClosed` (`sse/sse.go:24`)
 
 ### `stringutil` (15 symbols)
 
-- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `ContainsAny` (`stringutil/stringutil.go:90`), `RandomStringFromReader` (`stringutil/stringutil.go:102`), `RandomStringFromCharset` (`stringutil/stringutil.go:118`), `RandomSecureString` (`stringutil/stringutil.go:124`), `RandomAlphanumeric` (`stringutil/stringutil.go:140`), `PrefixedIDFromReader` (`stringutil/stringutil.go:148`), `PrefixedID` (`stringutil/stringutil.go:164`)
+- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `ContainsAny` (`stringutil/stringutil.go:90`), `RandomStringFromReader` (`stringutil/stringutil.go:102`), `RandomStringFromCharset` (`stringutil/stringutil.go:118`), `RandomSecureString` (`stringutil/stringutil.go:124`), `RandomAlphanumeric` (`stringutil/stringutil.go:140`), `PrefixedIDFromReader` (`stringutil/stringutil.go:148`), `PrefixedID` (`stringutil/stringutil.go:167`)
 - **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:133`), `ErrInvalidLength` (`stringutil/stringutil.go:135`)
 
 ### `telemetry` (20 symbols)
@@ -346,11 +346,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseTime` (`timeutil/timeutil.go:38`), `NowIn` (`timeutil/timeutil.go:54`), `FormatIn` (`timeutil/timeutil.go:63`), `StartOfDay` (`timeutil/timeutil.go:74`), `EndOfDay` (`timeutil/timeutil.go:83`), `DateOnly` (`timeutil/timeutil.go:93`), `ParseISODate` (`timeutil/timeutil.go:102`), `AddBusinessDays` (`timeutil/timeutil.go:187`), `BusinessDays` (`timeutil/timeutil.go:207`), `BusinessDaysBetween` (`timeutil/timeutil.go:214`)
 - **Constants / Vars**: `ErrInvalidTimeFormat` (`timeutil/timeutil.go:12`), `CommonLayouts` (`timeutil/timeutil.go:15`)
 
-### `urlguard` (20 symbols)
+### `urlguard` (24 symbols)
 
-- **Types / Interfaces / Structs**: `Resolver` (`urlguard/urlguard.go:67`), `Option` (`urlguard/urlguard.go:80`)
-- **Functions / Methods**: `WithAllowHTTP` (`urlguard/urlguard.go:83`), `WithAllowPrivateIPs` (`urlguard/urlguard.go:91`), `WithMaxLength` (`urlguard/urlguard.go:98`), `WithAllowedSchemes` (`urlguard/urlguard.go:108`), `WithResolver` (`urlguard/urlguard.go:124`), `IsBlockedIP` (`urlguard/urlguard.go:159`), `Validate` (`urlguard/urlguard.go:183`), `Clean` (`urlguard/urlguard.go:230`), `SafeDialContext` (`urlguard/urlguard.go:241`)
-- **Constants / Vars**: `DefaultMaxLength` (`urlguard/urlguard.go:17`), `ErrEmptyURL` (`urlguard/urlguard.go:21`), `ErrURLTooLong` (`urlguard/urlguard.go:23`), `ErrInvalidURL` (`urlguard/urlguard.go:25`), `ErrSchemeNotAllowed` (`urlguard/urlguard.go:27`), `ErrUserInfoNotAllowed` (`urlguard/urlguard.go:29`), `ErrHostNotAllowed` (`urlguard/urlguard.go:31`), `ErrBlockedIP` (`urlguard/urlguard.go:33`), `ErrResolutionFailed` (`urlguard/urlguard.go:35`)
+- **Types / Interfaces / Structs**: `Resolver` (`urlguard/urlguard.go:92`), `Option` (`urlguard/urlguard.go:106`)
+- **Functions / Methods**: `WithAllowHTTP` (`urlguard/urlguard.go:109`), `WithAllowPrivateIPs` (`urlguard/urlguard.go:117`), `WithMaxLength` (`urlguard/urlguard.go:124`), `WithMaxRedirects` (`urlguard/urlguard.go:134`), `WithAllowedSchemes` (`urlguard/urlguard.go:144`), `WithResolver` (`urlguard/urlguard.go:160`), `IsBlockedIP` (`urlguard/urlguard.go:197`), `Validate` (`urlguard/urlguard.go:221`), `Clean` (`urlguard/urlguard.go:270`), `SafeCheckRedirect` (`urlguard/urlguard.go:282`), `SafeDialContext` (`urlguard/urlguard.go:299`)
+- **Constants / Vars**: `DefaultMaxLength` (`urlguard/urlguard.go:20`), `DefaultMaxRedirects` (`urlguard/urlguard.go:22`), `ErrEmptyURL` (`urlguard/urlguard.go:27`), `ErrURLTooLong` (`urlguard/urlguard.go:29`), `ErrInvalidURL` (`urlguard/urlguard.go:31`), `ErrSchemeNotAllowed` (`urlguard/urlguard.go:33`), `ErrUserInfoNotAllowed` (`urlguard/urlguard.go:35`), `ErrHostNotAllowed` (`urlguard/urlguard.go:37`), `ErrBlockedIP` (`urlguard/urlguard.go:39`), `ErrResolutionFailed` (`urlguard/urlguard.go:41`), `ErrTooManyRedirects` (`urlguard/urlguard.go:43`)
 
 ### `uuidutil` (11 symbols)
 

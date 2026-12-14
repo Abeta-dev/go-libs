@@ -26,11 +26,12 @@ func ExampleNewKeyring() {
 		panic(err)
 	}
 
+	idx := kr.BlindIndex("alice@example.com")
 	fmt.Println(kr.IsEncrypted(ciphertext))
 	fmt.Println(plaintext)
-	fmt.Println(len(kr.BlindIndex("alice@example.com")))
+	fmt.Println(len(idx), kr.VerifyBlindIndex("alice@example.com", idx))
 	// Output:
 	// true
 	// alice@example.com
-	// 64
+	// 64 true
 }

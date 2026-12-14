@@ -119,6 +119,50 @@ func TestSanitizeLinksAndExtractLinks(t *testing.T) {
 				want: `[EscAngle](<https://example.com/a\>b>)`,
 			},
 			{
+				in:   `[AngleTitle](<https://example.com/doc> "say \"hi\"")`,
+				want: `[AngleTitle](<https://example.com/doc> "say \"hi\"")`,
+			},
+			{
+				in:   `[AngleTrailingGarbage](<https://example.com/doc> bad_tail)`,
+				want: `AngleTrailingGarbage`,
+			},
+			{
+				in:   `[InjectedTitle](https://example.com "a" onclick="alert(1)")`,
+				want: `InjectedTitle`,
+			},
+			{
+				in:   `[EscapedTitle](https://example.com "say \"hi\"")`,
+				want: `[EscapedTitle](https://example.com "say \"hi\"")`,
+			},
+			{
+				in:   `[[click]](bad)(javascript:alert(1))`,
+				want: `click`,
+			},
+			{
+				in:   `[click][](bad)(javascript:alert(1))`,
+				want: `click`,
+			},
+			{
+				in:   `[[[click]]](bad1)(bad2)(javascript:alert(1))`,
+				want: `click`,
+			},
+			{
+				in:   `[click] text [](bad)(javascript:alert(1))`,
+				want: `[click] text (javascript:alert(1))`,
+			},
+			{
+				in:   `[[click]](bad)(https://example.com)`,
+				want: `[click](https://example.com)`,
+			},
+			{
+				in:   `[![badge](https://example.com/badge.svg)](https://example.com)`,
+				want: `[![badge](https://example.com/badge.svg)](https://example.com)`,
+			},
+			{
+				in:   `![img][](bad)(javascript:alert(1))`,
+				want: `!img`,
+			},
+			{
 				in:   `[AbortNewline](<https://example.com` + "\n" + `>)`,
 				want: `AbortNewline`,
 			},
@@ -139,6 +183,35 @@ func TestSanitizeLinksAndExtractLinks(t *testing.T) {
 			if got := markdownutil.SanitizeLinks(tc.in); got != tc.want {
 				t.Errorf("SanitizeLinks(%q) = %q, want %q", tc.in, got, tc.want)
 			}
+		}
+
+		// Verify escaped angle destination extraction does not truncate at `\>`,
+		// and verify linked image badges + nested link extraction bounds.
+		escLinks := markdownutil.ExtractLinks(`[EscAngle](<https://example.com/a\>b>)`)
+		wantEsc := []markdownutil.Link{{Text: "EscAngle", URL: `https://example.com/a\>b`}}
+		if !reflect.DeepEqual(escLinks, wantEsc) {
+			t.Fatalf("ExtractLinks escaped angle = %#v, want %#v", escLinks, wantEsc)
+		}
+
+		badgeLinks := markdownutil.ExtractLinks(`[![badge](https://example.com/badge.svg)](https://example.com)`)
+		wantBadge := []markdownutil.Link{
+			{Text: "badge", URL: "https://example.com/badge.svg"},
+			{Text: "![badge](https://example.com/badge.svg)", URL: "https://example.com"},
+		}
+		if !reflect.DeepEqual(badgeLinks, wantBadge) {
+			t.Fatalf("ExtractLinks badge = %#v, want %#v", badgeLinks, wantBadge)
+		}
+
+		nestedImgLinks := markdownutil.ExtractLinks(`![![a](https://example.com/1)](https://example.com/2)`)
+		wantNestedImg := []markdownutil.Link{{Text: "a", URL: "https://example.com/1"}}
+		if !reflect.DeepEqual(nestedImgLinks, wantNestedImg) {
+			t.Fatalf("ExtractLinks nested image = %#v, want %#v", nestedImgLinks, wantNestedImg)
+		}
+
+		nestedLinkLinks := markdownutil.ExtractLinks(`[outer [inner](https://example.com/1)](https://example.com/2)`)
+		wantNestedLink := []markdownutil.Link{{Text: "inner", URL: "https://example.com/1"}}
+		if !reflect.DeepEqual(nestedLinkLinks, wantNestedLink) {
+			t.Fatalf("ExtractLinks nested link = %#v, want %#v", nestedLinkLinks, wantNestedLink)
 		}
 	})
 
@@ -167,13 +240,16 @@ func TestSanitizeLinksAndExtractLinks(t *testing.T) {
 			"[a]" + strings.Repeat("(", 100_000),
 			strings.Repeat("(<", 50_000),
 			strings.Repeat("[a](", 25_000) + "javascript:alert(1)",
+			strings.Repeat("[", 15_000) + "a" + strings.Repeat("](https://a.com)", 15_000),
+			strings.Repeat("[a", 15_000) + strings.Repeat("](javascript:x)", 15_000),
+			strings.Repeat("[", 15_000) + "click" + strings.Repeat("]", 15_000) + strings.Repeat("(bad)", 15_000),
 		}
 		start := time.Now()
 		for _, p := range payloads {
 			_ = markdownutil.SanitizeLinks(p)
 			_ = markdownutil.ExtractLinks(p)
 		}
-		if elapsed := time.Since(start); elapsed > 2*time.Second {
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
 			t.Fatalf("adversarial payloads took too long (%v); possible quadratic regression", elapsed)
 		}
 	})

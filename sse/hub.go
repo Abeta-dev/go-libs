@@ -195,7 +195,8 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 }
 
 // Unsubscribe removes sub from the hub and closes its channels cleanly.
-// Calling Unsubscribe multiple times or with a nil subscription is a safe no-op.
+// Calling Unsubscribe multiple times, with a nil subscription, or with a
+// subscription belonging to another hub is a safe no-op.
 func (h *Hub) Unsubscribe(sub *Subscription) {
 	if sub == nil {
 		return
@@ -205,11 +206,16 @@ func (h *Hub) Unsubscribe(sub *Subscription) {
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
 
-	if group, ok := shard.subs[sub.key]; ok {
-		delete(group, sub)
-		if len(group) == 0 {
-			delete(shard.subs, sub.key)
-		}
+	group, ok := shard.subs[sub.key]
+	if !ok {
+		return
+	}
+	if _, exists := group[sub]; !exists {
+		return
+	}
+	delete(group, sub)
+	if len(group) == 0 {
+		delete(shard.subs, sub.key)
 	}
 	sub.close()
 }

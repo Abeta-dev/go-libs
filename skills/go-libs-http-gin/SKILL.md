@@ -63,7 +63,7 @@ r.Use(
 - Use `etag.Middleware` / `ginmw.ETag` (or `etag.WriteVersionedJSON`) with `etag.WithAppVersion(v)`, `etag.WithIgnoreJSONKeys("cached_at_iso", "generated_at_iso")`, and `etag.WithCacheControl("private, no-cache")` for `304 Not Modified` caching and `X-Client-App-Version` auto-bust.
 - For local-first desktop BFFs (`http://127.0.0.1`), combine `securityheaders.New(securityheaders.WithDisableHSTS(), securityheaders.WithCacheControl("private, no-cache"), securityheaders.WithCSPResolver(resolverFn))`, `loopbackguard.ValidateLoopbackAddr(addr)`, and `loopbackguard.New(...)` (`WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass`).
 - Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(15*time.Second))` to proxy upstream SSE streams, and `sse.NewHub(sse.WithShardCount(32), sse.WithMaxPerKey(10), sse.WithBufferSize(64))` (`Subscribe`, `WithSilent`, `Publish`, `PublishJSON`, `ActiveCount`, `TotalStreams`, `CloseKey`, `CloseAll`) for sharded in-memory fan-out.
-- Use `urlguard.Validate` / `urlguard.Clean` to validate outbound URLs against SSRF, and wire `urlguard.SafeDialContext(&net.Dialer{...})` into `http.Transport.DialContext` to block private, CGNAT, cloud metadata, and DNS-rebinding targets.
+- Use `urlguard.Validate` / `urlguard.Clean` to validate outbound URLs against SSRF, wire `urlguard.SafeDialContext(&net.Dialer{...})` into `http.Transport.DialContext` to block private, CGNAT, cloud metadata, and DNS-rebinding targets, and wire `urlguard.SafeCheckRedirect()` into `http.Client.CheckRedirect` to re-validate every redirect hop and prevent HTTPS-to-HTTP downgrades.
 - Use `recovery.Middleware(recovery.WithPanicHook(hook), recovery.WithDisableDefaultLog())` to report panics via custom loggers or telemetry pipelines alongside OpenTelemetry spans.
 - Use `reverseproxy.New(reverseproxy.Config{...})` for minimal-footprint allowlisted `(Method, Path)` proxying with per-route `MaxBodyBytes`, per-route `circuitbreaker.Breaker`, strict header allowlisting, and SSE chunk flushing.
 - Use `ginmw.EdgeCache(maxAge, swr)` / `ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{...})` to emit CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), strip legacy `Pragma`, merge `Vary` non-destructively, and clamp responses marked `no-store`.
@@ -78,12 +78,12 @@ r.Use(
 - Compile strict HTTPS preview CORS patterns with `httputil.HTTPSPreviewOriginPattern(hostPattern)` and enforce them via `httputil.CORS` / `ginmw.CORSWithConfig`.
 - Format `validator/v10` errors into clean client field diagnostics using `validation.FormatErrors(err)`.
 
-## 4. Cursor & Offset Pagination (`pagination`)
+## 5. Cursor & Offset Pagination (`pagination`)
 
 - Use `pagination.Parse(r)` and `pagination.NewTypedResponse(items, total, params)` for bounded offset pagination.
 - Use `pagination.ParseCursor(r)`, `pagination.EncodeCursor`, `pagination.DecodeCursor`, and `pagination.NewTypedCursorResponse` for keyset cursor pagination on large tables.
 
-## 5. Kubernetes Health Probes (`health`)
+## 6. Kubernetes Health Probes (`health`)
 
 ```go
 h := health.New(health.WithChecker("db", func(ctx context.Context) error {

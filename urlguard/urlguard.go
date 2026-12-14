@@ -7,14 +7,20 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// DefaultMaxLength is the default maximum permitted URL length in bytes.
-const DefaultMaxLength = 2048
+const (
+	// DefaultMaxLength is the default maximum permitted URL length in bytes.
+	DefaultMaxLength = 2048
+	// DefaultMaxRedirects is the default maximum number of HTTP redirects followed by SafeCheckRedirect.
+	DefaultMaxRedirects = 10
+)
 
 var (
 	// ErrEmptyURL is returned when the input URL is empty or whitespace-only.
@@ -33,6 +39,8 @@ var (
 	ErrBlockedIP = errors.New("urlguard: target ip address is blocked")
 	// ErrResolutionFailed is returned when DNS resolution fails or returns no addresses.
 	ErrResolutionFailed = errors.New("urlguard: dns resolution failed")
+	// ErrTooManyRedirects is returned by SafeCheckRedirect when a redirect chain exceeds the configured limit.
+	ErrTooManyRedirects = errors.New("urlguard: too many redirects")
 )
 
 var blockedPrefixes = []netip.Prefix{
@@ -41,25 +49,42 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("169.254.169.254/32"), // Cloud instance metadata IPv4
 	netip.MustParsePrefix("192.0.0.0/24"),       // RFC 6890 IETF protocol assignments
 	netip.MustParsePrefix("192.0.2.0/24"),       // RFC 5737 TEST-NET-1 documentation
+	netip.MustParsePrefix("192.88.99.0/24"),     // RFC 7526 deprecated 6to4 relay anycast
 	netip.MustParsePrefix("198.18.0.0/15"),      // RFC 2544 benchmarking
 	netip.MustParsePrefix("198.51.100.0/24"),    // RFC 5737 TEST-NET-2 documentation
 	netip.MustParsePrefix("203.0.113.0/24"),     // RFC 5737 TEST-NET-3 documentation
 	netip.MustParsePrefix("240.0.0.0/4"),        // RFC 1112 reserved / broadcast
+	netip.MustParsePrefix("::/96"),              // RFC 4291 deprecated IPv4-compatible IPv6
+	netip.MustParsePrefix("::ffff:0:0:0/96"),    // RFC 2765 IPv4-translated SIIT
 	netip.MustParsePrefix("100::/64"),           // RFC 6666 discard-only
 	netip.MustParsePrefix("2001::/32"),          // RFC 4380 Teredo
+	netip.MustParsePrefix("2001:2::/48"),        // RFC 5180 IPv6 benchmarking
+	netip.MustParsePrefix("2001:10::/28"),       // RFC 4843 ORCHID
+	netip.MustParsePrefix("2001:20::/28"),       // RFC 7343 ORCHIDv2
 	netip.MustParsePrefix("2001:db8::/32"),      // RFC 3849 IPv6 documentation
 	netip.MustParsePrefix("2002::/16"),          // RFC 3056 6to4
 	netip.MustParsePrefix("64:ff9b::/96"),       // RFC 6052 NAT64 well-known
 	netip.MustParsePrefix("64:ff9b:1::/48"),     // RFC 8215 NAT64 local-use
 	netip.MustParsePrefix("fc00::/7"),           // RFC 4193 IPv6 ULA
 	netip.MustParsePrefix("fd00:ec2::254/128"),  // Cloud instance metadata IPv6
+	netip.MustParsePrefix("fec0::/10"),          // RFC 3879 deprecated IPv6 site-local
+}
+
+var blockedHostExact = []string{
+	"localhost",
+	"ip6-localhost",
+	"ip6-loopback",
+	"metadata",
+	"metadata.goog",
 }
 
 var blockedHostSuffixes = []string{
 	".localhost",
 	".local",
+	".localdomain",
 	".internal",
 	".arpa",
+	".metadata.goog",
 }
 
 // Resolver resolves hostnames to IP addresses for SafeDialContext.
@@ -72,11 +97,12 @@ type config struct {
 	allowHTTP       bool
 	allowPrivateIPs bool
 	maxLength       int
+	maxRedirects    int
 	allowedSchemes  map[string]struct{}
 	resolver        Resolver
 }
 
-// Option configures Validate, Clean, and SafeDialContext.
+// Option configures Validate, Clean, SafeDialContext, and SafeCheckRedirect.
 type Option func(*config)
 
 // WithAllowHTTP permits the "http" scheme in addition to "https".
@@ -99,6 +125,16 @@ func WithMaxLength(n int) Option {
 	return func(c *config) {
 		if n > 0 {
 			c.maxLength = n
+		}
+	}
+}
+
+// WithMaxRedirects overrides DefaultMaxRedirects (10) for SafeCheckRedirect.
+// Non-positive values are ignored.
+func WithMaxRedirects(n int) Option {
+	return func(c *config) {
+		if n > 0 {
+			c.maxRedirects = n
 		}
 	}
 }
@@ -131,8 +167,9 @@ func WithResolver(r Resolver) Option {
 
 func buildConfig(opts []Option) config {
 	cfg := config{
-		maxLength: DefaultMaxLength,
-		resolver:  net.DefaultResolver,
+		maxLength:    DefaultMaxLength,
+		maxRedirects: DefaultMaxRedirects,
+		resolver:     net.DefaultResolver,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -153,11 +190,12 @@ func buildConfig(opts []Option) config {
 // IsBlockedIP reports whether addr belongs to any non-public or SSRF-sensitive
 // network range (loopback, RFC 1918 private, link-local, multicast, unspecified,
 // CGNAT 100.64.0.0/10, cloud metadata, benchmarking, documentation/TEST-NET,
-// IPv6 ULA fc00::/7, NAT64/6to4/Teredo, or reserved ranges). IPv4-mapped IPv6
-// addresses (such as ::ffff:127.0.0.1) are unmapped prior to evaluation.
-// Invalid addresses fail closed and return true.
+// IPv6 ULA fc00::/7, NAT64/6to4/Teredo, deprecated IPv4-compatible/translated/
+// site-local IPv6, or reserved ranges). IPv4-mapped IPv6 addresses (such as
+// ::ffff:127.0.0.1) are unmapped prior to evaluation. Invalid addresses and
+// zoned IPv6 addresses fail closed and return true.
 func IsBlockedIP(addr netip.Addr) bool {
-	if !addr.IsValid() {
+	if !addr.IsValid() || addr.Zone() != "" {
 		return true
 	}
 	addr = addr.Unmap()
@@ -181,8 +219,10 @@ func IsBlockedIP(addr netip.Addr) bool {
 // Validate parses, canonicalizes, and verifies rawURL against SSRF defenses.
 // By default, only HTTPS URLs targeting public hosts are permitted.
 func Validate(rawURL string, opts ...Option) (*url.URL, error) {
-	cfg := buildConfig(opts)
+	return validateWithConfig(rawURL, buildConfig(opts))
+}
 
+func validateWithConfig(rawURL string, cfg config) (*url.URL, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return nil, ErrEmptyURL
@@ -235,6 +275,24 @@ func Clean(rawURL string, opts ...Option) string {
 	return u.String()
 }
 
+// SafeCheckRedirect returns an http.Client CheckRedirect callback that bounds
+// redirect chains (default DefaultMaxRedirects = 10, configurable via
+// WithMaxRedirects) and re-validates every redirect destination with Validate
+// using opts, preventing redirect-based SSRF and HTTPS-to-HTTP downgrades.
+func SafeCheckRedirect(opts ...Option) func(req *http.Request, via []*http.Request) error {
+	cfg := buildConfig(opts)
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= cfg.maxRedirects {
+			return ErrTooManyRedirects
+		}
+		if req == nil || req.URL == nil {
+			return ErrInvalidURL
+		}
+		_, err := validateWithConfig(req.URL.String(), cfg)
+		return err
+	}
+}
+
 // SafeDialContext wraps dialer to resolve DNS via the configured Resolver and
 // refuse connections if any resolved IP address is blocked (preventing DNS
 // rebinding attacks). Dialing connects directly to the validated IP literal.
@@ -249,7 +307,7 @@ func SafeDialContext(dialer *net.Dialer, opts ...Option) func(ctx context.Contex
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidURL, err)
 		}
-		if strings.Contains(host, "%") {
+		if port == "" || strings.Contains(host, "%") {
 			return nil, ErrInvalidURL
 		}
 		canonicalHost, err := validateHostAndPort(host, port, cfg.allowPrivateIPs)
@@ -316,10 +374,10 @@ func validateHostAndPort(host, port string, allowPrivate bool) (string, error) {
 		return ip.Unmap().String(), nil
 	}
 
-	trimmedHost := strings.TrimSuffix(lower, ".")
-	if trimmedHost == "" || strings.Contains(trimmedHost, "..") || strings.HasPrefix(trimmedHost, ".") {
+	if strings.Contains(lower, "..") || strings.HasPrefix(lower, ".") {
 		return "", ErrInvalidURL
 	}
+	trimmedHost := strings.TrimSuffix(lower, ".")
 	if isNonCanonicalIPv4(trimmedHost) {
 		return "", ErrHostNotAllowed
 	}
@@ -330,7 +388,7 @@ func validateHostAndPort(host, port string, allowPrivate bool) (string, error) {
 }
 
 func isBlockedHostname(host string) bool {
-	if host == "localhost" {
+	if slices.Contains(blockedHostExact, host) {
 		return true
 	}
 	for _, suffix := range blockedHostSuffixes {

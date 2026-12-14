@@ -167,4 +167,17 @@ func TestMiddleware_WithPanicHookAndDisableDefaultLog(t *testing.T) {
 	assert.Equal(t, "custom hook panic", capturedRecovered)
 	assert.NotEmpty(t, capturedStack)
 	assert.Empty(t, logBuf.String(), "default slog output must be suppressed when WithDisableDefaultLog is enabled")
+
+	// A panicking panicHook must be isolated so the 500 JSON response is still written.
+	mwBadHook := recovery.Middleware(
+		recovery.WithDisableDefaultLog(),
+		recovery.WithPanicHook(func(_ *http.Request, _ any, _ []byte) {
+			panic("hook crashed")
+		}),
+	)
+	recBadHook := httptest.NewRecorder()
+	mwBadHook(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		panic("handler panic")
+	})).ServeHTTP(recBadHook, httptest.NewRequest(http.MethodGet, "/bad-hook", nil))
+	assert.Equal(t, http.StatusInternalServerError, recBadHook.Code)
 }

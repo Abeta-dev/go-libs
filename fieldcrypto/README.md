@@ -6,7 +6,7 @@ The `fieldcrypto` package provides zero-dependency, versioned AES-256-GCM field-
 
 - **HKDF-SHA256 Domain Separation (`NewKeyring`, `WithInfo`)**: Derives independent 256-bit encryption (`<info>:enc`) and blind-index MAC (`<info>:mac`) subkeys from a master key using Go standard library `crypto/hkdf`.
 - **Versioned Authenticated Encryption (`Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `WithVersionPrefix`)**: Prepends a version marker (`v2:` by default) to random-nonce AES-256-GCM ciphertexts with optional AAD context binding.
-- **Deterministic Blind Indexing (`BlindIndex`)**: Computes deterministic lowercase hex HMAC-SHA256 digests using the isolated MAC subkey so encrypted fields remain queryable without exposing raw values or reusing the encryption key.
+- **Deterministic Blind Indexing (`BlindIndex`, `VerifyBlindIndex`)**: Computes deterministic lowercase hex HMAC-SHA256 digests using the isolated MAC subkey and verifies digests in constant time via `hmac.Equal` so encrypted fields remain queryable without exposing raw values or reusing the encryption key.
 - **Transparent Legacy Fallback (`WithLegacyKey`, `IsEncrypted`)**: Decrypts unversioned legacy AES-GCM ciphertexts seamlessly during key migration while `IsEncrypted` identifies values already upgraded to the active prefix.
 
 ## Usage

@@ -25,13 +25,27 @@ func TestHub_SubscribePublishSilentAndQuotas(t *testing.T) {
 	)
 	defer hub.CloseAll()
 
-	// Unsubscribe nil is safe
+	// Unsubscribe nil and zero-value Subscription are safe no-ops
 	hub.Unsubscribe(nil)
+	hub.Unsubscribe(&sse.Subscription{})
+
+	// Cross-hub Unsubscribe must not close a live subscription owned by another hub.
+	otherHub := sse.NewHub(sse.WithShardCount(2))
+	defer otherHub.CloseAll()
+	foreignSub, err := otherHub.Subscribe("room-1")
+	if err != nil {
+		t.Fatalf("otherHub.Subscribe: %v", err)
+	}
 
 	sub1, err := hub.Subscribe("room-1", nil)
 	if err != nil {
 		t.Fatalf("Subscribe sub1: %v", err)
 	}
+	hub.Unsubscribe(foreignSub)
+	if got := otherHub.Publish("room-1", sse.Event{Event: "alive", Data: "still-open"}); got != 1 {
+		t.Fatalf("cross-hub Unsubscribe closed foreign subscription: delivered = %d, want 1", got)
+	}
+	otherHub.Unsubscribe(foreignSub)
 	sub2, err := hub.Subscribe("room-1")
 	if err != nil {
 		t.Fatalf("Subscribe sub2: %v", err)

@@ -178,6 +178,11 @@ func TestPrefixedID(t *testing.T) {
 	assert.True(t, strings.HasPrefix(detID, "req_"))
 	assert.Len(t, detID, len("req_")+8)
 
+	nilReaderID, err := stringutil.PrefixedIDFromReader(nil, "req", 8)
+	assert.NoError(t, err)
+	assert.True(t, strings.HasPrefix(nilReaderID, "req_"))
+	assert.Len(t, nilReaderID, len("req_")+8)
+
 	_, err = stringutil.PrefixedIDFromReader(errorReader{}, "req", 8)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "rand error")

@@ -118,12 +118,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "urlguard",
 			document:    "README.md",
-			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "WithResolver"},
+			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "WithResolver", "WithMaxRedirects"},
 		},
 		{
 			packageName: "urlguard",
 			document:    "urlguard/README.md",
-			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "WithResolver"},
+			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "WithResolver", "WithMaxRedirects"},
 		},
 		{
 			packageName: "markdownutil",

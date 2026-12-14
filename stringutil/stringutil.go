@@ -152,6 +152,9 @@ func PrefixedIDFromReader(r io.Reader, prefix string, length int) (string, error
 	if length <= 0 {
 		return "", ErrInvalidLength
 	}
+	if r == nil {
+		r = randReader
+	}
 	suffix, err := RandomStringFromReader(r, length, alphanumericCharset)
 	if err != nil {
 		return "", err

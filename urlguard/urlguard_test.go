@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"testing"
 	"time"
 
@@ -58,14 +60,25 @@ func TestIsBlockedIP(t *testing.T) {
 		"203.0.113.1",
 		"240.0.0.1",
 		"255.255.255.255",
+		"192.88.99.1",
+		"::127.0.0.1",
+		"::169.254.169.254",
+		"::ffff:0:127.0.0.1",
 		"100::1",
 		"2001::1",
+		"2001:2::1",
+		"2001:10::1",
+		"2001:20::1",
 		"2001:db8::1",
 		"2002::1",
 		"64:ff9b::1",
 		"64:ff9b:1::1",
 		"fc00::1",
 		"fd00:ec2::254",
+		"fec0::1",
+		"64:ff9b::1%eth0",
+		"2001:db8::1%eth0",
+		"2606:4700:4700::1111%eth0",
 		"::ffff:127.0.0.1",
 		"::ffff:169.254.169.254",
 		"::ffff:10.0.0.1",
@@ -180,6 +193,15 @@ func TestValidateAndClean(t *testing.T) {
 			{"https://2130706433/", urlguard.ErrHostNotAllowed},
 			{"https://localhost/", urlguard.ErrHostNotAllowed},
 			{"https://localhost./", urlguard.ErrHostNotAllowed},
+			{"https://localhost../", urlguard.ErrInvalidURL},
+			{"https://metadata.google.internal../", urlguard.ErrInvalidURL},
+			{"https://127.0.0.1../", urlguard.ErrInvalidURL},
+			{"https://localhost.localdomain/", urlguard.ErrHostNotAllowed},
+			{"https://ip6-localhost/", urlguard.ErrHostNotAllowed},
+			{"https://ip6-loopback/", urlguard.ErrHostNotAllowed},
+			{"https://metadata/", urlguard.ErrHostNotAllowed},
+			{"https://metadata.goog/computeMetadata/v1/", urlguard.ErrHostNotAllowed},
+			{"https://sub.metadata.goog/", urlguard.ErrHostNotAllowed},
 			{"https://api.localhost/", urlguard.ErrHostNotAllowed},
 			{"https://printer.local/", urlguard.ErrHostNotAllowed},
 			{"https://metadata.google.internal/", urlguard.ErrHostNotAllowed},
@@ -206,6 +228,9 @@ func TestSafeDialContext(t *testing.T) {
 		dial := urlguard.SafeDialContext(nil, urlguard.WithResolver(nil))
 		if _, err := dial(ctx, "tcp", "no-port"); !errors.Is(err, urlguard.ErrInvalidURL) {
 			t.Fatalf("expected ErrInvalidURL, got %v", err)
+		}
+		if _, err := dial(ctx, "tcp", "example.com:"); !errors.Is(err, urlguard.ErrInvalidURL) {
+			t.Fatalf("expected ErrInvalidURL for empty port, got %v", err)
 		}
 		if _, err := dial(ctx, "tcp", "[fe80::1%eth0]:80"); !errors.Is(err, urlguard.ErrInvalidURL) {
 			t.Fatalf("expected ErrInvalidURL for zone id, got %v", err)
@@ -296,4 +321,54 @@ func TestSafeDialContext(t *testing.T) {
 			t.Fatal("expected connection error dialing closed port")
 		}
 	})
+}
+
+func TestSafeCheckRedirect(t *testing.T) {
+	t.Parallel()
+
+	check := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(0), urlguard.WithMaxRedirects(2))
+
+	makeReq := func(raw string) *http.Request {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", raw, err)
+		}
+		return &http.Request{URL: u}
+	}
+
+	// Safe HTTPS redirect within hop budget succeeds.
+	if err := check(makeReq("https://cdn.example.com/file"), []*http.Request{makeReq("https://example.com/")}); err != nil {
+		t.Fatalf("expected safe redirect to succeed, got %v", err)
+	}
+
+	// Exceeding max redirect hops fails closed.
+	viaTwo := []*http.Request{makeReq("https://a.example.com"), makeReq("https://b.example.com")}
+	if err := check(makeReq("https://c.example.com"), viaTwo); !errors.Is(err, urlguard.ErrTooManyRedirects) {
+		t.Fatalf("expected ErrTooManyRedirects, got %v", err)
+	}
+
+	// Nil request or nil URL fails closed.
+	if err := check(nil, nil); !errors.Is(err, urlguard.ErrInvalidURL) {
+		t.Fatalf("expected ErrInvalidURL for nil req, got %v", err)
+	}
+	if err := check(&http.Request{}, nil); !errors.Is(err, urlguard.ErrInvalidURL) {
+		t.Fatalf("expected ErrInvalidURL for nil URL, got %v", err)
+	}
+
+	// HTTPS -> HTTP protocol downgrade, metadata target, and userinfo injection are blocked.
+	if err := check(makeReq("http://example.com/downgrade"), nil); !errors.Is(err, urlguard.ErrSchemeNotAllowed) {
+		t.Fatalf("expected ErrSchemeNotAllowed on HTTP downgrade, got %v", err)
+	}
+	if err := check(makeReq("https://169.254.169.254/latest/meta-data/"), nil); !errors.Is(err, urlguard.ErrBlockedIP) {
+		t.Fatalf("expected ErrBlockedIP on metadata redirect, got %v", err)
+	}
+	if err := check(makeReq("https://user:pass@example.com/"), nil); !errors.Is(err, urlguard.ErrUserInfoNotAllowed) {
+		t.Fatalf("expected ErrUserInfoNotAllowed on userinfo redirect, got %v", err)
+	}
+
+	// Respects WithAllowHTTP when explicitly enabled.
+	checkHTTP := urlguard.SafeCheckRedirect(urlguard.WithAllowHTTP())
+	if err := checkHTTP(makeReq("http://example.com/ok"), nil); err != nil {
+		t.Fatalf("expected HTTP redirect with WithAllowHTTP to succeed, got %v", err)
+	}
 }
