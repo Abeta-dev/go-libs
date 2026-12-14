@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-14
+
+### Security
+- dependencies: Upgraded `golang.org/x/net` from `v0.62.0` to `v0.64.0` (and `golang.org/x/crypto` to `v0.60.0`) in root `go.mod` and `examples/microservice/go.mod` to remediate `GO-2026-7051` verified by `govulncheck`.
+
+### Changed
+- ci: Bumped SHA-pinned `github/codeql-action` workflows (`codeql.yml`, `scorecard.yml`) to `v4.39.6`.
+
+### Documentation
+- docs: Synchronized `SECURITY.md`, `TESTING_PARAMETERS.md`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `docs/CODEGRAPH.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, and `skills/go-libs/SKILL.md` to `v0.8.1` (and companion `go-app-kit v0.9.3`).
+
 ## [0.8.0] - 2026-12-10
 
 ### Added
