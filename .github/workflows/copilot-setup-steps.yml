@@ -1,0 +1,73 @@
+name: Copilot Setup Steps
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  copilot-setup-steps:
+    name: Copilot Setup Steps
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go 1.26.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.0'
+          cache: true
+
+      - name: Download and verify Go module dependencies
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+
+      - name: Install golangci-lint (matching CI)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.13.2
+          install-only: true
+
+      - name: Install govulncheck
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Install and SHA-256 verify impeccable CLI
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.local/bin"
+          curl -fsSL --retry 2 -o "${HOME}/.local/bin/impeccable" \
+            "https://github.com/pbakaus/impeccable/releases/download/engine-v0.1.18/impeccable-linux-x64"
+          echo "736ed785e74ae2344d3036127f614ddde5ab520a527d8bc82a891612ef71f648  ${HOME}/.local/bin/impeccable" | sha256sum -c -
+          chmod +x "${HOME}/.local/bin/impeccable"
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          echo "IMPECCABLE_BIN=${HOME}/.local/bin/impeccable" >> "$GITHUB_ENV"
+
+      - name: Verify agent toolchain and docs portal hygiene
+        run: |
+          set -euo pipefail
+          go version
+          golangci-lint --version
+          govulncheck -version
+          FINDINGS="$("${IMPECCABLE_BIN}" detect --json docs/index.html)"
+          echo "impeccable detect docs/index.html: ${FINDINGS}"
+          test "${FINDINGS}" = "[]"

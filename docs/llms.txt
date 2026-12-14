@@ -36,6 +36,14 @@ npx skills add abeta-dev/go-libs
 - `skills/go-libs-data-security/SKILL.md`: `db`, `sqlite`, `rbac`, `rbaccontext`, `hmacauth`, `jwks`, `cryptoutil`, `fieldcrypto`, `telemetry`, `logger`.
 - `skills/go-libs-foundation/SKILL.md`: `apperror`, `configlayer`, `deltasync`, `env`, `markdownutil`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil`.
 
+## GitHub Agents & PR Automation (`.github/`)
+
+- `.github/copilot-instructions.md` & `.github/instructions/{go,docs,workflows}.instructions.md`: Repository-wide and path-scoped Copilot instructions encoding the 6-step grounding order, Go 1.26.0 leaf-import/coverage gates, docs parity, and workflow supply-chain security.
+- `.github/agents/{pr-reviewer,security-auditor,docs-sync,go-module-engineer}.agent.md`: Official GitHub Custom Agents for read-only PR/security review, docs/`llms.txt`/portal sync, and Go package engineering.
+- `.github/workflows/copilot-setup-steps.yml`: Pre-configures Go 1.26.0, `golangci-lint`, `govulncheck`, and SHA-256-verified `impeccable` for Copilot coding agent sessions.
+- `.github/workflows/ai-pr-review.yml`: Fork-safe maintainer `/ai-review` workflow (checks out trusted `main` only, verifies `admin`/`write` collaborator permission, wraps read-only API diffs in `<UNTRUSTED_PR_DATA>`, advisory-only).
+- `.github/workflows/issue-triage.yml`: Zero-secret deterministic issue classifier applying existing labels and surfacing `AGENTS.md`, `llms.txt`, `docs/ARCHITECTURE.md`, and `SECURITY.md` disclosure guidance.
+
 ## 50-Package Catalog & Primary Exported APIs
 
 ### 1. Resilience, Concurrency & Runtime Infrastructure (10 Packages)

@@ -256,7 +256,8 @@
         "Bash 3.2 compatibility across all scripts/*.sh (scripts/test_shell_compatibility.sh)",
         "50-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
         "SHA-pinned GitHub Actions with explicit least-privilege permissions and Node 24 opt-in",
-        "Companion agent skills synchronized with repository APIs and verification gates"
+        "Companion agent skills synchronized with repository APIs and verification gates",
+        "GitHub Copilot custom agents (.github/agents/), scoped instructions (.github/instructions/), and fork-safe /ai-review & issue-triage workflows"
       ]
     }
   ]
