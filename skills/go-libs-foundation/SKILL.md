@@ -1,9 +1,9 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities, generic LWW delta-sync, OTP/secret scrubbing, and domain error handling using github.com/abeta-dev/go-libs@v0.8.0 (apperror, deltasync, env, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, parsing environment config, merging multi-device deltas, scrubbing secrets, or manipulating slices, maps, strings, business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, generic LWW delta-sync, OTP/secret & recursive map scrubbing, strict ISO date parsing, and domain error handling using github.com/abeta-dev/go-libs@v0.9.0 (apperror, deltasync, env, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, parsing environment config, merging multi-device deltas, scrubbing secrets/maps, or manipulating slices, maps, strings, dates/business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
-# `go-libs-foundation` Subskill (`@v0.8.0` · `100.0%` coverage)
+# `go-libs-foundation` Subskill (`@v0.9.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
@@ -43,10 +43,10 @@ Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`,
 
 ## 4. String Masking, Time & UUIDv4/UUIDv7 Helpers (`stringutil`, `timeutil`, `uuidutil`)
 
-- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, and OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`.
+- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`, and recursive non-mutating map/slice redaction via `piimask.ScrubMap(m, sensitiveKeys...)`.
 - **`deltasync`**: Generic bidirectional Last-Write-Wins delta synchronization via `deltasync.MergeLWW(local, incoming, deviceID, sinceCursorMs, allowedTypes)` and tombstone compaction via `deltasync.PruneTombstones(records, olderThanMs)`.
 - **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`.
-- **`timeutil`**: `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t)`, `timeutil.EndOfDay(t)`, `timeutil.NowIn(tz)`.
+- **`timeutil`**: `timeutil.DateOnly(t)`, `timeutil.ParseISODate(raw)`, `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t, loc)`, `timeutil.EndOfDay(t, loc)`, `timeutil.NowIn(tz)`.
 - **`uuidutil`**:
   - Time-ordered RFC 9562 UUIDv7 (recommended for B-Tree database primary keys): `uuidutil.NewV7()` (`uuid.UUID`) and `uuidutil.NewV7String()` (`string`).
   - Random RFC 4122 UUIDv4 & parsing/validation: `uuidutil.New()`, `uuidutil.NewString()`, `uuidutil.Parse(s)`, `uuidutil.ParsePtr(s)`, `uuidutil.MustParse(s)`, `uuidutil.IsValid(s)`, `uuidutil.IsNil(id)`, `uuidutil.Nil`.

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+### Security
+- `ginmw`: Hardened `CORS` so wildcard `"*"` automatically disables `AllowCredentials` and never reflects requesting `Origin` headers with `Access-Control-Allow-Credentials: true`; added `CORSWithConfig` sharing strict `httputil.CORSConfig` evaluation and optional `403` preflight rejection.
+- `httputil`: Hardened `*.example.com` wildcard origin matching in `CORS` and `MatchCORSOrigin` via `url.Parse` with strict `https`-only scheme enforcement, empty userinfo/path/query/fragment validation, and exact DNS label boundary checks (blocking `http://`, path-suffix, and userinfo spoofing).
+
+### Added
+- `cryptoutil`: Added pure-stdlib fail-closed AES-256-GCM field encryption and HMAC helpers: `AES256KeySize`, `Keyring`, `NewKeyring`, `DeriveKeyHKDF` (using stdlib `crypto/hkdf`), `FieldCipher`, `NewFieldCipher` (`Seal`, `Open`, `NeedsRotation` with versioned `v1:<kid>:<base64>` envelopes and AAD binding), `ConstantTimeEqual`, `SignHMACSHA256Hex`, `VerifyHMACSHA256Hex`, and sentinel errors (`ErrEmptyKeyring`, `ErrInvalidKeyID`, `ErrPrimaryKeyNotFound`, `ErrInvalidKeyLength`, `ErrEmptyIKM`, `ErrNilKeyring`, `ErrMalformedCiphertext`, `ErrUnknownKeyID`, `ErrDecryptFailed`).
+- `httputil`: Added `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`, `CORSConfig.AllowedOriginPatterns`, and `CORSConfig.RejectDisallowedPreflight` for strict HTTPS preview-origin regex matching and preflight rejection; added strict safe URL validation (`DefaultMaxURLLength`, `URLOptions`, `ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`, `ErrInvalidURL`, `ErrURLTooLong`, `ErrDisallowedURLScheme`, `ErrURLUserInfoDisallowed`) and RFC 6266 / RFC 5987 filename sanitization (`SanitizeFilename`, `FormatContentDisposition`).
+- `tenantguard`: Added `Principal`, `MembershipResolver`, `MembershipResolverFunc`, `WithMembershipResolver`, and `MembershipResolverFromContext`, plus optional `Config.Resolver` and `Config.ExtractPrincipal` support.
+- `ginmw`: Added `CORSWithConfig`, `WithMembershipChecker`, `WithMembershipResolver`, and `WithPrincipalExtractor` (fail-closed switched-tenant verification in `RequireTenant`), `Timeout`, `TimeoutOption`, and `WithTimeoutExemptPaths`, `WithMinStatus` and `WithSlowThreshold` access-log filtering in `Logger`, and `MetricsOption`, `WithServiceName`, and `NewMetricsTracker` exposing canonical SLI Prometheus series (`http_requests_total{service=...,status="..."}` and `http_request_duration_seconds_bucket`) alongside existing metrics.
+- `httpmw`: Added `Timeout`, `TimeoutOption`, and `WithTimeoutExemptPaths` for clean `context.WithTimeout` request deadline propagation with exempt exact/prefix path support.
+- `httpclient`: Added `DefaultTransport` (cloned `http.DefaultTransport` with tuned dial/TLS/header/idle timeouts and `MaxIdleConnsPerHost: 20`) and `NewInstrumented` combining `DefaultTransport`, optional tracing, and total request timeout.
+- `piimask`: Added `ScrubMap` for pure-stdlib recursive map/slice redaction of sensitive keys and embedded OTPs/tokens/API keys without mutating inputs.
+- `logger`: Added `WithValueScrubber` for pluggable string scrubbing inside `RedactingHandler` and `NewTraceContextHandler` for zero-OTel callback-based `trace_id`/`span_id` log correlation.
+- `telemetry`: Added `WithTracerProvider` (including graceful `Shutdown` forwarding) and `TraceAndSpanID` for direct wiring into `logger.NewTraceContextHandler`.
+- `compress`: Automatically bypasses compression wrapping for `Connection: upgrade` (WebSocket) and `Accept: text/event-stream` requests.
+- `timeutil`: Added `DateOnly` and strict `ParseISODate` (`YYYY-MM-DD`, wrapping `ErrInvalidTimeFormat`).
+
+### Documentation
+- docs: Regenerated `docs/CODEGRAPH.md` across all 46 packages (33 Depth-0 pure leaves, 40 minimal-footprint leaves) and synchronized `README.md`, `AGENTS.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, and `skills/*/SKILL.md` to `v0.9.0` with `100.0%` statement coverage.
+
 ## [0.8.1] - 2026-12-14
 
 ### Security

@@ -4,11 +4,13 @@ package telemetry_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/abeta-dev/go-libs/telemetry"
 	"github.com/stretchr/testify/assert"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
@@ -77,4 +79,58 @@ func TestNewTracerProvider_DefaultServiceName(t *testing.T) {
 	tpEmpty, _, err := telemetry.NewTracerProvider(telemetry.WithServiceName(""))
 	assert.NoError(t, err)
 	assert.Equal(t, "unknown-service", tpEmpty.Config().ServiceName)
+}
+
+type shutdownTracerProvider struct {
+	trace.TracerProvider
+	shutdownCalled bool
+	shutdownErr    error
+}
+
+func (s *shutdownTracerProvider) Shutdown(_ context.Context) error {
+	s.shutdownCalled = true
+	return s.shutdownErr
+}
+
+func TestWithTracerProviderAndTraceAndSpanID(t *testing.T) {
+	inner := &shutdownTracerProvider{
+		TracerProvider: noop.NewTracerProvider(),
+		shutdownErr:    errors.New("flush error"),
+	}
+	tp, cleanup, err := telemetry.NewTracerProvider(
+		nil,
+		telemetry.WithServiceName("edge-api"),
+		telemetry.WithTracerProvider(inner),
+	)
+	assert.NoError(t, err)
+	assert.NotNil(t, tp.Tracer("edge"))
+
+	err = cleanup(context.Background())
+	assert.True(t, inner.shutdownCalled)
+	assert.ErrorContains(t, err, "flush error")
+
+	// TraceAndSpanID on nil & empty context
+	var nilCtx context.Context
+	tid, sid := telemetry.TraceAndSpanID(nilCtx)
+	assert.Empty(t, tid)
+	assert.Empty(t, sid)
+
+	tid, sid = telemetry.TraceAndSpanID(context.Background())
+	assert.Empty(t, tid)
+	assert.Empty(t, sid)
+
+	// TraceAndSpanID with valid W3C SpanContext
+	traceID, err := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	assert.NoError(t, err)
+	spanID, err := trace.SpanIDFromHex("00f067aa0ba902b7")
+	assert.NoError(t, err)
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	})
+	ctx := trace.ContextWithSpanContext(context.Background(), sc)
+	tid, sid = telemetry.TraceAndSpanID(ctx)
+	assert.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", tid)
+	assert.Equal(t, "00f067aa0ba902b7", sid)
 }

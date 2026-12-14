@@ -1,6 +1,6 @@
 # `cryptoutil` Package
 
-The `cryptoutil` package provides audited cryptographic helpers for secure password hashing, verification, and cryptographically secure random temporary password generation.
+The `cryptoutil` package provides audited cryptographic helpers for fail-closed AES-256-GCM AEAD field encryption with HKDF keyrings (`Keyring`, `NewKeyring`, `DeriveKeyHKDF`, `FieldCipher`, `NewFieldCipher`), constant-time comparisons and HMAC-SHA256 hex (`ConstantTimeEqual`, `SignHMACSHA256Hex`, `VerifyHMACSHA256Hex`), bcrypt password hashing (cost 12), and CSPRNG temporary password generation.
 
 ## When to Use
 - **Authentication & User Registration**: Hashing user passwords securely before persisting them into database records.

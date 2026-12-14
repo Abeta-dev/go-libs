@@ -110,27 +110,27 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `cache` | 2 | Typed cache with singleflight, prefix/tag invalidation, and `FetchStatus` | `TypedCache`, `NewTypedCache`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag` |
 | `circuitbreaker` | 2 | 3-state failure machine for outbound dependencies | `ConsecutiveBreaker`, `RatioBreaker`, `NewConsecutiveBreaker` |
 | `clock` | 1 | Mockable time abstraction with RealClock and advanceable FakeClock | `Clock`, `RealClock`, `FakeClock`, `NewReal`, `NewFake` |
-| `compress` | 3 | RFC 9110 Brotli (`br`) & Gzip (`gzip`) SSE-safe compression + precompressed static/SPA server | `Middleware`, `Negotiate`, `PrecompressedFileServer`, `PrecompressedFS`, `Config` |
-| `cryptoutil` | 1 | Bcrypt hashing (cost 12) and CSPRNG string generation | `HashPassword`, `GenerateTempPassword` |
+| `compress` | 3 | RFC 9110 Brotli (`br`) & Gzip (`gzip`) SSE/WebSocket-safe compression + precompressed static/SPA server | `Middleware`, `Negotiate`, `PrecompressedFileServer`, `PrecompressedFS`, `Config` |
+| `cryptoutil` | 1 | AES-256-GCM AEAD field cipher + HKDF keyring, constant-time HMAC-SHA256 hex, bcrypt (cost 12), CSPRNG | `Keyring`, `NewKeyring`, `DeriveKeyHKDF`, `FieldCipher`, `NewFieldCipher`, `ConstantTimeEqual`, `SignHMACSHA256Hex`, `VerifyHMACSHA256Hex`, `HashPassword`, `GenerateTempPassword` |
 | `db` | 3 | PostgreSQL pgxpool lifecycle, DBTX querier abstraction, and transactional helpers | `Connect`, `DBTX`, `WithTx`, `WithQuerier`, `GetQuerier`, `WithMaxConns` |
 | `deltasync` | 1 | Generic bidirectional LWW delta synchronization engine with tombstone-safe conflict resolution | `Record`, `MergeStats`, `MergeResult`, `MergeLWW`, `PruneTombstones` |
 | `env` | 1 | Zero-dependency typed environment variable retrieval | `String`, `Int`, `Bool`, `MustString` |
 | `etag` | 3 | RFC 9110 ETag / `If-None-Match` (`304`) & version-gated JSON middleware | `Middleware`, `Compute`, `Match`, `WriteVersionedJSON`, `WithAppVersion`, `WithIgnoreJSONKeys` |
 | `fsm` | 2 | Declarative in-memory finite state machine with O(1) state transitions | `Machine`, `NewMachine`, `Transition`, `CanTransition`, `ValidateTransition` |
-| `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Telemetry`, `AuthMiddleware`, `RBAC`, `REDMetrics`, `ETag`, `EdgeCache`, `LoopbackGuard`, `SSE` |
+| `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Timeout`, `CORSWithConfig`, `Telemetry`, `AuthMiddleware`, `RBAC`, `RequireTenant`, `REDMetrics`, `NewMetricsTracker`, `ETag`, `EdgeCache`, `LoopbackGuard`, `SSE` |
 | `health` | 3 | Kubernetes-compliant liveness and readiness probes | `Handler`, `New`, `WithChecker` |
 | `hmacauth` | 3 | Canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard | `SignRequest`, `VerifySignature`, `NonceStore`, `NewNonceStore`, `IsPrivateOrTailscaleIP`, `NewMiddleware` |
-| `httpclient` | 3 | Resilient composed HTTP client pipeline with circuit breaker, rate limit, and retry | `New`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker` |
-| `httpmw` | 4 | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite | `Chain`, `Use`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `SSE` |
-| `httputil` | 3 | Standard JSON response envelopes and domain error mapping | `OK`, `Created`, `ErrorFromDomain` |
+| `httpclient` | 3 | Resilient composed HTTP client pipeline with tuned transport, circuit breaker, rate limit, and retry | `DefaultTransport`, `NewInstrumented`, `New`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker` |
+| `httpmw` | 4 | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite | `Chain`, `Use`, `Timeout`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `SSE` |
+| `httputil` | 3 | Standard JSON response envelopes, hardened CORS, safe URL validation, and RFC 6266 filenames | `OK`, `Created`, `ErrorFromDomain`, `CORS`, `HTTPSPreviewOriginPattern`, `ValidateSafeURL`, `SanitizeFilename`, `FormatContentDisposition` |
 | `idempotency` | 3 | Two-phase atomic request locking and response replay | `Store`, `MemoryStore`, `PGStore`, `NewPGStore`, `Middleware` |
 | `jwks` | 3 | Thread-safe cached ECDSA P-256 JWKS public key resolver | `Resolver`, `NewResolver`, `GetECPublicKey` |
-| `logger` | 1 | Context-aware structured JSON logging via `log/slog` | `Default`, `WithContext`, `FromContext` |
+| `logger` | 1 | Context-aware structured JSON logging via `log/slog` with value scrubbing and zero-OTel trace correlation | `Default`, `WithContext`, `FromContext`, `WithValueScrubber`, `NewTraceContextHandler` |
 | `loopbackguard` | 3 | Local-first loopback guard, DNS-rebinding Host allowlist, Same-Origin/Referer & CSRF verification | `ValidateLoopbackAddr`, `Guard`, `New`, `GenerateCSRFToken`, `WithStrictReferer`, `WithAutoNativeBypass` |
 | `maputil` | 1 | Generic type-safe map transformations | `Merge`, `Filter` |
 | `metrics` | 1 | Framework-agnostic instrumentation interfaces | `Counter`, `Gauge`, `Histogram` |
 | `pagination` | 3 | Clamped offset and cursor pagination and SQL calculations | `Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor` |
-| `piimask` | 1 | Rune-safe person name/identifier masking, salted SHA-256 IP digests, and OTP/secret scrubbing for DPDP/GDPR logs | `MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets` |
+| `piimask` | 1 | Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/secret scrubbing, and recursive map redaction | `MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets`, `ScrubMap` |
 | `ratelimit` | 3 | In-memory and PostgreSQL IP rate limiting (TokenBucket, SlidingWindow) | `NewTokenBucket`, `NewSlidingWindow`, `NewPGRateLimiter` |
 | `rbac` | 3 | Multi-segment wildcard permission evaluator | `Match`, `HasPermission` |
 | `rbaccontext` | 3 | Context-bound permission attachment and verification | `WithPermissions`, `Can`, `CanAll` |
@@ -144,9 +144,9 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `sqlite` | 3 | Driver-agnostic embedded SQLite WAL helper (`BEGIN IMMEDIATE`, `user_version`, `VACUUM INTO`) | `Open`, `Wrap`, `DB`, `WithImmediateTx`, `Migrate`, `Backup`, `Checkpoint` |
 | `sse` | 3 | First-class Server-Sent Events (`text/event-stream`) streaming & upstream relay helper | `Stream`, `Event`, `NewStream`, `Handler`, `RelayStream`, `WithHeartbeat`, `WithRelayHeartbeat` |
 | `stringutil` | 1 | Sensitive data masking, truncation, and secure random generators | `MaskEmail`, `MaskPhone`, `Truncate`, `RandomAlphanumeric`, `RandomSecureString` |
-| `telemetry` | 3 | OpenTelemetry provider initialization and span helpers | `InitProvider`, `NewTracerProvider`, `StartSpan` |
-| `tenantguard` | 3 | Zero-dependency `net/http` cross-tenant IDOR membership guard with fail-closed `400`/`403` enforcement | `RequireTenant`, `Config`, `MembershipChecker`, `WithTenantID`, `TenantIDFromContext` |
-| `timeutil` | 1 | UTC normalization and business day calculations | `NowIn`, `FormatIn`, `AddBusinessDays`, `StartOfDay`, `EndOfDay` |
+| `telemetry` | 3 | OpenTelemetry provider initialization, span helpers, and W3C trace/span extraction | `InitProvider`, `NewTracerProvider`, `WithTracerProvider`, `TraceAndSpanID`, `StartSpan` |
+| `tenantguard` | 3 | Zero-dependency `net/http` cross-tenant IDOR membership guard with `MembershipResolver` & fail-closed `400`/`403` | `RequireTenant`, `Config`, `Principal`, `MembershipChecker`, `MembershipResolver`, `MembershipResolverFunc`, `WithMembershipResolver`, `WithTenantID`, `TenantIDFromContext` |
+| `timeutil` | 1 | UTC normalization, strict ISO dates, and business day calculations | `NowIn`, `FormatIn`, `DateOnly`, `ParseISODate`, `AddBusinessDays`, `StartOfDay`, `EndOfDay` |
 | `uuidutil` | 1 | Centralized RFC 4122 / RFC 9562 UUID v4 & v7 operations and validation | `New`, `NewString`, `NewV7`, `NewV7String`, `Parse`, `IsValid`, `Nil` |
 | `validation` | 3 | Format `validator/v10` errors into clean client JSON | `FormatErrors`, `FieldError` |
 | `workerpool` | 2 | Bounded, panic-safe background worker pool | `Pool`, `New`, `Submit`, `SubmitContext` |

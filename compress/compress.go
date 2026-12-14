@@ -219,7 +219,7 @@ func Middleware(cfg ...Config) func(http.Handler) http.Handler {
 			addVaryAcceptEncoding(w.Header())
 
 			encoding := Negotiate(r.Header.Get("Accept-Encoding"))
-			if encoding == "" || r.Method == http.MethodHead || r.Header.Get("Upgrade") != "" {
+			if encoding == "" || shouldSkipCompression(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -262,6 +262,28 @@ func decompressRequestBody(r *http.Request, enc string, maxBytes int64) (decompr
 		return nil, http.StatusRequestEntityTooLarge, errors.New("compress: decompressed request body exceeds limit")
 	}
 	return data, http.StatusOK, nil
+}
+
+func hasHeaderToken(values []string, target string) bool {
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			token, _, _ := strings.Cut(part, ";")
+			if strings.EqualFold(strings.TrimSpace(token), target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func shouldSkipCompression(r *http.Request) bool {
+	if r.Method == http.MethodHead || r.Header.Get("Upgrade") != "" {
+		return true
+	}
+	if hasHeaderToken(r.Header.Values("Connection"), "upgrade") {
+		return true
+	}
+	return hasHeaderToken(r.Header.Values("Accept"), "text/event-stream")
 }
 
 func addVaryAcceptEncoding(h http.Header) {

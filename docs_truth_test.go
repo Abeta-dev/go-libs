@@ -38,12 +38,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "piimask",
 			document:    "README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubMap"},
 		},
 		{
 			packageName: "piimask",
 			document:    "piimask/README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubMap"},
 		},
 		{
 			packageName: "hmacauth",
@@ -88,12 +88,22 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "tenantguard",
 			document:    "README.md",
-			exports:     []string{"RequireTenant", "Config", "MembershipChecker", "WithTenantID", "TenantIDFromContext"},
+			exports:     []string{"RequireTenant", "Config", "Principal", "MembershipChecker", "MembershipResolver", "MembershipResolverFunc", "WithMembershipResolver", "MembershipResolverFromContext", "WithTenantID", "TenantIDFromContext"},
 		},
 		{
 			packageName: "tenantguard",
 			document:    "tenantguard/README.md",
-			exports:     []string{"RequireTenant", "Config", "MembershipChecker", "WithTenantID", "TenantIDFromContext"},
+			exports:     []string{"RequireTenant", "Config", "Principal", "MembershipChecker", "MembershipResolver", "MembershipResolverFunc", "WithMembershipResolver", "MembershipResolverFromContext", "WithTenantID", "TenantIDFromContext"},
+		},
+		{
+			packageName: "cryptoutil",
+			document:    "README.md",
+			exports:     []string{"Keyring", "NewKeyring", "DeriveKeyHKDF", "FieldCipher", "NewFieldCipher", "ConstantTimeEqual", "SignHMACSHA256Hex", "VerifyHMACSHA256Hex"},
+		},
+		{
+			packageName: "httputil",
+			document:    "README.md",
+			exports:     []string{"HTTPSPreviewOriginPattern", "MatchCORSOrigin", "ValidateSafeURL", "IsSafeHTTPURL", "IsSafeHTTPSURL", "SanitizeFilename", "FormatContentDisposition"},
 		},
 	} {
 		assertion := assertion

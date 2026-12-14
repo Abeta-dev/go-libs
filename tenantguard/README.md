@@ -4,7 +4,7 @@ The `tenantguard` package provides zero-dependency standard `net/http` middlewar
 
 ## Features
 
-- **Fail-Closed Membership Check (`RequireTenant`, `Config`, `MembershipChecker`)**: Verifies the `X-Tenant-ID` header (or custom `HeaderName`) against a caller-supplied `MembershipChecker`, rejecting missing tenants with `400` and unauthorized callers or checker errors with `403`.
+- **Fail-Closed Membership Check (`RequireTenant`, `Config`, `MembershipChecker`, `MembershipResolver`, `MembershipResolverFunc`, `Principal`)**: Verifies the `X-Tenant-ID` header (or custom `HeaderName`) against a caller-supplied `MembershipResolver`, context-injected `WithMembershipResolver` / `MembershipResolverFromContext`, or `MembershipChecker`, rejecting missing tenants with `400` and unauthorized callers or verifier errors with `403`.
 - **Configurable Bypass (`AllowBypass`)**: Allows trusted cross-tenant or platform-admin requests to bypass membership enforcement while still propagating an optional tenant header when present.
 - **Context Propagation (`WithTenantID`, `TenantIDFromContext`)**: Binds the verified tenant identifier into `context.Context` for downstream repositories and handlers.
 

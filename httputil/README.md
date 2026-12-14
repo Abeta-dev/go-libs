@@ -1,6 +1,6 @@
 # `httputil` Package
 
-The `httputil` package provides standardized JSON serialization, status code responses, and domain-to-HTTP error mapping helpers across microservices with zero external dependencies.
+The `httputil` package provides standardized JSON serialization, hardened CORS (`CORS`, `CORSConfig`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`), strict safe URL validation (`URLOptions`, `ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`), RFC 6266 / RFC 5987 filename sanitization (`SanitizeFilename`, `FormatContentDisposition`), status code responses, and domain-to-HTTP error mapping helpers across microservices with zero external dependencies.
 
 ## When to Use
 - **REST API Response Writing**: Writing JSON responses (`httputil.OK`, `httputil.Created`, `httputil.NoContent`) with correct MIME types and security headers.

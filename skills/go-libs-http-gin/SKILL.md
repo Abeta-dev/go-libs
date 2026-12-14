@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, stdlib httpmw, allowlisted reverseproxy, SSE streaming/relay, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.8.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
+description: HTTP server/client, stdlib httpmw, strict CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.9.0 (ginmw, httpmw, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.8.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.9.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -39,11 +39,12 @@ r.Use(
 	ginmw.RequestID(),                                // 1. Inject/propagate X-Request-ID
 	ginmw.LimitBodyDefault(),                         // 2. Cap payload size (2MB default, LimitBodyAuth 4KB)
 	ginmw.Compress(),                                 // 2b. Brotli (br) & Gzip (gzip) compression + optional decompression
-	ginmw.CORS([]string{"https://app.example.com"}),  // 3. Handle OPTIONS preflight early ("*" supported)
+	ginmw.CORS([]string{"https://app.example.com"}),  // 3. Hardened CORS ("*" auto-disables credentials; use CORSWithConfig for preview regexes)
+	ginmw.Timeout(15*time.Second, ginmw.WithTimeoutExemptPaths("/events")), // 3b. Request deadline propagation
 	ginmw.Recovery(log),                              // 4. Catch panics and return safe 500 JSON
-	ginmw.Logger(),                                   // 5. Structured request completion logging + context enrichment
+	ginmw.Logger(ginmw.WithMinStatus(400), ginmw.WithSlowThreshold(500*time.Millisecond)), // 5. Filtered structured logging
 	ginmw.Telemetry("order-service"),                 // 6. Root OpenTelemetry span & W3C propagation
-	ginmw.REDMetrics("order_service"),                // 6b. Prometheus RED metrics (pair with ginmw.MetricsEndpoint())
+	ginmw.REDMetrics(ginmw.NewMetricsTracker(ginmw.WithServiceName("order-service"))), // 6b. Canonical SLI RED metrics (pair with ginmw.MetricsEndpoint)
 	ginmw.GlobalRateLimit(),                          // 7. TokenBucket / SlidingWindow IP rate limit (aborts on 429)
 	ginmw.AuthMiddleware(),                           // 8. Validate Bearer JWT claims (via SetJWTSecret)
 	ginmw.RBAC(permissionProvider),                   // 9. Resolve permissions into rbaccontext
@@ -53,7 +54,7 @@ r.Use(
 
 ## 2. SSE-Safe Compression & Precompressed SPA Server (`compress` + `ginmw`)
 
-- Use `compress.Middleware(cfg...)` on standard `net/http` routers or `ginmw.Compress(cfg...)` on Gin routers. Server-Sent Events (`text/event-stream`) are explicitly excluded from `"text/"` matching and bypass threshold buffering immediately.
+- Use `compress.Middleware(cfg...)` on standard `net/http` routers or `ginmw.Compress(cfg...)` on Gin routers. Server-Sent Events (`Content-Type` or `Accept: text/event-stream`) and WebSocket upgrades (`Connection: upgrade` / `Upgrade`) bypass compression and buffering automatically.
 - Serve build-time `<file>.br` / `<file>.gz` sidecar assets (e.g. KMP WasmJS bundles) with SPA fallback and escaped HTML `<meta>` CSRF token injection using `compress.PrecompressedFileServer(dir, compress.WithSPAFallback("index.html"), compress.WithCSRFMetaToken(guard.Token()))` or `compress.PrecompressedFS(embedFS, ...)`.
 
 ## 3. Version-Gated ETag & Local-First Loopback Security (`etag`, `securityheaders`, `loopbackguard`, `sse`, `httpmw`)
@@ -63,12 +64,15 @@ r.Use(
 - Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, or `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(15*time.Second))` to proxy upstream SSE streams with idle keepalives.
 - Use `reverseproxy.New(reverseproxy.Config{...})` for minimal-footprint allowlisted `(Method, Path)` proxying with per-route `MaxBodyBytes`, per-route `circuitbreaker.Breaker`, strict header allowlisting, and SSE chunk flushing.
 - Use `ginmw.EdgeCache(maxAge, swr)` / `ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{...})` to emit CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), strip legacy `Pragma`, merge `Vary` non-destructively, and clamp responses marked `no-store`.
-- Use `tenantguard.RequireTenant(tenantguard.Config{Checker: membershipChecker})` on `net/http` routes for zero-dependency, fail-closed `400`/`403` cross-tenant IDOR protection.
-- Use `httpmw.Chain(...)` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.
+- Use `tenantguard.RequireTenant(tenantguard.Config{Resolver: resolver})` (or `Checker: membershipChecker`) on `net/http` routes, or `ginmw.RequireTenant(ginmw.WithMembershipResolver(resolver), ginmw.WithPrincipalExtractor(...))` on Gin routes for fail-closed `400`/`403` cross-tenant & switched-tenant IDOR protection.
+- Use `httpmw.Chain(...)` with `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths(...))` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.
+- Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned connection pooling and timeouts.
 
-## 4. Standardized JSON Envelopes & Validation (`httputil` + `validation`)
+## 4. Standardized JSON Envelopes, Safe URLs, RFC 6266 Filenames & Validation (`httputil` + `validation`)
 
 - Return consistent JSON envelopes using `httputil.OK(w, data)`, `httputil.Created(w, data)`, `httputil.NoContent(w)`, and `httputil.ErrorFromDomain(w, err)`.
+- Validate outbound/redirect URLs with `httputil.ValidateSafeURL(raw, httputil.URLOptions{...})`, `httputil.IsSafeHTTPURL`, and `httputil.IsSafeHTTPSURL`; sanitize download headers with `httputil.SanitizeFilename` and `httputil.FormatContentDisposition`.
+- Compile strict HTTPS preview CORS patterns with `httputil.HTTPSPreviewOriginPattern(hostPattern)` and enforce them via `httputil.CORS` / `ginmw.CORSWithConfig`.
 - Format `validator/v10` errors into clean client field diagnostics using `validation.FormatErrors(err)`.
 
 ## 4. Cursor & Offset Pagination (`pagination`)

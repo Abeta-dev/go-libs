@@ -88,6 +88,28 @@ func EndOfDay(t time.Time, loc *time.Location) time.Time {
 	return time.Date(y, m, d, 23, 59, 59, 999999999, loc)
 }
 
+// DateOnly truncates t to 00:00:00 UTC for its calendar date (year, month, day),
+// discarding time-of-day components while preserving the calendar date of t.
+func DateOnly(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// ParseISODate strictly parses a canonical ISO-8601 calendar date in "YYYY-MM-DD"
+// format and returns midnight UTC. Whitespace, timestamps, single-digit fields,
+// and non-existent calendar dates (such as 2025-02-29) are rejected with an error
+// wrapping ErrInvalidTimeFormat.
+func ParseISODate(raw string) (time.Time, error) {
+	if len(raw) != len(time.DateOnly) {
+		return time.Time{}, fmt.Errorf("%w: expected YYYY-MM-DD, got %q", ErrInvalidTimeFormat, raw)
+	}
+	t, err := time.Parse(time.DateOnly, raw)
+	if err != nil || t.Format(time.DateOnly) != raw {
+		return time.Time{}, fmt.Errorf("%w: expected YYYY-MM-DD, got %q", ErrInvalidTimeFormat, raw)
+	}
+	return t, nil
+}
+
 // daysFromCivil returns the number of days since 1970-01-01 for any Gregorian date (y, m, d).
 // Uses the Howard Hinnant civil day algorithm (O(1) with zero allocations).
 func daysFromCivil(y int, m time.Month, d int) int {

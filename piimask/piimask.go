@@ -15,7 +15,23 @@ const (
 	redactedOTP   = "[REDACTED_OTP]"
 	redactedToken = "Bearer [REDACTED_TOKEN]" //nolint:gosec // G101: static redaction placeholder, not a credential
 	redactedKey   = "[REDACTED_KEY]"
+	redactedValue = "[REDACTED]"
 )
+
+var defaultSensitiveMapKeys = []string{
+	"password",
+	"passwd",
+	"secret",
+	"token",
+	"authorization",
+	"api_key",
+	"apikey",
+	"private_key",
+	"cvv",
+	"otp",
+	"mpin",
+	"passcode",
+}
 
 var (
 	reBearerToken = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]{20,}`)
@@ -162,4 +178,72 @@ func isProtectedNumber(text string, start, end int) bool {
 
 func isASCIIDigit(b byte) bool {
 	return b >= '0' && b <= '9'
+}
+
+// ScrubMap returns a deep-copied map with values under sensitive keys replaced
+// by "[REDACTED]" and all remaining string values (including inside nested maps
+// and slices) scrubbed via ScrubOTPsAndSecrets.
+//
+// Matching against sensitive keys is case-insensitive and merges default
+// sensitive key substrings (password, secret, token, authorization, api_key,
+// private_key, cvv, otp, mpin, passcode) with any caller-supplied sensitiveKeys.
+// Returns nil if in is nil. The input map is never mutated.
+func ScrubMap(in map[string]any, sensitiveKeys ...string) map[string]any {
+	if in == nil {
+		return nil
+	}
+	keys := make([]string, 0, len(defaultSensitiveMapKeys)+len(sensitiveKeys))
+	keys = append(keys, defaultSensitiveMapKeys...)
+	for _, k := range sensitiveKeys {
+		if trimmed := strings.ToLower(strings.TrimSpace(k)); trimmed != "" {
+			keys = append(keys, trimmed)
+		}
+	}
+	return scrubMapRecursive(in, keys)
+}
+
+func scrubMapRecursive(in map[string]any, sensitiveKeys []string) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		if isSensitiveMapKey(k, sensitiveKeys) {
+			out[k] = redactedValue
+			continue
+		}
+		out[k] = scrubAnyValue(v, sensitiveKeys)
+	}
+	return out
+}
+
+func scrubAnyValue(v any, sensitiveKeys []string) any {
+	switch val := v.(type) {
+	case string:
+		scrubbed, _ := ScrubOTPsAndSecrets(val)
+		return scrubbed
+	case map[string]any:
+		return scrubMapRecursive(val, sensitiveKeys)
+	case []any:
+		out := make([]any, len(val))
+		for i, elem := range val {
+			out[i] = scrubAnyValue(elem, sensitiveKeys)
+		}
+		return out
+	case []string:
+		out := make([]string, len(val))
+		for i, elem := range val {
+			out[i], _ = ScrubOTPsAndSecrets(elem)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func isSensitiveMapKey(key string, sensitiveKeys []string) bool {
+	lower := strings.ToLower(key)
+	for _, s := range sensitiveKeys {
+		if strings.Contains(lower, s) {
+			return true
+		}
+	}
+	return false
 }

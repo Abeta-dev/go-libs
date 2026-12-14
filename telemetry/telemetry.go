@@ -37,6 +37,8 @@ type Config struct {
 	ServiceVersion string
 	Environment    string
 	SampleRate     float64
+
+	provider trace.TracerProvider
 }
 
 // Option configures an instance-scoped TracerProvider.
@@ -70,6 +72,15 @@ func WithSampleRate(rate float64) Option {
 	}
 }
 
+// WithTracerProvider injects a backing OpenTelemetry trace.TracerProvider (for
+// example, an SDK TracerProvider configured with an OTLP exporter) into the
+// instance-scoped TracerProvider returned by NewTracerProvider.
+func WithTracerProvider(tp trace.TracerProvider) Option {
+	return func(c *Config) {
+		c.provider = tp
+	}
+}
+
 // TracerProvider is an instance-scoped OpenTelemetry tracer provider that
 // implements trace.TracerProvider without mutating process-global state.
 type TracerProvider struct {
@@ -93,8 +104,14 @@ func (tp *TracerProvider) Tracer(name string, opts ...trace.TracerOption) trace.
 	return otel.GetTracerProvider().Tracer(name, opts...)
 }
 
-// Shutdown gracefully flushes and stops the tracer provider.
-func (tp *TracerProvider) Shutdown(_ context.Context) error {
+// Shutdown gracefully flushes and stops the underlying tracer provider if it
+// implements Shutdown(context.Context) error.
+func (tp *TracerProvider) Shutdown(ctx context.Context) error {
+	if tp != nil && tp.provider != nil {
+		if s, ok := tp.provider.(interface{ Shutdown(context.Context) error }); ok {
+			return s.Shutdown(ctx)
+		}
+	}
 	return nil
 }
 
@@ -106,13 +123,19 @@ func NewTracerProvider(opts ...Option) (*TracerProvider, func(context.Context) e
 		ServiceName: "unknown-service",
 	}
 	for _, opt := range opts {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 	if cfg.ServiceName == "" {
 		cfg.ServiceName = "unknown-service"
 	}
+	inner := cfg.provider
+	if inner == nil {
+		inner = noop.NewTracerProvider()
+	}
 	tp := &TracerProvider{
-		provider: noop.NewTracerProvider(),
+		provider: inner,
 		cfg:      cfg,
 	}
 	cleanup := func(ctx context.Context) error {
@@ -125,4 +148,21 @@ func NewTracerProvider(opts ...Option) (*TracerProvider, func(context.Context) e
 func StartSpan(ctx context.Context, tracerName, spanName string) (context.Context, trace.Span) {
 	tracer := otel.Tracer(tracerName)
 	return tracer.Start(ctx, spanName)
+}
+
+// TraceAndSpanID extracts the hex-encoded W3C trace ID and span ID from ctx.
+// Returns ("", "") if ctx is nil or does not contain a valid span context.
+// Designed for direct wiring into logger.NewTraceContextHandler.
+func TraceAndSpanID(ctx context.Context) (traceID, spanID string) {
+	if ctx == nil {
+		return "", ""
+	}
+	sc := trace.SpanContextFromContext(ctx)
+	if sc.HasTraceID() {
+		traceID = sc.TraceID().String()
+	}
+	if sc.HasSpanID() {
+		spanID = sc.SpanID().String()
+	}
+	return traceID, spanID
 }

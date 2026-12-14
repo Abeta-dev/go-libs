@@ -95,3 +95,56 @@ func TestHTTPClient_InternalBranches(t *testing.T) {
 	}, 2000)
 	_ = w3
 }
+
+func TestDefaultTransportAndNewInstrumented(t *testing.T) {
+	// 1. DefaultTransport clones http.DefaultTransport without mutating global state
+	tr := DefaultTransport()
+	if tr == http.DefaultTransport {
+		t.Fatal("DefaultTransport must return a fresh clone, not http.DefaultTransport")
+	}
+	if tr.MaxIdleConnsPerHost != 20 || tr.TLSHandshakeTimeout != 5*time.Second || tr.ResponseHeaderTimeout != 10*time.Second {
+		t.Fatalf("unexpected DefaultTransport tuning: %+v", tr)
+	}
+
+	// 2. Fallback when http.DefaultTransport is not *http.Transport
+	orig := http.DefaultTransport
+	http.DefaultTransport = errRoundTripper{err: errors.New("custom")}
+	trFallback := DefaultTransport()
+	http.DefaultTransport = orig
+	if trFallback == nil || trFallback.MaxIdleConnsPerHost != 20 {
+		t.Fatalf("expected tuned fallback transport, got %+v", trFallback)
+	}
+
+	// 3. NewInstrumented wires tracer, totalTimeout, and extra options
+	tracer := noop.NewTracerProvider().Tracer("svc")
+	var called bool
+	client := NewInstrumented(tracer, 2*time.Second, WithTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		called = true
+		if _, hasDeadline := req.Context().Deadline(); !hasDeadline {
+			t.Error("expected deadline from totalTimeout")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})))
+
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://example.com", nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = resp.Body.Close()
+	if !called {
+		t.Fatal("expected custom transport to be called")
+	}
+
+	// 4. NewInstrumented with nil tracer and zero timeout still succeeds
+	clientPlain := NewInstrumented(nil, 0)
+	if clientPlain == nil || clientPlain.Transport == nil {
+		t.Fatal("expected non-nil instrumented client")
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}

@@ -125,6 +125,7 @@ mindmap
 | **`go-libs` · v0.5.0** | **HTTP Compression Middleware, Secret Gate & 100% Coverage** | Services needed RFC 9110 Brotli/Gzip response compression with pooled writers, automated CI secret scanning, and 100.0% statement coverage across all 36 packages. | Added `compress.Middleware`, `ginmw.Compress`, `scripts/check_secrets.sh` (TruffleHog), and achieved 100.0% statement coverage across all 36 packages. | Zero-leak pooled compression, automated secret hygiene, and 100.0% coverage across 36 packages. |
 | **`go-libs` · v0.7.1** | **SSE Compression Fix, Stdlib `httpmw`, `etag`, `loopbackguard`, `sse`, `sqlite`, `piimask`, `tenantguard` & Automated PR Guardrails** | Desktop/edge BFFs and streaming endpoints required SSE-safe compression, version-gated ETags, loopback/CSRF guards, tag-invalidating cache, embedded SQLite WAL helpers, stdlib `net/http` parity, and automated PR documentation guardrails. | Excluded `text/event-stream` in `compress`, added `PrecompressedFileServer`, `etag`, `loopbackguard`, `sse`, `httpmw`, `sqlite`, `piimask`, `tenantguard`, `cache` tags/prefix/`FetchStatus`, and `scripts/check_docs_guardrails.sh` with `100.0%` coverage across all 43 packages. | Full stdlib & Gin parity, zero SSE buffering bugs, and `100.0%` coverage across all 43 packages. |
 | **`go-libs` · v0.8.0** | **HMAC Auth, Generic LWW Delta-Sync, Allowlisted Reverse Proxy & Local-First Guard Extensions** | Local-first and multi-device services required canonical HMAC-SHA256 request signing with anti-replay & private/Tailscale peer guards, domain-agnostic LWW delta-sync, minimal-footprint allowlisted reverse proxying with per-route circuit breakers & SSE flushing, OTP/secret scrubbing, upstream SSE relay, and flexible loopback Referer/CSRF options. | Added `hmacauth`, `deltasync`, and `reverseproxy`; extended `loopbackguard`, `piimask`, and `sse` with `100.0%` statement coverage and zero data races across all 46 packages. | 46 packages (33 Depth-0 pure leaves, 40 minimal-footprint leaves) at `100.0%` statement coverage and 0 races. |
+| **`go-libs` · v0.9.0** | **CORS Wildcard/Credential Hardening, AES-256-GCM AEAD Field Cipher, Switched-Tenant Membership Enforcement, Request Deadlines & Canonical SLI Metrics** | `ginmw.CORS` reflected arbitrary origins with `Allow-Credentials: true` on `"*"` and suffix-matched `*.example.com` without URL/DNS-boundary parsing; services also needed fail-closed AES-256-GCM field encryption with HKDF keyrings, safe URL/RFC 6266 filename sanitization, cross-tenant membership verification on switched tenants, request context timeouts, canonical Prometheus SLI series, recursive map PII scrubbing, and zero-OTel trace log correlation. | Hardened `httputil.CORS` & `ginmw.CORS`/`CORSWithConfig` with strict HTTPS DNS label matching, preview regexes, and wildcard-credential protection; added `cryptoutil` AEAD/Keyring/HKDF/HMAC, `httputil` URL/Content-Disposition helpers, `tenantguard.MembershipResolver` + Gin membership enforcement, `httpmw`/`ginmw` `Timeout`, `ginmw` logger filters & SLI histograms, `httpclient.DefaultTransport`/`NewInstrumented`, `piimask.ScrubMap`, `logger.WithValueScrubber`/`NewTraceContextHandler`, `telemetry.WithTracerProvider`/`TraceAndSpanID`, `compress` WebSocket/SSE bypass, and `timeutil.DateOnly`/`ParseISODate`. | Neutralized CORS credential & subdomain bypass vectors; preserved all 46 packages (33 Depth-0 pure leaves, 40 minimal-footprint leaves) at `100.0%` statement coverage, 0 races, and 0 lint findings. |
 
 ---
 
@@ -143,7 +144,8 @@ v0.2.1 (Hardened)  96.5 / 100        97.2 / 100    97.0 / 100    5.5 / 100     4
 v0.4.0 (35 Pkgs)   99.2 / 100        99.5 / 100    99.0 / 100    1.5 / 100     1.0 / 100            Enterprise Gold
 v0.5.0 (36 Pkgs)   99.8 / 100        99.8 / 100    99.6 / 100    0.5 / 100     0.4 / 100            Enterprise Gold (36 pkgs, 100.0%)
 v0.7.1 (43 Pkgs)   99.9 / 100        99.9 / 100    99.8 / 100    0.3 / 100     0.2 / 100            Enterprise Gold (43 pkgs, 100.0%)
-v0.8.1 (Current)   99.9 / 100        99.9 / 100    99.8 / 100    0.3 / 100     0.2 / 100            Enterprise Gold (46 pkgs, 100.0%)
+v0.8.1 (46 Pkgs)   99.9 / 100        99.9 / 100    99.8 / 100    0.3 / 100     0.2 / 100            Enterprise Gold (46 pkgs, 100.0%)
+v0.9.0 (Current)   99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0.1 / 100            Enterprise Gold (46 pkgs, 100.0%)
 ========================================================================================================
 *Note: For PIRS (Production Incident Risk) and VRI (Vulnerability & Risk), LOWER is superior (0 = zero risk).
 ```
@@ -155,7 +157,8 @@ v0.8.1 (Current)   99.9 / 100        99.9 / 100    99.8 / 100    0.3 / 100     0
 | **v0.4.0 (35 Pkgs)** | 99.2 / 100 | 35 | 100.0% | 1.5 / 100 | 1.0 / 100 | Enterprise Gold |
 | **v0.5.0 (36 Pkgs)** | 99.8 / 100 | 36 | 100.0% | 0.5 / 100 | 0.4 / 100 | Enterprise Gold |
 | **v0.7.1 (43 Pkgs)** | 99.9 / 100 | 43 | 100.0% | 0.3 / 100 | 0.2 / 100 | Enterprise Gold |
-| **v0.8.1 (Current)** | 99.9 / 100 | 46 | 100.0% | 0.3 / 100 | 0.2 / 100 | Enterprise Gold |
+| **v0.8.1 (46 Pkgs)** | 99.9 / 100 | 46 | 100.0% | 0.3 / 100 | 0.2 / 100 | Enterprise Gold |
+| **v0.9.0 (Current)** | 99.9 / 100 | 46 | 100.0% | 0.2 / 100 | 0.1 / 100 | Enterprise Gold |
 
 ---
 

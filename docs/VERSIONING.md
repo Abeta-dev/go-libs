@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.8.1` / `v0.8.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.9.0` / `v0.9.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -36,13 +36,13 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `async` | **Stable** | 100.0% | Panic-safe goroutines and bounded concurrency orchestration. API frozen. |
 | `bodylimit` | **Stable** | 100.0% | Request body cap Gin middleware. Complete and stable. |
 | `circuitbreaker` | **Stable** | 100.0% | Consecutive-failure and failure-ratio state machines. Low risk. |
-| `compress` | **Stable** | 100.0% | Brotli (`br`) & Gzip (`gzip`) HTTP compression and request decompression middleware. API frozen. |
-| `cryptoutil` | **Stable** | 100.0% | Bcrypt password hashing and CSPRNG token generators. API frozen. |
+| `compress` | **Stable** | 100.0% | SSE/WebSocket-safe Brotli (`br`) & Gzip (`gzip`) HTTP compression, request decompression, and precompressed SPA file server. API frozen. |
+| `cryptoutil` | **Stable** | 100.0% | AES-256-GCM `FieldCipher`/`Keyring`/`DeriveKeyHKDF`, constant-time HMAC-SHA256 hex, bcrypt password hashing, and CSPRNG generators. API frozen. |
 | `env` | **Stable** | 100.0% | Zero-dependency typed environment variable parser. API frozen. |
 | `fsm` | **Stable** | 100.0% | Declarative in-memory finite state machine with O(1) state transitions. API frozen. |
 | `ginmw` | **Stable** | 100.0% | Unified Gin middleware chain; guarded by strict 100% CI gate. |
 | `health` | **Stable** | 100.0% | Parallel dependency checks and Kubernetes HTTP probes. API frozen. |
-| `httputil` | **Stable** | 100.0% | Standardized JSON envelopes and error responders. API frozen. |
+| `httputil` | **Stable** | 100.0% | Standardized JSON envelopes, strict CORS & HTTPS preview regexes, safe URL validation, and RFC 6266 Content-Disposition helpers. API frozen. |
 | `jwks` | **Stable** | 100.0% | Thread-safe cached ECDSA P-256 JWKS public key resolver. API frozen. |
 | `maputil` | **Stable** | 100.0% | Generic map helpers (Merge, Filter). API frozen. |
 | `metrics` | **Stable** | *Interfaces* | Framework-agnostic Counter, Gauge, Histogram interfaces. API frozen. |
@@ -56,25 +56,25 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `shutdown` | **Stable** | 100.0% | Graceful OS signal interception and teardown coordinator. Low risk. |
 | `sliceutil` | **Stable** | 100.0% | Generic slice algorithms (Reduce, GroupBy, Chunk, Unique, Flatten, First). API frozen. |
 | `stringutil` | **Stable** | 100.0% | Masking and cryptographically secure random strings. API frozen. |
-| `timeutil` | **Stable** | 100.0% | UTC/location time arithmetic, business day calculation, and heuristic parsing. |
+| `timeutil` | **Stable** | 100.0% | UTC/location time arithmetic, business days, `DateOnly`, strict `ParseISODate`, and heuristic parsing. |
 | `uuidutil` | **Stable** | 100.0% | Centralized RFC 4122 UUID operations and validation. API frozen. |
 | `validation` | **Stable** | 100.0% | Formatter translating validator/v10 errors into client JSON. |
 | `workerpool` | **Stable** | 100.0% | Bounded concurrent worker pool with task queue. Low risk. |
 | `cache` | **Early** | 100.0% | Singleflight cache unified into `TypedCache` with `EvictionPolicy`. API undergoing stabilization. |
 | `clock` | **Early** | 100.0% | Mockable time abstraction with RealClock and advanceable FakeClock. API undergoing stabilization. |
 | `db` | **Early** | 100.0% | pgx connection pool wrapper and transaction runner. Hardened against connection leaks. |
-| `httpclient` | **Early** | 100.0% | Resilient composed HTTP client with rate limiting, circuit breaking, and retries. API undergoing stabilization. |
+| `httpclient` | **Early** | 100.0% | Resilient composed HTTP client (`DefaultTransport`, `NewInstrumented`, rate limiting, circuit breaking, retries). API undergoing stabilization. |
 | `idempotency` | **Early** | 100.0% | In-memory and PostgreSQL idempotency stores with bounded TTL response retention. |
-| `logger` | **Early** | 100.0% | Context-aware structured logging with slog, sampling, and sensitive field redaction. |
+| `logger` | **Early** | 100.0% | Context-aware structured logging with slog, sampling, pluggable value scrubbers, zero-OTel trace correlation, and sensitive field redaction. |
 | `ratelimit` | **Early** | 100.0% | In-memory rate limiting with Token Bucket and Sliding Window algorithms. |
-| `telemetry` | **Early** | 100.0% | OpenTelemetry distributed tracing wrapper with global and instance-scoped provider support. |
+| `telemetry` | **Early** | 100.0% | OpenTelemetry distributed tracing wrapper with global/instance-scoped providers (`WithTracerProvider`) and `TraceAndSpanID`. |
 | `etag` | **Early** | 100.0% | RFC 9110 ETag / If-None-Match (304) and version-gated JSON middleware with client auto-bust. |
-| `httpmw` | **Early** | 100.0% | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite with full `ginmw` parity. |
+| `httpmw` | **Early** | 100.0% | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite (`Timeout`, `Logger`, `Recovery`, `REDMetrics`, `ETag`, `SSE`) with full `ginmw` parity. |
 | `loopbackguard` | **Early** | 100.0% | Local-first loopback address guard, DNS-rebinding Host allowlist, Same-Origin & CSRF verification. |
 | `sqlite` | **Early** | 100.0% | Driver-agnostic embedded SQLite WAL helper (`busy_timeout`, `BEGIN IMMEDIATE`, `user_version` migrations, `VACUUM INTO` backup). |
 | `sse` | **Early** | 100.0% | First-class Server-Sent Events (`text/event-stream`) streaming helper with heartbeats and `Last-Event-ID`. |
-| `piimask` | **Early** | 100.0% | Rune-safe person name and identifier masking, salted SHA-256 client IP digests, and OTP/secret scrubbing for DPDP/GDPR logs. |
-| `tenantguard` | **Early** | 100.0% | Zero-dependency `net/http` cross-tenant IDOR membership guard with fail-closed `400`/`403` enforcement. |
+| `piimask` | **Early** | 100.0% | Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/secret scrubbing, and recursive `ScrubMap` for DPDP/GDPR logs. |
+| `tenantguard` | **Early** | 100.0% | Zero-dependency `net/http` cross-tenant IDOR guard (`MembershipResolver`, `Principal`, `MembershipChecker`) with fail-closed `400`/`403` enforcement. |
 | `deltasync` | **Early** | 100.0% | Zero-dependency generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with tombstone compaction. |
 | `hmacauth` | **Early** | 100.0% | Zero-dependency canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard. |
 | `reverseproxy` | **Early** | 100.0% | Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing. |

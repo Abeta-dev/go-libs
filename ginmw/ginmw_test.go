@@ -44,8 +44,8 @@ func TestCORS_StarWildcardOriginAllowed(t *testing.T) {
 	req, _ := http.NewRequest("GET", "/test", nil)
 	req.Header.Set("Origin", "https://any-frontend.example.org")
 	r.ServeHTTP(w, req)
-	assert.Equal(t, "https://any-frontend.example.org", w.Header().Get("Access-Control-Allow-Origin"))
-	assert.Equal(t, "Origin", w.Header().Get("Vary"))
+	assert.Equal(t, "*", w.Header().Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, w.Header().Get("Access-Control-Allow-Credentials"))
 }
 
 func TestCORS_WildcardSuffixAllowed(t *testing.T) {

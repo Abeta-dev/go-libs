@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/abeta-dev/go-libs/ginmw"
 	"github.com/gin-gonic/gin"
@@ -66,4 +67,43 @@ func TestLogger_DefaultAndContextRequestID(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "inbound-trace-123", w.Header().Get("X-Request-ID"))
+}
+
+func TestLogger_MinStatusAndSlowThresholdFiltering(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var buf bytes.Buffer
+	customLogger := slog.New(slog.NewJSONHandler(&buf, nil))
+
+	r := gin.New()
+	r.Use(ginmw.Logger(
+		ginmw.WithLogger(customLogger),
+		ginmw.WithMinStatus(http.StatusBadRequest),
+		ginmw.WithSlowThreshold(15*time.Millisecond),
+	))
+	r.GET("/fast-ok", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/error", func(c *gin.Context) { c.Status(http.StatusBadRequest) })
+	r.GET("/slow-ok", func(c *gin.Context) {
+		time.Sleep(20 * time.Millisecond)
+		c.Status(http.StatusOK)
+	})
+
+	// Fast 200 -> filtered out
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/fast-ok", nil))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, buf.String())
+
+	// 400 -> logged via WithMinStatus
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/error", nil))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, buf.String(), "/error")
+
+	// Slow 200 -> logged via WithSlowThreshold
+	buf.Reset()
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/slow-ok", nil))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, buf.String(), "/slow-ok")
 }

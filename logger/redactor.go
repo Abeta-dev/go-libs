@@ -16,9 +16,10 @@ const DefaultMask = "[REDACTED]"
 type RedactOption func(*redactOptions)
 
 type redactOptions struct {
-	keys     []string
-	patterns []*regexp.Regexp
-	mask     string
+	keys      []string
+	patterns  []*regexp.Regexp
+	scrubbers []func(string) string
+	mask      string
 }
 
 // WithRedactedKeys adds sensitive key names to mask (case-insensitive substring or exact match).
@@ -37,6 +38,18 @@ func WithRedactedPattern(pattern *regexp.Regexp) RedactOption {
 	return func(o *redactOptions) {
 		if pattern != nil {
 			o.patterns = append(o.patterns, pattern)
+		}
+	}
+}
+
+// WithValueScrubber adds a custom string scrubbing callback applied to log
+// messages and string attribute values after regex pattern redaction.
+// This allows plugging domain-agnostic scrubbers (such as piimask.ScrubOTPsAndSecrets)
+// without coupling logger to external packages.
+func WithValueScrubber(fn func(string) string) RedactOption {
+	return func(o *redactOptions) {
+		if fn != nil {
+			o.scrubbers = append(o.scrubbers, fn)
 		}
 	}
 }
@@ -65,12 +78,14 @@ var DefaultRedactedKeys = []string{
 	"private_key",
 }
 
-// RedactingHandler is an slog.Handler wrapper that masks sensitive keys and pattern matches.
+// RedactingHandler is an slog.Handler wrapper that masks sensitive keys,
+// regex pattern matches, and custom value scrubbers.
 type RedactingHandler struct {
-	next     slog.Handler
-	keys     []string
-	patterns []*regexp.Regexp
-	mask     string
+	next      slog.Handler
+	keys      []string
+	patterns  []*regexp.Regexp
+	scrubbers []func(string) string
+	mask      string
 }
 
 // NewRedactingHandler creates a RedactingHandler wrapping next.
@@ -85,10 +100,11 @@ func NewRedactingHandler(next slog.Handler, opts ...RedactOption) *RedactingHand
 		}
 	}
 	return &RedactingHandler{
-		next:     next,
-		keys:     cfg.keys,
-		patterns: cfg.patterns,
-		mask:     cfg.mask,
+		next:      next,
+		keys:      cfg.keys,
+		patterns:  cfg.patterns,
+		scrubbers: cfg.scrubbers,
+		mask:      cfg.mask,
 	}
 }
 
@@ -97,14 +113,21 @@ func (h *RedactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
-// Handle processes the log record, masking any sensitive keys and regex pattern matches.
-func (h *RedactingHandler) Handle(ctx context.Context, r slog.Record) error {
-	msg := r.Message
+func (h *RedactingHandler) scrubString(s string) string {
 	for _, re := range h.patterns {
-		if re.MatchString(msg) {
-			msg = re.ReplaceAllString(msg, h.mask)
+		if re.MatchString(s) {
+			s = re.ReplaceAllString(s, h.mask)
 		}
 	}
+	for _, fn := range h.scrubbers {
+		s = fn(s)
+	}
+	return s
+}
+
+// Handle processes the log record, masking any sensitive keys, regex patterns, and value scrubbers.
+func (h *RedactingHandler) Handle(ctx context.Context, r slog.Record) error {
+	msg := h.scrubString(r.Message)
 
 	newRecord := slog.NewRecord(r.Time, r.Level, msg, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
@@ -121,20 +144,22 @@ func (h *RedactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		redacted[i] = h.redactAttr(a)
 	}
 	return &RedactingHandler{
-		next:     h.next.WithAttrs(redacted),
-		keys:     h.keys,
-		patterns: h.patterns,
-		mask:     h.mask,
+		next:      h.next.WithAttrs(redacted),
+		keys:      h.keys,
+		patterns:  h.patterns,
+		scrubbers: h.scrubbers,
+		mask:      h.mask,
 	}
 }
 
 // WithGroup returns a new RedactingHandler with the group attached.
 func (h *RedactingHandler) WithGroup(name string) slog.Handler {
 	return &RedactingHandler{
-		next:     h.next.WithGroup(name),
-		keys:     h.keys,
-		patterns: h.patterns,
-		mask:     h.mask,
+		next:      h.next.WithGroup(name),
+		keys:      h.keys,
+		patterns:  h.patterns,
+		scrubbers: h.scrubbers,
+		mask:      h.mask,
 	}
 }
 
@@ -166,15 +191,9 @@ func (h *RedactingHandler) redactAttr(a slog.Attr) slog.Attr {
 		return slog.String(a.Key, h.mask)
 	}
 
-	// 2. Check string value against patterns
-	if a.Value.Kind() == slog.KindString && len(h.patterns) > 0 {
-		str := a.Value.String()
-		for _, re := range h.patterns {
-			if re.MatchString(str) {
-				str = re.ReplaceAllString(str, h.mask)
-			}
-		}
-		return slog.String(a.Key, str)
+	// 2. Check string value against patterns and custom scrubbers
+	if a.Value.Kind() == slog.KindString && (len(h.patterns) > 0 || len(h.scrubbers) > 0) {
+		return slog.String(a.Key, h.scrubString(a.Value.String()))
 	}
 
 	return a

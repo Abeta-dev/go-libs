@@ -81,3 +81,33 @@ func TestREDMetrics_Tracking(t *testing.T) {
 		t.Fatalf("missing http_requests_total in JSON: %+v", jsonResp)
 	}
 }
+
+func TestREDMetrics_WithServiceNameAndCanonicalSLI(t *testing.T) {
+	tracker := ginmw.NewMetricsTracker(nil, ginmw.WithServiceName("billing-api"))
+	r := gin.New()
+	r.Use(ginmw.REDMetrics(tracker))
+	r.GET("/ok", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/notfound", func(c *gin.Context) { c.Status(http.StatusNotFound) })
+	r.GET("/metrics", ginmw.MetricsEndpoint(tracker))
+
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/notfound", nil))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := w.Body.String()
+
+	for _, want := range []string{
+		`http_requests_total 3`,
+		`http_requests_total{service="billing-api",status="200"} 1`,
+		`http_requests_total{service="billing-api",status="404"} 1`,
+		`http_request_duration_seconds_bucket{service="billing-api",le="0.005"}`,
+		`http_request_duration_seconds_bucket{service="billing-api",le="+Inf"} 2`,
+		`http_request_duration_seconds_sum{service="billing-api"}`,
+		`http_request_duration_seconds_count{service="billing-api"} 2`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in Prometheus output:\n%s", want, body)
+		}
+	}
+}

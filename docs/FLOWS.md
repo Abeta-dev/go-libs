@@ -1,8 +1,8 @@
-# End-to-End Execution Flows — `go-libs` (`v0.8.1`)
+# End-to-End Execution Flows — `go-libs` (`v0.9.0`)
 
 > **Step 3 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> **`docs/FLOWS.md`** -> `skills/*/SKILL.md` -> `docs/CODEGRAPH.md` -> targeted source reads only for verification).
 
-This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.8.1`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
+This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.9.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
 
 ---
 
@@ -29,11 +29,13 @@ flowchart LR
 ```
 
 ### Ordering Invariants
-- **`requestid` before `logger` & `recovery`**: Guarantees every error log and panic response carries a correlated `X-Request-ID`.
-- **`securityheaders` & `loopbackguard` before `compress` & handlers**: Local desktop/edge BFFs disable HSTS with `securityheaders.WithDisableHSTS()` and set `securityheaders.WithCacheControl("private, no-cache")` when pairing with `etag`.
-- **`compress` excludes `text/event-stream`**: Streaming SSE responses bypass dynamic compression buffering automatically so tokens flush immediately.
+- **`requestid` before `logger` & `recovery`**: Guarantees every error log and panic response carries a correlated `X-Request-ID`. Pair `logger.NewTraceContextHandler(base, telemetry.TraceAndSpanID)` and `logger.WithValueScrubber(...)` for zero-OTel trace correlation and automatic OTP/secret scrubbing, and filter noisy 2xx access logs with `ginmw.WithMinStatus` / `ginmw.WithSlowThreshold`.
+- **`securityheaders` & `loopbackguard` / `CORSWithConfig` before `compress` & handlers**: Local desktop/edge BFFs disable HSTS with `securityheaders.WithDisableHSTS()` and set `securityheaders.WithCacheControl("private, no-cache")` when pairing with `etag`. Use `httputil.CORS` / `ginmw.CORSWithConfig` with `httputil.HTTPSPreviewOriginPattern` and `RejectDisallowedPreflight` for strict HTTPS wildcard DNS-label enforcement; `"*"` never reflects origins with `Allow-Credentials: true`.
+- **`Timeout` with exempt streaming paths**: Attach bounded request context deadlines via `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths("/events", "/ws/"))` or `ginmw.Timeout(...)` before handlers so downstream DB/HTTP calls cancel cleanly while SSE/WebSocket streams stay exempt.
+- **`compress` excludes `text/event-stream` and `Connection: upgrade`**: Streaming SSE (`Content-Type` or `Accept: text/event-stream`) and WebSocket upgrade (`Connection: upgrade` / `Upgrade`) requests bypass dynamic compression wrapping and buffering automatically.
 - **`etag` hashes canonical JSON**: Configured JSON keys (e.g., `cached_at_iso`, `generated_at_iso`) are excluded before hashing; `X-Client-App-Version` mismatch auto-busts `If-None-Match` and returns `200 OK` with fresh `X-App-Version` and `X-Page-Version`.
-- **`ginmw.EdgeCache` & `tenantguard` & `piimask`**: Use `ginmw.EdgeCache` / `EdgeCacheWithConfig` for CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`) with non-destructive `Vary` merging and `no-store` clamping; enforce cross-tenant membership on `net/http` routes with `tenantguard.RequireTenant` (fail-closed `400`/`403`); mask person names/identifiers, salt-hash client IPs, and scrub OTPs/Bearer tokens/API keys using `piimask.MaskPersonName`, `piimask.MaskIdentifier`, `piimask.HashClientIP`, and `piimask.ScrubOTPsAndSecrets`.
+- **`ginmw.EdgeCache`, `tenantguard`, `cryptoutil`, & `piimask`**: Use `ginmw.EdgeCache` / `EdgeCacheWithConfig` for CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`) with non-destructive `Vary` merging and `no-store` clamping; enforce cross-tenant membership on `net/http` (`tenantguard.RequireTenant` with `MembershipResolver` or `MembershipChecker`) and Gin (`ginmw.RequireTenant` with `WithMembershipResolver` / `WithMembershipChecker` / `WithPrincipalExtractor`, verifying switched tenants fail-closed with `403`); encrypt sensitive columns with `cryptoutil.NewKeyring` + `cryptoutil.NewFieldCipher` (`v1:<kid>:<base64>` AEAD bound to AAD); scrub nested log payloads with `piimask.ScrubMap` and `piimask.ScrubOTPsAndSecrets`.
+- **Canonical SLI RED Metrics (`ginmw.NewMetricsTracker`)**: Configure `ginmw.NewMetricsTracker(ginmw.WithServiceName("svc"))` to expose `http_requests_total{service=...,status="..."}` and `http_request_duration_seconds_bucket` histograms alongside legacy aggregate counters.
 
 ---
 
@@ -105,6 +107,7 @@ flowchart LR
 
 - Permanent 4xx errors are wrapped with `retry.MarkPermanent(err)` so retries abort immediately without tripping retry budgets.
 - `circuitbreaker` trips on consecutive or ratio failures, transitions `Closed` -> `Open` -> `HalfOpen`, and probes recovery safely.
+- Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned dial/TLS/header/idle timeouts and higher per-host pooling (`MaxIdleConnsPerHost: 20`).
 
 ---
 

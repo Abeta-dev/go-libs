@@ -290,6 +290,30 @@ func TestMiddleware_BypassAndEdgeCases(t *testing.T) {
 		if recHead.Header().Get("Vary") != "Accept-Encoding" {
 			t.Fatalf("expected Vary on HEAD")
 		}
+
+		// Connection: keep-alive, Upgrade (WebSocket) skipped before wrapping
+		hLarge := compress.Middleware(compress.Config{MinSize: 16})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(strings.Repeat("ws-payload-", 10)))
+		}))
+		reqWS := httptest.NewRequest(http.MethodGet, "/ws", nil)
+		reqWS.Header.Set("Accept-Encoding", "br, gzip")
+		reqWS.Header.Set("Connection", "keep-alive, Upgrade")
+		recWS := httptest.NewRecorder()
+		hLarge.ServeHTTP(recWS, reqWS)
+		if recWS.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("expected Connection: Upgrade to skip compression, got %q", recWS.Header().Get("Content-Encoding"))
+		}
+
+		// Accept: text/event-stream skipped before wrapping
+		reqSSEAccept := httptest.NewRequest(http.MethodGet, "/events", nil)
+		reqSSEAccept.Header.Set("Accept-Encoding", "br, gzip")
+		reqSSEAccept.Header.Set("Accept", "text/event-stream; charset=utf-8, */*")
+		recSSEAccept := httptest.NewRecorder()
+		hLarge.ServeHTTP(recSSEAccept, reqSSEAccept)
+		if recSSEAccept.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("expected Accept: text/event-stream to skip compression, got %q", recSSEAccept.Header().Get("Content-Encoding"))
+		}
 	})
 }
 

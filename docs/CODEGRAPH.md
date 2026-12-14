@@ -1,16 +1,16 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.8.1)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.9.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.8.1`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.9.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.8.1`) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.9.0`) |
 | **Indexed Go Packages** | `46` (`33` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `832` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `903` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -25,26 +25,26 @@ This deterministic AST index maps every production package, internal/external de
 | `circuitbreaker` | 1 | 2 | `clock`, `metrics` | _stdlib only_ | 23 |
 | `clock` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 37 |
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 22 |
-| `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 8 |
+| `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 32 |
 | `db` | 2 | 1 | `ratelimit` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn`, `github.com/jackc/pgx/v5/pgxpool` | 24 |
 | `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `etag` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `fsm` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
-| `ginmw` | 4 | 0 | `compress`, `etag`, `httputil`, `idempotency`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 82 |
+| `ginmw` | 4 | 0 | `compress`, `etag`, `httputil`, `idempotency`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 94 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 13 |
 | `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
-| `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 21 |
-| `httpmw` | 2 | 0 | `bodylimit`, `compress`, `etag`, `httputil`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | _stdlib only_ | 44 |
-| `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 12 |
+| `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 23 |
+| `httpmw` | 2 | 0 | `bodylimit`, `compress`, `etag`, `httputil`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse` | _stdlib only_ | 47 |
+| `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `idempotency` | 3 | 1 | `db` | `github.com/jackc/pgx/v5` | 43 |
 | `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
-| `logger` | 1 | 2 | `clock` | _stdlib only_ | 39 |
+| `logger` | 1 | 2 | `clock` | _stdlib only_ | 45 |
 | `loopbackguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 26 |
 | `maputil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 2 |
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
-| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 4 |
+| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 38 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `rbaccontext` | 1 | 2 | `rbac` | _stdlib only_ | 5 |
@@ -58,9 +58,9 @@ This deterministic AST index maps every production package, internal/external de
 | `sqlite` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 46 |
 | `sse` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `stringutil` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 11 |
-| `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 18 |
-| `tenantguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
-| `timeutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 10 |
+| `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 20 |
+| `tenantguard` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 12 |
+| `timeutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `uuidutil` | 0 | 0 | _none (pure leaf)_ | `github.com/google/uuid` | 11 |
 | `validation` | 0 | 0 | _none (pure leaf)_ | `github.com/go-playground/validator/v10` | 2 |
 | `workerpool` | 1 | 0 | `metrics` | _stdlib only_ | 15 |
@@ -86,6 +86,7 @@ This deterministic AST index maps every production package, internal/external de
 - **`rbac`** — imported by `1` internal packages
 - **`retry`** — imported by `1` internal packages
 - **`stringutil`** — imported by `1` internal packages
+- **`tenantguard`** — imported by `1` internal packages
 
 ## 3. Exported Symbol Coordinates (`file:line`)
 
@@ -126,13 +127,14 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 ### `compress` (22 symbols)
 
 - **Types / Interfaces / Structs**: `Config` (`compress/compress.go:36`), `FileServerOption` (`compress/fileserver.go:37`)
-- **Functions / Methods**: `DefaultConfig` (`compress/compress.go:68`), `Negotiate` (`compress/compress.go:114`), `Middleware` (`compress/compress.go:187`), `*compressResponseWriter.WriteHeader` (`compress/compress.go:332`), `*compressResponseWriter.Write` (`compress/compress.go:342`), `*compressResponseWriter.Flush` (`compress/compress.go:360`), `*compressResponseWriter.Unwrap` (`compress/compress.go:372`), `WithSPAFallback` (`compress/fileserver.go:42`), `WithFallbackExcludePrefixes` (`compress/fileserver.go:50`), `WithCSRFMetaToken` (`compress/fileserver.go:63`), `WithCSRFMetaTokenProvider` (`compress/fileserver.go:71`), `WithCSRFMetaName` (`compress/fileserver.go:79`), `WithImmutableCacheControl` (`compress/fileserver.go:89`), `WithHTMLCacheControl` (`compress/fileserver.go:97`), `WithPathPrefix` (`compress/fileserver.go:106`), `PrecompressedFileServer` (`compress/fileserver.go:116`), `PrecompressedFS` (`compress/fileserver.go:122`)
+- **Functions / Methods**: `DefaultConfig` (`compress/compress.go:68`), `Negotiate` (`compress/compress.go:114`), `Middleware` (`compress/compress.go:187`), `*compressResponseWriter.WriteHeader` (`compress/compress.go:354`), `*compressResponseWriter.Write` (`compress/compress.go:364`), `*compressResponseWriter.Flush` (`compress/compress.go:382`), `*compressResponseWriter.Unwrap` (`compress/compress.go:394`), `WithSPAFallback` (`compress/fileserver.go:42`), `WithFallbackExcludePrefixes` (`compress/fileserver.go:50`), `WithCSRFMetaToken` (`compress/fileserver.go:63`), `WithCSRFMetaTokenProvider` (`compress/fileserver.go:71`), `WithCSRFMetaName` (`compress/fileserver.go:79`), `WithImmutableCacheControl` (`compress/fileserver.go:89`), `WithHTMLCacheControl` (`compress/fileserver.go:97`), `WithPathPrefix` (`compress/fileserver.go:106`), `PrecompressedFileServer` (`compress/fileserver.go:116`), `PrecompressedFS` (`compress/fileserver.go:122`)
 - **Constants / Vars**: `EncodingBrotli` (`compress/compress.go:25`), `EncodingGzip` (`compress/compress.go:26`), `EncodingIdentity` (`compress/compress.go:27`)
 
-### `cryptoutil` (8 symbols)
+### `cryptoutil` (32 symbols)
 
-- **Functions / Methods**: `GenerateTempPassword` (`cryptoutil/cryptoutil.go:49`), `HashPassword` (`cryptoutil/cryptoutil.go:60`), `ComparePassword` (`cryptoutil/cryptoutil.go:71`), `IsCorrectPassword` (`cryptoutil/cryptoutil.go:83`)
-- **Constants / Vars**: `DefaultPasswordLength` (`cryptoutil/cryptoutil.go:22`), `BcryptCost` (`cryptoutil/cryptoutil.go:26`), `ErrPasswordTooShort` (`cryptoutil/cryptoutil.go:39`), `ErrInvalidHash` (`cryptoutil/cryptoutil.go:41`)
+- **Types / Interfaces / Structs**: `Keyring` (`cryptoutil/aead.go:56`), `FieldCipher` (`cryptoutil/aead.go:149`)
+- **Functions / Methods**: `NewKeyring` (`cryptoutil/aead.go:68`), `*Keyring.PrimaryKID` (`cryptoutil/aead.go:100`), `*Keyring.Key` (`cryptoutil/aead.go:108`), `*Keyring.HasKey` (`cryptoutil/aead.go:122`), `DeriveKeyHKDF` (`cryptoutil/aead.go:133`), `NewFieldCipher` (`cryptoutil/aead.go:157`), `*FieldCipher.Seal` (`cryptoutil/aead.go:190`), `*FieldCipher.Open` (`cryptoutil/aead.go:216`), `*FieldCipher.NeedsRotation` (`cryptoutil/aead.go:250`), `GenerateTempPassword` (`cryptoutil/cryptoutil.go:49`), `HashPassword` (`cryptoutil/cryptoutil.go:60`), `ComparePassword` (`cryptoutil/cryptoutil.go:71`), `IsCorrectPassword` (`cryptoutil/cryptoutil.go:83`), `ConstantTimeEqual` (`cryptoutil/hmac.go:15`), `SignHMACSHA256Hex` (`cryptoutil/hmac.go:21`), `VerifyHMACSHA256Hex` (`cryptoutil/hmac.go:30`)
+- **Constants / Vars**: `AES256KeySize` (`cryptoutil/aead.go:19`), `ErrEmptyKeyring` (`cryptoutil/aead.go:27`), `ErrInvalidKeyID` (`cryptoutil/aead.go:29`), `ErrPrimaryKeyNotFound` (`cryptoutil/aead.go:31`), `ErrInvalidKeyLength` (`cryptoutil/aead.go:33`), `ErrEmptyIKM` (`cryptoutil/aead.go:35`), `ErrNilKeyring` (`cryptoutil/aead.go:37`), `ErrMalformedCiphertext` (`cryptoutil/aead.go:39`), `ErrUnknownKeyID` (`cryptoutil/aead.go:41`), `ErrDecryptFailed` (`cryptoutil/aead.go:43`), `DefaultPasswordLength` (`cryptoutil/cryptoutil.go:22`), `BcryptCost` (`cryptoutil/cryptoutil.go:26`), `ErrPasswordTooShort` (`cryptoutil/cryptoutil.go:39`), `ErrInvalidHash` (`cryptoutil/cryptoutil.go:41`)
 
 ### `db` (24 symbols)
 
@@ -160,11 +162,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Transition` (`fsm/fsm.go:10`), `Config` (`fsm/fsm.go:17`), `Machine` (`fsm/fsm.go:23`)
 - **Functions / Methods**: `NewMachine` (`fsm/fsm.go:33`), `*Machine.CanTransition` (`fsm/fsm.go:51`), `*Machine.ValidateTransition` (`fsm/fsm.go:57`)
 
-### `ginmw` (82 symbols)
+### `ginmw` (94 symbols)
 
-- **Types / Interfaces / Structs**: `EdgeCacheConfig` (`ginmw/edgecache.go:15`), `ErrorHandlerOption` (`ginmw/error_handler.go:16`), `Claims` (`ginmw/jwt.go:18`), `AuthOption` (`ginmw/jwt.go:96`), `LoggerOption` (`ginmw/logger.go:15`), `PermissionProvider` (`ginmw/rbac.go:19`), `RecoveryOption` (`ginmw/recovery.go:19`), `MetricsTracker` (`ginmw/red_metrics.go:18`), `Envelope` (`ginmw/response.go:12`), `Response` (`ginmw/response.go:19`), `APIError` (`ginmw/response.go:22`), `TenantOption` (`ginmw/tenant.go:28`)
-- **Functions / Methods**: `LimitBodyDefault` (`ginmw/bodylimit.go:18`), `LimitBodyAuth` (`ginmw/bodylimit.go:28`), `*ginCompressWriter.Write` (`ginmw/compress.go:18`), `*ginCompressWriter.WriteString` (`ginmw/compress.go:22`), `*ginCompressWriter.WriteHeader` (`ginmw/compress.go:26`), `*ginCompressWriter.Flush` (`ginmw/compress.go:31`), `*ginCompressWriter.Unwrap` (`ginmw/compress.go:37`), `Compress` (`ginmw/compress.go:43`), `PrecompressedFileServer` (`ginmw/compress.go:69`), `PrecompressedFS` (`ginmw/compress.go:75`), `CORS` (`ginmw/cors.go:31`), `EdgeCache` (`ginmw/edgecache.go:38`), `EdgeCacheWithConfig` (`ginmw/edgecache.go:49`), `WithErrorHandlerLogger` (`ginmw/error_handler.go:23`), `ErrorHandler` (`ginmw/error_handler.go:33`), `*ginETagWriter.Write` (`ginmw/etag.go:17`), `*ginETagWriter.WriteString` (`ginmw/etag.go:21`), `*ginETagWriter.WriteHeader` (`ginmw/etag.go:25`), `*ginETagWriter.Flush` (`ginmw/etag.go:30`), `*ginETagWriter.Unwrap` (`ginmw/etag.go:36`), `ETag` (`ginmw/etag.go:43`), `WriteVersionedJSON` (`ginmw/etag.go:64`), `*responseBuffer.Write` (`ginmw/idempotency.go:23`), `*responseBuffer.WriteString` (`ginmw/idempotency.go:29`), `Idempotency` (`ginmw/idempotency.go:36`), `*Claims.PrimaryRole` (`ginmw/jwt.go:30`), `*Claims.HasRole` (`ginmw/jwt.go:38`), `SetJWTSecret` (`ginmw/jwt.go:65`), `GenerateToken` (`ginmw/jwt.go:78`), `WithAllowQueryToken` (`ginmw/jwt.go:100`), `AuthMiddleware` (`ginmw/jwt.go:108`), `GetClaims` (`ginmw/jwt.go:143`), `WithLogger` (`ginmw/logger.go:22`), `Logger` (`ginmw/logger.go:30`), `LoopbackGuard` (`ginmw/loopbackguard.go:14`), `NewLoopbackGuard` (`ginmw/loopbackguard.go:37`), `GlobalRateLimit` (`ginmw/ratelimit.go:15`), `AuthRateLimit` (`ginmw/ratelimit.go:20`), `RateLimitWithLimiter` (`ginmw/ratelimit.go:42`), `RBAC` (`ginmw/rbac.go:26`), `RequirePermission` (`ginmw/rbac.go:56`), `RequireAnyPermission` (`ginmw/rbac.go:67`), `RequireRole` (`ginmw/rbac.go:79`), `AdminOnly` (`ginmw/rbac.go:99`), `WithRecoveryLogger` (`ginmw/recovery.go:26`), `Recovery` (`ginmw/recovery.go:35`), `REDMetrics` (`ginmw/red_metrics.go:32`), `MetricsEndpoint` (`ginmw/red_metrics.go:66`), `RequestID` (`ginmw/requestid.go:15`), `GetRequestID` (`ginmw/requestid.go:33`), `RespondSuccess` (`ginmw/response.go:29`), `RespondCreated` (`ginmw/response.go:37`), `RespondError` (`ginmw/response.go:45`), `RespondErrorWithDetail` (`ginmw/response.go:56`), `SecurityHeaders` (`ginmw/security.go:14`), `SecurityHeadersWithOptions` (`ginmw/security.go:25`), `SSE` (`ginmw/sse.go:14`), `RouteLabel` (`ginmw/telemetry.go:20`), `Telemetry` (`ginmw/telemetry.go:34`), `WithTenantContextKey` (`ginmw/tenant.go:31`), `WithTenantHeader` (`ginmw/tenant.go:38`), `WithTenantQuery` (`ginmw/tenant.go:45`), `WithBypassRoles` (`ginmw/tenant.go:53`), `RequireTenant` (`ginmw/tenant.go:70`), `ExtractTenantID` (`ginmw/tenant.go:114`)
-- **Constants / Vars**: `DefaultMetrics` (`ginmw/red_metrics.go:29`), `RequestIDHeader` (`ginmw/requestid.go:38`), `DefaultTenantContextKey` (`ginmw/tenant.go:14`), `DefaultTenantHeader` (`ginmw/tenant.go:15`), `DefaultTenantQuery` (`ginmw/tenant.go:16`)
+- **Types / Interfaces / Structs**: `EdgeCacheConfig` (`ginmw/edgecache.go:15`), `ErrorHandlerOption` (`ginmw/error_handler.go:16`), `Claims` (`ginmw/jwt.go:18`), `AuthOption` (`ginmw/jwt.go:96`), `LoggerOption` (`ginmw/logger.go:15`), `PermissionProvider` (`ginmw/rbac.go:19`), `RecoveryOption` (`ginmw/recovery.go:19`), `MetricsOption` (`ginmw/red_metrics.go:26`), `MetricsTracker` (`ginmw/red_metrics.go:40`), `Envelope` (`ginmw/response.go:12`), `Response` (`ginmw/response.go:19`), `APIError` (`ginmw/response.go:22`), `TenantOption` (`ginmw/tenant.go:33`), `TimeoutOption` (`ginmw/timeout.go:18`)
+- **Functions / Methods**: `LimitBodyDefault` (`ginmw/bodylimit.go:18`), `LimitBodyAuth` (`ginmw/bodylimit.go:28`), `*ginCompressWriter.Write` (`ginmw/compress.go:18`), `*ginCompressWriter.WriteString` (`ginmw/compress.go:22`), `*ginCompressWriter.WriteHeader` (`ginmw/compress.go:26`), `*ginCompressWriter.Flush` (`ginmw/compress.go:31`), `*ginCompressWriter.Unwrap` (`ginmw/compress.go:37`), `Compress` (`ginmw/compress.go:43`), `PrecompressedFileServer` (`ginmw/compress.go:69`), `PrecompressedFS` (`ginmw/compress.go:75`), `CORS` (`ginmw/cors.go:41`), `CORSWithConfig` (`ginmw/cors.go:54`), `EdgeCache` (`ginmw/edgecache.go:38`), `EdgeCacheWithConfig` (`ginmw/edgecache.go:49`), `WithErrorHandlerLogger` (`ginmw/error_handler.go:23`), `ErrorHandler` (`ginmw/error_handler.go:33`), `*ginETagWriter.Write` (`ginmw/etag.go:17`), `*ginETagWriter.WriteString` (`ginmw/etag.go:21`), `*ginETagWriter.WriteHeader` (`ginmw/etag.go:25`), `*ginETagWriter.Flush` (`ginmw/etag.go:30`), `*ginETagWriter.Unwrap` (`ginmw/etag.go:36`), `ETag` (`ginmw/etag.go:43`), `WriteVersionedJSON` (`ginmw/etag.go:64`), `*responseBuffer.Write` (`ginmw/idempotency.go:23`), `*responseBuffer.WriteString` (`ginmw/idempotency.go:29`), `Idempotency` (`ginmw/idempotency.go:36`), `*Claims.PrimaryRole` (`ginmw/jwt.go:30`), `*Claims.HasRole` (`ginmw/jwt.go:38`), `SetJWTSecret` (`ginmw/jwt.go:65`), `GenerateToken` (`ginmw/jwt.go:78`), `WithAllowQueryToken` (`ginmw/jwt.go:100`), `AuthMiddleware` (`ginmw/jwt.go:108`), `GetClaims` (`ginmw/jwt.go:143`), `WithLogger` (`ginmw/logger.go:24`), `WithMinStatus` (`ginmw/logger.go:33`), `WithSlowThreshold` (`ginmw/logger.go:42`), `Logger` (`ginmw/logger.go:63`), `LoopbackGuard` (`ginmw/loopbackguard.go:14`), `NewLoopbackGuard` (`ginmw/loopbackguard.go:37`), `GlobalRateLimit` (`ginmw/ratelimit.go:15`), `AuthRateLimit` (`ginmw/ratelimit.go:20`), `RateLimitWithLimiter` (`ginmw/ratelimit.go:42`), `RBAC` (`ginmw/rbac.go:26`), `RequirePermission` (`ginmw/rbac.go:56`), `RequireAnyPermission` (`ginmw/rbac.go:67`), `RequireRole` (`ginmw/rbac.go:79`), `AdminOnly` (`ginmw/rbac.go:99`), `WithRecoveryLogger` (`ginmw/recovery.go:26`), `Recovery` (`ginmw/recovery.go:35`), `WithServiceName` (`ginmw/red_metrics.go:30`), `NewMetricsTracker` (`ginmw/red_metrics.go:56`), `REDMetrics` (`ginmw/red_metrics.go:99`), `MetricsEndpoint` (`ginmw/red_metrics.go:136`), `RequestID` (`ginmw/requestid.go:15`), `GetRequestID` (`ginmw/requestid.go:33`), `RespondSuccess` (`ginmw/response.go:29`), `RespondCreated` (`ginmw/response.go:37`), `RespondError` (`ginmw/response.go:45`), `RespondErrorWithDetail` (`ginmw/response.go:56`), `SecurityHeaders` (`ginmw/security.go:14`), `SecurityHeadersWithOptions` (`ginmw/security.go:25`), `SSE` (`ginmw/sse.go:14`), `RouteLabel` (`ginmw/telemetry.go:20`), `Telemetry` (`ginmw/telemetry.go:34`), `WithTenantContextKey` (`ginmw/tenant.go:36`), `WithTenantHeader` (`ginmw/tenant.go:43`), `WithTenantQuery` (`ginmw/tenant.go:50`), `WithBypassRoles` (`ginmw/tenant.go:58`), `WithMembershipChecker` (`ginmw/tenant.go:68`), `WithMembershipResolver` (`ginmw/tenant.go:77`), `WithPrincipalExtractor` (`ginmw/tenant.go:86`), `RequireTenant` (`ginmw/tenant.go:107`), `ExtractTenantID` (`ginmw/tenant.go:244`), `WithTimeoutExemptPaths` (`ginmw/timeout.go:23`), `Timeout` (`ginmw/timeout.go:51`)
+- **Constants / Vars**: `DefaultMetrics` (`ginmw/red_metrics.go:96`), `RequestIDHeader` (`ginmw/requestid.go:38`), `DefaultTenantContextKey` (`ginmw/tenant.go:16`), `DefaultTenantHeader` (`ginmw/tenant.go:17`), `DefaultTenantQuery` (`ginmw/tenant.go:18`)
 
 ### `health` (13 symbols)
 
@@ -177,22 +179,23 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:50`), `VerifySignature` (`hmacauth/hmacauth.go:70`), `NewNonceStore` (`hmacauth/hmacauth.go:102`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:120`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:163`), `NewMiddleware` (`hmacauth/hmacauth.go:203`)
 - **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:26`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:28`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:30`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:32`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:34`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:36`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:38`), `ErrMissingSecret` (`hmacauth/hmacauth.go:42`)
 
-### `httpclient` (21 symbols)
+### `httpclient` (23 symbols)
 
 - **Types / Interfaces / Structs**: `RateLimiter` (`httpclient/options.go:17`), `Metrics` (`httpclient/options.go:22`), `Option` (`httpclient/options.go:43`)
-- **Functions / Methods**: `New` (`httpclient/client.go:13`), `NewRoundTripper` (`httpclient/client.go:20`), `WithTransport` (`httpclient/options.go:46`), `WithCircuitBreaker` (`httpclient/options.go:55`), `WithRetry` (`httpclient/options.go:62`), `WithRateLimiter` (`httpclient/options.go:69`), `WithRateLimiterKey` (`httpclient/options.go:79`), `WithRateLimiterFunc` (`httpclient/options.go:87`), `WithPerAttemptTimeout` (`httpclient/options.go:94`), `WithTotalTimeout` (`httpclient/options.go:101`), `WithMetrics` (`httpclient/options.go:108`), `WithTelemetry` (`httpclient/options.go:115`), `WithClock` (`httpclient/options.go:122`), `*cancelOnCloseReadCloser.Close` (`httpclient/roundtripper.go:35`), `*resilientTransport.RoundTrip` (`httpclient/roundtripper.go:59`)
+- **Functions / Methods**: `DefaultTransport` (`httpclient/client.go:19`), `New` (`httpclient/client.go:43`), `NewInstrumented` (`httpclient/client.go:53`), `NewRoundTripper` (`httpclient/client.go:67`), `WithTransport` (`httpclient/options.go:46`), `WithCircuitBreaker` (`httpclient/options.go:55`), `WithRetry` (`httpclient/options.go:62`), `WithRateLimiter` (`httpclient/options.go:69`), `WithRateLimiterKey` (`httpclient/options.go:79`), `WithRateLimiterFunc` (`httpclient/options.go:87`), `WithPerAttemptTimeout` (`httpclient/options.go:94`), `WithTotalTimeout` (`httpclient/options.go:101`), `WithMetrics` (`httpclient/options.go:108`), `WithTelemetry` (`httpclient/options.go:115`), `WithClock` (`httpclient/options.go:122`), `*cancelOnCloseReadCloser.Close` (`httpclient/roundtripper.go:35`), `*resilientTransport.RoundTrip` (`httpclient/roundtripper.go:59`)
 - **Constants / Vars**: `ErrRateLimited` (`httpclient/errors.go:9`), `ErrAttemptTimeout` (`httpclient/errors.go:12`), `DefaultMaxRetryBodySize` (`httpclient/roundtripper.go:23`)
 
-### `httpmw` (44 symbols)
+### `httpmw` (47 symbols)
 
-- **Types / Interfaces / Structs**: `Middleware` (`httpmw/httpmw.go:24`), `RecoveryOption` (`httpmw/observability.go:74`), `LoggerOption` (`httpmw/observability.go:130`), `MetricsTracker` (`httpmw/observability.go:191`), `TenantOption` (`httpmw/observability.go:287`)
-- **Functions / Methods**: `Chain` (`httpmw/httpmw.go:29`), `Use` (`httpmw/httpmw.go:41`), `RequestID` (`httpmw/httpmw.go:48`), `LimitBody` (`httpmw/httpmw.go:53`), `LimitBodyDefault` (`httpmw/httpmw.go:58`), `LimitBodyAuth` (`httpmw/httpmw.go:63`), `Compress` (`httpmw/httpmw.go:69`), `PrecompressedFileServer` (`httpmw/httpmw.go:75`), `PrecompressedFS` (`httpmw/httpmw.go:81`), `ETag` (`httpmw/httpmw.go:87`), `SecurityHeaders` (`httpmw/httpmw.go:92`), `LoopbackGuard` (`httpmw/httpmw.go:98`), `CORS` (`httpmw/httpmw.go:106`), `CORSWithConfig` (`httpmw/httpmw.go:111`), `RateLimit` (`httpmw/httpmw.go:116`), `GlobalRateLimit` (`httpmw/httpmw.go:121`), `AuthRateLimit` (`httpmw/httpmw.go:126`), `SSE` (`httpmw/httpmw.go:131`), `RequirePermission` (`httpmw/httpmw.go:136`), `RequireAnyPermission` (`httpmw/httpmw.go:150`), `*statusResponseWriter.WriteHeader` (`httpmw/observability.go:40`), `*statusResponseWriter.Write` (`httpmw/observability.go:48`), `*statusResponseWriter.Flush` (`httpmw/observability.go:57`), `*statusResponseWriter.Unwrap` (`httpmw/observability.go:63`), `WithRecoveryLogger` (`httpmw/observability.go:77`), `Recovery` (`httpmw/observability.go:88`), `WithLogger` (`httpmw/observability.go:133`), `WithTrustedProxies` (`httpmw/observability.go:140`), `Logger` (`httpmw/observability.go:149`), `REDMetrics` (`httpmw/observability.go:205`), `MetricsEndpoint` (`httpmw/observability.go:240`), `WithTenantHeader` (`httpmw/observability.go:290`), `WithTenantQuery` (`httpmw/observability.go:299`), `WithTenantContext` (`httpmw/observability.go:308`), `TenantIDFromContext` (`httpmw/observability.go:313`), `RequireTenant` (`httpmw/observability.go:321`)
+- **Types / Interfaces / Structs**: `Middleware` (`httpmw/httpmw.go:24`), `RecoveryOption` (`httpmw/observability.go:74`), `LoggerOption` (`httpmw/observability.go:130`), `MetricsTracker` (`httpmw/observability.go:191`), `TenantOption` (`httpmw/observability.go:287`), `TimeoutOption` (`httpmw/timeout.go:17`)
+- **Functions / Methods**: `Chain` (`httpmw/httpmw.go:29`), `Use` (`httpmw/httpmw.go:41`), `RequestID` (`httpmw/httpmw.go:48`), `LimitBody` (`httpmw/httpmw.go:53`), `LimitBodyDefault` (`httpmw/httpmw.go:58`), `LimitBodyAuth` (`httpmw/httpmw.go:63`), `Compress` (`httpmw/httpmw.go:69`), `PrecompressedFileServer` (`httpmw/httpmw.go:75`), `PrecompressedFS` (`httpmw/httpmw.go:81`), `ETag` (`httpmw/httpmw.go:87`), `SecurityHeaders` (`httpmw/httpmw.go:92`), `LoopbackGuard` (`httpmw/httpmw.go:98`), `CORS` (`httpmw/httpmw.go:106`), `CORSWithConfig` (`httpmw/httpmw.go:111`), `RateLimit` (`httpmw/httpmw.go:116`), `GlobalRateLimit` (`httpmw/httpmw.go:121`), `AuthRateLimit` (`httpmw/httpmw.go:126`), `SSE` (`httpmw/httpmw.go:131`), `RequirePermission` (`httpmw/httpmw.go:136`), `RequireAnyPermission` (`httpmw/httpmw.go:150`), `*statusResponseWriter.WriteHeader` (`httpmw/observability.go:40`), `*statusResponseWriter.Write` (`httpmw/observability.go:48`), `*statusResponseWriter.Flush` (`httpmw/observability.go:57`), `*statusResponseWriter.Unwrap` (`httpmw/observability.go:63`), `WithRecoveryLogger` (`httpmw/observability.go:77`), `Recovery` (`httpmw/observability.go:88`), `WithLogger` (`httpmw/observability.go:133`), `WithTrustedProxies` (`httpmw/observability.go:140`), `Logger` (`httpmw/observability.go:149`), `REDMetrics` (`httpmw/observability.go:205`), `MetricsEndpoint` (`httpmw/observability.go:240`), `WithTenantHeader` (`httpmw/observability.go:290`), `WithTenantQuery` (`httpmw/observability.go:299`), `WithTenantContext` (`httpmw/observability.go:308`), `TenantIDFromContext` (`httpmw/observability.go:313`), `RequireTenant` (`httpmw/observability.go:321`), `WithTimeoutExemptPaths` (`httpmw/timeout.go:22`), `Timeout` (`httpmw/timeout.go:50`)
 - **Constants / Vars**: `DefaultTenantHeader` (`httpmw/observability.go:25`), `DefaultTenantQuery` (`httpmw/observability.go:26`), `DefaultMetrics` (`httpmw/observability.go:202`)
 
-### `httputil` (12 symbols)
+### `httputil` (25 symbols)
 
-- **Types / Interfaces / Structs**: `CORSConfig` (`httputil/cors.go:11`), `APIError` (`httputil/response.go:15`), `ErrResponse` (`httputil/response.go:23`)
-- **Functions / Methods**: `DefaultCORSConfig` (`httputil/cors.go:20`), `CORS` (`httputil/cors.go:54`), `WriteJSON` (`httputil/response.go:30`), `OK` (`httputil/response.go:40`), `Created` (`httputil/response.go:45`), `NoContent` (`httputil/response.go:50`), `Error` (`httputil/response.go:55`), `ErrorFromDomain` (`httputil/response.go:62`), `ValidationError` (`httputil/response.go:75`)
+- **Types / Interfaces / Structs**: `CORSConfig` (`httputil/cors.go:14`), `APIError` (`httputil/response.go:15`), `ErrResponse` (`httputil/response.go:23`), `URLOptions` (`httputil/url.go:30`)
+- **Functions / Methods**: `DefaultCORSConfig` (`httputil/cors.go:25`), `HTTPSPreviewOriginPattern` (`httputil/cors.go:39`), `MatchCORSOrigin` (`httputil/cors.go:61`), `CORS` (`httputil/cors.go:145`), `SanitizeFilename` (`httputil/filename.go:19`), `FormatContentDisposition` (`httputil/filename.go:64`), `WriteJSON` (`httputil/response.go:30`), `OK` (`httputil/response.go:40`), `Created` (`httputil/response.go:45`), `NoContent` (`httputil/response.go:50`), `Error` (`httputil/response.go:55`), `ErrorFromDomain` (`httputil/response.go:62`), `ValidationError` (`httputil/response.go:75`), `ValidateSafeURL` (`httputil/url.go:43`), `IsSafeHTTPURL` (`httputil/url.go:95`), `IsSafeHTTPSURL` (`httputil/url.go:102`)
+- **Constants / Vars**: `DefaultMaxURLLength` (`httputil/url.go:14`), `ErrInvalidURL` (`httputil/url.go:20`), `ErrURLTooLong` (`httputil/url.go:22`), `ErrDisallowedURLScheme` (`httputil/url.go:24`), `ErrURLUserInfoDisallowed` (`httputil/url.go:26`)
 
 ### `idempotency` (43 symbols)
 
@@ -206,11 +209,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `NewResolver` (`jwks/jwks.go:51`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:60`), `GetECPublicKey` (`jwks/jwks.go:171`)
 - **Constants / Vars**: `DefaultResolver` (`jwks/jwks.go:46`)
 
-### `logger` (39 symbols)
+### `logger` (45 symbols)
 
-- **Types / Interfaces / Structs**: `MiddlewareOptions` (`logger/middleware.go:16`), `MiddlewareOption` (`logger/middleware.go:23`), `RedactOption` (`logger/redactor.go:16`), `RedactingHandler` (`logger/redactor.go:69`), `Sampler` (`logger/sampler.go:15`), `SamplingOption` (`logger/sampler.go:20`), `SamplingHandler` (`logger/sampler.go:111`)
-- **Functions / Methods**: `Default` (`logger/logger.go:24`), `WithContext` (`logger/logger.go:47`), `FromContext` (`logger/logger.go:56`), `WithField` (`logger/logger.go:66`), `WithFields` (`logger/logger.go:72`), `WithLogger` (`logger/middleware.go:26`), `WithRequestIDHeader` (`logger/middleware.go:35`), `WithExtraAttributes` (`logger/middleware.go:44`), `*statusRecorder.WriteHeader` (`logger/middleware.go:56`), `*statusRecorder.Write` (`logger/middleware.go:61`), `Middleware` (`logger/middleware.go:106`), `WithRedactedKeys` (`logger/redactor.go:25`), `WithRedactedPattern` (`logger/redactor.go:36`), `WithMask` (`logger/redactor.go:45`), `NewRedactingHandler` (`logger/redactor.go:77`), `*RedactingHandler.Enabled` (`logger/redactor.go:96`), `*RedactingHandler.Handle` (`logger/redactor.go:101`), `*RedactingHandler.WithAttrs` (`logger/redactor.go:118`), `*RedactingHandler.WithGroup` (`logger/redactor.go:132`), `WithSamplingClock` (`logger/sampler.go:30`), `WithBypassLevel` (`logger/sampler.go:38`), `WithSamplingKeyFunc` (`logger/sampler.go:45`), `WithSampler` (`logger/sampler.go:52`), `*tokenBucketSampler.Allow` (`logger/sampler.go:87`), `NewSamplingHandler` (`logger/sampler.go:121`), `*SamplingHandler.Enabled` (`logger/sampler.go:145`), `*SamplingHandler.Handle` (`logger/sampler.go:151`), `*SamplingHandler.WithAttrs` (`logger/sampler.go:162`), `*SamplingHandler.WithGroup` (`logger/sampler.go:172`)
-- **Constants / Vars**: `DefaultRequestIDHeader` (`logger/middleware.go:13`), `DefaultMask` (`logger/redactor.go:13`), `DefaultRedactedKeys` (`logger/redactor.go:54`)
+- **Types / Interfaces / Structs**: `MiddlewareOptions` (`logger/middleware.go:16`), `MiddlewareOption` (`logger/middleware.go:23`), `RedactOption` (`logger/redactor.go:16`), `RedactingHandler` (`logger/redactor.go:83`), `Sampler` (`logger/sampler.go:15`), `SamplingOption` (`logger/sampler.go:20`), `SamplingHandler` (`logger/sampler.go:111`)
+- **Functions / Methods**: `Default` (`logger/logger.go:24`), `WithContext` (`logger/logger.go:47`), `FromContext` (`logger/logger.go:56`), `WithField` (`logger/logger.go:66`), `WithFields` (`logger/logger.go:72`), `WithLogger` (`logger/middleware.go:26`), `WithRequestIDHeader` (`logger/middleware.go:35`), `WithExtraAttributes` (`logger/middleware.go:44`), `*statusRecorder.WriteHeader` (`logger/middleware.go:56`), `*statusRecorder.Write` (`logger/middleware.go:61`), `Middleware` (`logger/middleware.go:106`), `WithRedactedKeys` (`logger/redactor.go:26`), `WithRedactedPattern` (`logger/redactor.go:37`), `WithValueScrubber` (`logger/redactor.go:49`), `WithMask` (`logger/redactor.go:58`), `NewRedactingHandler` (`logger/redactor.go:92`), `*RedactingHandler.Enabled` (`logger/redactor.go:112`), `*RedactingHandler.Handle` (`logger/redactor.go:129`), `*RedactingHandler.WithAttrs` (`logger/redactor.go:141`), `*RedactingHandler.WithGroup` (`logger/redactor.go:156`), `WithSamplingClock` (`logger/sampler.go:30`), `WithBypassLevel` (`logger/sampler.go:38`), `WithSamplingKeyFunc` (`logger/sampler.go:45`), `WithSampler` (`logger/sampler.go:52`), `*tokenBucketSampler.Allow` (`logger/sampler.go:87`), `NewSamplingHandler` (`logger/sampler.go:121`), `*SamplingHandler.Enabled` (`logger/sampler.go:145`), `*SamplingHandler.Handle` (`logger/sampler.go:151`), `*SamplingHandler.WithAttrs` (`logger/sampler.go:162`), `*SamplingHandler.WithGroup` (`logger/sampler.go:172`), `NewTraceContextHandler` (`logger/trace_context.go:20`), `*traceContextHandler.Enabled` (`logger/trace_context.go:30`), `*traceContextHandler.Handle` (`logger/trace_context.go:34`), `*traceContextHandler.WithAttrs` (`logger/trace_context.go:51`), `*traceContextHandler.WithGroup` (`logger/trace_context.go:58`)
+- **Constants / Vars**: `DefaultRequestIDHeader` (`logger/middleware.go:13`), `DefaultMask` (`logger/redactor.go:13`), `DefaultRedactedKeys` (`logger/redactor.go:67`)
 
 ### `loopbackguard` (26 symbols)
 
@@ -233,9 +236,9 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:18`), `NewCursorResponse` (`pagination/cursor.go:34`), `NewTypedCursorResponse` (`pagination/cursor.go:52`), `EncodeCursor` (`pagination/cursor.go:62`), `DecodeCursor` (`pagination/cursor.go:67`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
 - **Constants / Vars**: `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
 
-### `piimask` (4 symbols)
+### `piimask` (5 symbols)
 
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:37`), `MaskIdentifier` (`piimask/piimask.go:61`), `HashClientIP` (`piimask/piimask.go:75`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:92`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:53`), `MaskIdentifier` (`piimask/piimask.go:77`), `HashClientIP` (`piimask/piimask.go:91`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:108`), `ScrubMap` (`piimask/piimask.go:191`)
 
 ### `ratelimit` (38 symbols)
 
@@ -305,20 +308,20 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 - **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `ContainsAny` (`stringutil/stringutil.go:90`), `RandomStringFromReader` (`stringutil/stringutil.go:102`), `RandomStringFromCharset` (`stringutil/stringutil.go:118`), `RandomSecureString` (`stringutil/stringutil.go:124`), `RandomAlphanumeric` (`stringutil/stringutil.go:131`)
 
-### `telemetry` (18 symbols)
+### `telemetry` (20 symbols)
 
-- **Types / Interfaces / Structs**: `MiddlewareOptions` (`telemetry/middleware.go:17`), `MiddlewareOption` (`telemetry/middleware.go:22`), `Config` (`telemetry/telemetry.go:35`), `Option` (`telemetry/telemetry.go:43`), `TracerProvider` (`telemetry/telemetry.go:75`)
-- **Functions / Methods**: `WithPropagator` (`telemetry/middleware.go:25`), `*statusRecorder.WriteHeader` (`telemetry/middleware.go:38`), `Middleware` (`telemetry/middleware.go:46`), `InitProvider` (`telemetry/telemetry.go:26`), `WithServiceName` (`telemetry/telemetry.go:46`), `WithServiceVersion` (`telemetry/telemetry.go:53`), `WithEnvironment` (`telemetry/telemetry.go:60`), `WithSampleRate` (`telemetry/telemetry.go:67`), `*TracerProvider.Config` (`telemetry/telemetry.go:81`), `*TracerProvider.Tracer` (`telemetry/telemetry.go:89`), `*TracerProvider.Shutdown` (`telemetry/telemetry.go:97`), `NewTracerProvider` (`telemetry/telemetry.go:104`), `StartSpan` (`telemetry/telemetry.go:125`)
+- **Types / Interfaces / Structs**: `MiddlewareOptions` (`telemetry/middleware.go:17`), `MiddlewareOption` (`telemetry/middleware.go:22`), `Config` (`telemetry/telemetry.go:35`), `Option` (`telemetry/telemetry.go:45`), `TracerProvider` (`telemetry/telemetry.go:86`)
+- **Functions / Methods**: `WithPropagator` (`telemetry/middleware.go:25`), `*statusRecorder.WriteHeader` (`telemetry/middleware.go:38`), `Middleware` (`telemetry/middleware.go:46`), `InitProvider` (`telemetry/telemetry.go:26`), `WithServiceName` (`telemetry/telemetry.go:48`), `WithServiceVersion` (`telemetry/telemetry.go:55`), `WithEnvironment` (`telemetry/telemetry.go:62`), `WithSampleRate` (`telemetry/telemetry.go:69`), `WithTracerProvider` (`telemetry/telemetry.go:78`), `*TracerProvider.Config` (`telemetry/telemetry.go:92`), `*TracerProvider.Tracer` (`telemetry/telemetry.go:100`), `*TracerProvider.Shutdown` (`telemetry/telemetry.go:109`), `NewTracerProvider` (`telemetry/telemetry.go:121`), `StartSpan` (`telemetry/telemetry.go:148`), `TraceAndSpanID` (`telemetry/telemetry.go:156`)
 
-### `tenantguard` (6 symbols)
+### `tenantguard` (12 symbols)
 
-- **Types / Interfaces / Structs**: `MembershipChecker` (`tenantguard/tenantguard.go:22`), `Config` (`tenantguard/tenantguard.go:25`)
-- **Functions / Methods**: `WithTenantID` (`tenantguard/tenantguard.go:43`), `TenantIDFromContext` (`tenantguard/tenantguard.go:52`), `RequireTenant` (`tenantguard/tenantguard.go:67`)
+- **Types / Interfaces / Structs**: `Principal` (`tenantguard/tenantguard.go:24`), `MembershipChecker` (`tenantguard/tenantguard.go:32`), `MembershipResolver` (`tenantguard/tenantguard.go:36`), `MembershipResolverFunc` (`tenantguard/tenantguard.go:41`), `Config` (`tenantguard/tenantguard.go:53`)
+- **Functions / Methods**: `MembershipResolverFunc.HasMembership` (`tenantguard/tenantguard.go:45`), `WithTenantID` (`tenantguard/tenantguard.go:80`), `TenantIDFromContext` (`tenantguard/tenantguard.go:89`), `WithMembershipResolver` (`tenantguard/tenantguard.go:98`), `MembershipResolverFromContext` (`tenantguard/tenantguard.go:107`), `RequireTenant` (`tenantguard/tenantguard.go:123`)
 - **Constants / Vars**: `DefaultHeaderName` (`tenantguard/tenantguard.go:16`)
 
-### `timeutil` (10 symbols)
+### `timeutil` (12 symbols)
 
-- **Functions / Methods**: `ParseTime` (`timeutil/timeutil.go:38`), `NowIn` (`timeutil/timeutil.go:54`), `FormatIn` (`timeutil/timeutil.go:63`), `StartOfDay` (`timeutil/timeutil.go:74`), `EndOfDay` (`timeutil/timeutil.go:83`), `AddBusinessDays` (`timeutil/timeutil.go:165`), `BusinessDays` (`timeutil/timeutil.go:185`), `BusinessDaysBetween` (`timeutil/timeutil.go:192`)
+- **Functions / Methods**: `ParseTime` (`timeutil/timeutil.go:38`), `NowIn` (`timeutil/timeutil.go:54`), `FormatIn` (`timeutil/timeutil.go:63`), `StartOfDay` (`timeutil/timeutil.go:74`), `EndOfDay` (`timeutil/timeutil.go:83`), `DateOnly` (`timeutil/timeutil.go:93`), `ParseISODate` (`timeutil/timeutil.go:102`), `AddBusinessDays` (`timeutil/timeutil.go:187`), `BusinessDays` (`timeutil/timeutil.go:207`), `BusinessDaysBetween` (`timeutil/timeutil.go:214`)
 - **Constants / Vars**: `ErrInvalidTimeFormat` (`timeutil/timeutil.go:12`), `CommonLayouts` (`timeutil/timeutil.go:15`)
 
 ### `uuidutil` (11 symbols)
