@@ -17,6 +17,8 @@ func TestSanitizeFilename(t *testing.T) {
 	assert.Equal(t, "fileX-Bad: 1.txt", httputil.SanitizeFilename("file\r\nX-Bad: 1.txt", "fallback.txt"))
 	assert.Equal(t, "badnameevil=1.pdf", httputil.SanitizeFilename(`bad"name;evil=1'.pdf`, "fallback.pdf"))
 	assert.Equal(t, "clean.txt", httputil.SanitizeFilename("clean\x00\x7f.txt", "fallback.txt"))
+	assert.Equal(t, "invoice_fdp.exe", httputil.SanitizeFilename("invoice_\u202efdp.exe", "fallback.txt"))
+	assert.Equal(t, "report.pdf", httputil.SanitizeFilename("\ufeff\u0085\u2066report\u2028.pdf", "fallback.pdf"))
 	assert.Equal(t, "fallback.csv", httputil.SanitizeFilename("..../....", "fallback.csv"))
 	assert.Equal(t, "download", httputil.SanitizeFilename("", ""))
 	assert.Equal(t, "download", httputil.SanitizeFilename("   ", "///.."))
@@ -62,5 +64,12 @@ func TestFormatContentDisposition(t *testing.T) {
 	assert.Equal(t,
 		`attachment; filename="download"; filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E`,
 		dispCJKNoASCIIFallback,
+	)
+
+	// Non-ASCII rune between dots in fallback must not re-introduce ".." in ASCII fallback
+	dispDotCollapse := httputil.FormatContentDisposition("attachment", "日本語", "a.é.txt")
+	assert.Equal(t,
+		`attachment; filename="atxt"; filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E`,
+		dispDotCollapse,
 	)
 }

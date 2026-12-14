@@ -1,6 +1,8 @@
 # `fieldcrypto` Package
 
-The `fieldcrypto` package provides zero-dependency, versioned AES-256-GCM field-level encryption with HKDF-SHA256 subkey derivation, domain-separated HMAC-SHA256 blind indexing, optional associated data (AAD) binding, and transparent legacy-key decryption fallback.
+The `fieldcrypto` package provides zero-dependency (Depth-0 pure stdlib), versioned AES-256-GCM field-level encryption with HKDF-SHA256 subkey derivation, domain-separated HMAC-SHA256 blind indexing, optional associated data (AAD) binding, and transparent legacy-key decryption fallback.
+
+> **Choosing between `fieldcrypto` and `cryptoutil.FieldCipher`**: Use `fieldcrypto` for single-master-key HKDF-separated field encryption (`v2:<base64>`) with deterministic searchable `BlindIndex` / `VerifyBlindIndex` and legacy raw-AES migration (`WithLegacyKey`) with zero external dependencies. Use `cryptoutil.FieldCipher` when managing an explicit multi-KID keyring (`v1:<kid>:<base64>`) with `NeedsRotation` workflows alongside bcrypt/HMAC helpers.
 
 ## Features
 

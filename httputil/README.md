@@ -4,6 +4,7 @@ The `httputil` package provides standardized JSON serialization, hardened CORS (
 
 ## When to Use
 - **REST API Response Writing**: Writing JSON responses (`httputil.OK`, `httputil.Created`, `httputil.NoContent`) with correct MIME types and security headers.
+- **Hardened CORS, Syntactic URL & RFC 6266 Filename Helpers**: Enforcing strict HTTPS wildcard/preview CORS (`CORS`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`), syntactic HTTP(S) URL checks (`ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`), and BiDi/CRLF-safe download headers (`SanitizeFilename`, `FormatContentDisposition`). *(For outbound SSRF protection blocking private/loopback/metadata IPs, DNS rebinding, and redirect chains, use package `urlguard` instead.)*
 - **Domain Error Translation**: Mapping rich domain errors (`apperror.Error` or any `httputil.APIError` implementation) directly to client-safe HTTP status codes and JSON envelopes via `httputil.ErrorFromDomain`.
 - **Validation Error Handling**: Returning standardized 400 Bad Request error payloads with `httputil.ValidationError`.
 

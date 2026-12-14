@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -246,7 +247,7 @@ func validateWithConfig(rawURL string, cfg config) (*url.URL, error) {
 	if u.User != nil {
 		return nil, ErrUserInfoNotAllowed
 	}
-	if strings.Contains(u.Host, "%") {
+	if u.Opaque != "" || strings.Contains(u.Host, "%") || strings.HasSuffix(u.Host, ":") {
 		return nil, ErrInvalidURL
 	}
 
@@ -434,8 +435,8 @@ func isNumericIPv4Part(s string) bool {
 }
 
 func hasControlChars(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x7f {
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\\' {
 			return true
 		}
 	}

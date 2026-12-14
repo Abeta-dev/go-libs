@@ -31,7 +31,11 @@ func VerifyHMACSHA256Hex(secret string, payload []byte, providedHex string) bool
 	if secret == "" {
 		return false
 	}
-	provided, err := hex.DecodeString(strings.TrimSpace(providedHex))
+	trimmed := strings.TrimSpace(providedHex)
+	if len(trimmed) != sha256.Size*2 {
+		return false
+	}
+	provided, err := hex.DecodeString(trimmed)
 	if err != nil {
 		return false
 	}

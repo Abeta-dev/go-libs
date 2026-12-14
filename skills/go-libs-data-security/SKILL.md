@@ -45,11 +45,11 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 
 ## 3. Field-Level AES-256-GCM Encryption, HKDF, HMAC & Password Hashing (`cryptoutil`, `fieldcrypto`)
 
-- Encrypt sensitive database fields fail-closed using `cryptoutil.DeriveKeyHKDF(ikm, salt, info)`, `cryptoutil.NewKeyring(primaryKID, keys)`, and `cryptoutil.NewFieldCipher(kr)` (`Seal(plaintext, aad)` -> `"v1:<kid>:<base64>"`, `Open(sealed, aad)`, `NeedsRotation(sealed)`).
+- **Multi-KID rotation (`cryptoutil.FieldCipher`)**: Encrypt sensitive database fields fail-closed under explicit KMS/Vault key IDs using `cryptoutil.DeriveKeyHKDF(ikm, salt, info)`, `cryptoutil.NewKeyring(primaryKID, keys)`, and `cryptoutil.NewFieldCipher(kr)` (`Seal(plaintext, aad)` -> `"v1:<kid>:<base64>"` with envelope-header AAD binding and strict canonical base64, `Open(sealed, aad)`, `NeedsRotation(sealed)`).
+- **Zero-dep single-master-key + blind index (`fieldcrypto.Keyring`)**: Encrypt persisted database fields with zero external dependencies and HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, and `IsEncrypted`.
 - Compare secrets and verify HMAC-SHA256 hex signatures in constant time with `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, and `cryptoutil.VerifyHMACSHA256Hex`.
 - Use `cryptoutil.HashPassword(plain)` (bcrypt cost 12) and `cryptoutil.ComparePassword(hash, plain)` / `cryptoutil.IsCorrectPassword(hash, plain)`.
 - Generate cryptographically secure temporary passwords using `cryptoutil.GenerateTempPassword(length)`.
-- Encrypt persisted database fields with HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, and `IsEncrypted`.
 
 ## 4. OpenTelemetry & Context-Aware `slog` Logging (`telemetry`, `logger`)
 

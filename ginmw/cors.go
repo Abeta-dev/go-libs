@@ -48,6 +48,19 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 	return CORSWithConfig(cfg)
 }
 
+func hasOriginSpecificRule(cfg httputil.CORSConfig) bool {
+	if len(cfg.AllowedOriginPatterns) > 0 || cfg.RejectDisallowedPreflight {
+		return true
+	}
+	for _, o := range cfg.AllowedOrigins {
+		trimmed := strings.TrimSpace(o)
+		if trimmed != "" && trimmed != "*" {
+			return true
+		}
+	}
+	return false
+}
+
 // CORSWithConfig returns a Gin middleware enforcing full httputil.CORSConfig
 // rules including AllowedOriginPatterns, strict HTTPS wildcard label matching,
 // wildcard+credentials protection, and optional RejectDisallowedPreflight (403).
@@ -55,10 +68,15 @@ func CORSWithConfig(cfg httputil.CORSConfig) gin.HandlerFunc {
 	methods := strings.Join(cfg.AllowedMethods, ", ")
 	headers := strings.Join(cfg.AllowedHeaders, ", ")
 	exposed := strings.Join(cfg.ExposeHeaders, ", ")
+	variesByOrigin := hasOriginSpecificRule(cfg)
 
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
 		allowed, isStar := httputil.MatchCORSOrigin(origin, cfg)
+
+		if variesByOrigin {
+			addVaryHeader(c.Writer.Header(), "Origin")
+		}
 
 		if allowed {
 			if isStar {

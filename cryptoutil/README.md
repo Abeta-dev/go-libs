@@ -3,8 +3,9 @@
 The `cryptoutil` package provides audited cryptographic helpers for fail-closed AES-256-GCM AEAD field encryption with HKDF keyrings (`Keyring`, `NewKeyring`, `DeriveKeyHKDF`, `FieldCipher`, `NewFieldCipher`), constant-time comparisons and HMAC-SHA256 hex (`ConstantTimeEqual`, `SignHMACSHA256Hex`, `VerifyHMACSHA256Hex`), bcrypt password hashing (cost 12), and CSPRNG temporary password generation.
 
 ## When to Use
+- **Multi-KID Field Encryption & Rotation (`Keyring`, `FieldCipher`, `DeriveKeyHKDF`)**: Encrypting sensitive fields under explicit KMS/Vault key IDs (`v1:<kid>:<base64>`) with authenticated envelope-header AAD binding, strict canonical base64 decoding, and `NeedsRotation` re-encryption workflows. *(For a zero-external-dependency Depth-0 single-master-key HKDF cipher with deterministic searchable `BlindIndex` / `VerifyBlindIndex` and `WithLegacyKey` raw-AES migration, use package `fieldcrypto` instead.)*
 - **Authentication & User Registration**: Hashing user passwords securely before persisting them into database records.
-- **Credential Verification**: Validating user login credentials against stored cryptographic hashes in constant time.
+- **Credential Verification**: Validating user login credentials against stored cryptographic hashes in constant time, or verifying hex HMAC-SHA256 signatures via `SignHMACSHA256Hex` / `VerifyHMACSHA256Hex`.
 - **Temporary Credential Generation**: Generating high-entropy, URL-safe temporary passwords or reset tokens for user onboarding emails.
 
 ## Why It Is Written Like That

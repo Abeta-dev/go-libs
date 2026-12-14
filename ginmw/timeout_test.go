@@ -22,13 +22,17 @@ func TestTimeout(t *testing.T) {
 			ginmw.WithTimeoutExemptPaths("", "/events", "/stream/"),
 		))
 		var sawDeadline bool
-		handler := func(c *gin.Context) {
+		r.Use(func(c *gin.Context) {
 			_, sawDeadline = c.Request.Context().Deadline()
+			c.Next()
+		})
+		handler := func(c *gin.Context) {
 			c.Status(http.StatusOK)
 		}
 		r.GET("/api/orders", handler)
 		r.GET("/events", handler)
 		r.GET("/stream/:id", handler)
+		r.GET("/stream/", handler)
 
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/orders", nil))
@@ -41,6 +45,25 @@ func TestTimeout(t *testing.T) {
 		w = httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stream/abc", nil))
 		assert.False(t, sawDeadline)
+
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stream/", nil))
+		assert.False(t, sawDeadline)
+
+		// Path-traversal attempt from exempt prefix MUST receive a deadline
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stream/../api/orders", nil))
+		assert.True(t, sawDeadline)
+
+		// Direct middleware invocation with nil URL is nil-safe
+		mw := ginmw.Timeout(200 * time.Millisecond)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api", nil)
+		c.Request.URL = nil
+		mw(c)
+		_, hasDL := c.Request.Context().Deadline()
+		assert.True(t, hasDL)
 	})
 
 	t.Run("non-positive duration is pass-through", func(t *testing.T) {

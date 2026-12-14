@@ -5,6 +5,7 @@ package ginmw
 import (
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/abeta-dev/go-libs/tenantguard"
 	"github.com/gin-gonic/gin"
@@ -33,23 +34,32 @@ type tenantOptions struct {
 type TenantOption func(*tenantOptions)
 
 // WithTenantContextKey sets the context key used to store/retrieve the tenant ID.
+// Empty or whitespace-only values are ignored.
 func WithTenantContextKey(key string) TenantOption {
 	return func(o *tenantOptions) {
-		o.contextKey = key
+		if trimmed := strings.TrimSpace(key); trimmed != "" {
+			o.contextKey = trimmed
+		}
 	}
 }
 
 // WithTenantHeader sets the HTTP request header used for tenant ID extraction.
+// Empty or whitespace-only values are ignored.
 func WithTenantHeader(header string) TenantOption {
 	return func(o *tenantOptions) {
-		o.headerName = header
+		if trimmed := strings.TrimSpace(header); trimmed != "" {
+			o.headerName = trimmed
+		}
 	}
 }
 
 // WithTenantQuery sets the URL query parameter used for tenant ID extraction.
+// Empty or whitespace-only values are ignored.
 func WithTenantQuery(param string) TenantOption {
 	return func(o *tenantOptions) {
-		o.queryParam = param
+		if trimmed := strings.TrimSpace(param); trimmed != "" {
+			o.queryParam = trimmed
+		}
 	}
 }
 
@@ -119,13 +129,17 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 	}
 
 	return func(c *gin.Context) {
-		resolver := cfg.resolver
-		if resolver == nil && cfg.checker == nil {
-			resolver = tenantguard.MembershipResolverFromContext(c.Request.Context())
+		if msg := checkDuplicateTenantSources(c, cfg); msg != "" {
+			abortTenantError(c, http.StatusBadRequest, "INVALID_TENANT", msg)
+			return
 		}
-		hasVerifier := resolver != nil || cfg.checker != nil
 
+		resolver, hasVerifier := resolveTenantVerifier(c, cfg)
 		tenantID := resolveRequestTenant(c, cfg, hasVerifier)
+		if tenantID != "" && !isValidTenantID(tenantID) {
+			abortTenantError(c, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
+			return
+		}
 		principal := extractGinPrincipal(c, cfg)
 
 		if hasBypassRole(principal.Roles, cfg.bypassRoles) {
@@ -151,6 +165,33 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 		bindTenant(c, cfg.contextKey, tenantID)
 		c.Next()
 	}
+}
+
+func checkDuplicateTenantSources(c *gin.Context, cfg *tenantOptions) string {
+	if len(c.Request.Header.Values(cfg.headerName)) > 1 {
+		return "multiple tenant headers are not allowed"
+	}
+	if c.Request.URL != nil && len(c.Request.URL.Query()[cfg.queryParam]) > 1 {
+		return "multiple tenant query parameters are not allowed"
+	}
+	return ""
+}
+
+func resolveTenantVerifier(c *gin.Context, cfg *tenantOptions) (tenantguard.MembershipResolver, bool) {
+	resolver := cfg.resolver
+	if resolver == nil && cfg.checker == nil {
+		resolver = tenantguard.MembershipResolverFromContext(c.Request.Context())
+	}
+	return resolver, resolver != nil || cfg.checker != nil
+}
+
+func isValidTenantID(id string) bool {
+	for _, r := range id {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func resolveRequestTenant(c *gin.Context, cfg *tenantOptions, preferRequested bool) string {

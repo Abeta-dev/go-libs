@@ -1,6 +1,8 @@
 # `urlguard` Package
 
-The `urlguard` package provides zero-dependency SSRF-safe outbound URL validation, canonicalization, private/metadata IP classification, and DNS-rebinding-resistant `net.Dialer` guards built exclusively on the Go standard library.
+The `urlguard` package provides zero-dependency (Depth-0 pure stdlib) SSRF-safe outbound URL validation, canonicalization, private/metadata IP classification, redirect-chain validation, and DNS-rebinding-resistant `net.Dialer` guards built exclusively on the Go standard library.
+
+> **Choosing between `urlguard` and `httputil.ValidateSafeURL`**: Use `urlguard` for outbound SSRF defense (blocking private/loopback/CGNAT/metadata IPs, DNS rebinding via `SafeDialContext`, and redirect SSRF via `SafeCheckRedirect`). Use `httputil.ValidateSafeURL` when only syntactic HTTP(S) URL validation is needed (for example, UI links or local dev callbacks where private hosts are permitted).
 
 ## Features
 

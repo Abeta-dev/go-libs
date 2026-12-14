@@ -174,6 +174,9 @@ func (h *RedactingHandler) isSensitiveKey(key string) bool {
 }
 
 func (h *RedactingHandler) redactAttr(a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindLogValuer {
+		a.Value = a.Value.Resolve()
+	}
 	if a.Value.Kind() == slog.KindGroup {
 		groupAttrs := a.Value.Group()
 		redacted := make([]slog.Attr, len(groupAttrs))

@@ -59,7 +59,22 @@ type Keyring struct {
 }
 
 func isValidKID(kid string) bool {
-	return kid != "" && strings.TrimSpace(kid) == kid && !strings.Contains(kid, ":")
+	if kid == "" {
+		return false
+	}
+	for i := 0; i < len(kid); i++ {
+		b := kid[i]
+		if b <= 0x20 || b >= 0x7f || b == ':' {
+			return false
+		}
+	}
+	return true
+}
+
+func clearKeyMap(keys map[string][]byte) {
+	for _, k := range keys {
+		clear(k)
+	}
 }
 
 // NewKeyring validates keys and constructs an immutable Keyring.
@@ -76,9 +91,11 @@ func NewKeyring(primaryKID string, keys map[string][]byte) (*Keyring, error) {
 	copied := make(map[string][]byte, len(keys))
 	for kid, key := range keys {
 		if !isValidKID(kid) {
+			clearKeyMap(copied)
 			return nil, fmt.Errorf("%w: %q", ErrInvalidKeyID, kid)
 		}
 		if len(key) != AES256KeySize {
+			clearKeyMap(copied)
 			return nil, fmt.Errorf("%w: key %q has %d bytes", ErrInvalidKeyLength, kid, len(key))
 		}
 		cp := make([]byte, AES256KeySize)
@@ -87,6 +104,7 @@ func NewKeyring(primaryKID string, keys map[string][]byte) (*Keyring, error) {
 	}
 
 	if _, ok := copied[primaryKID]; !ok {
+		clearKeyMap(copied)
 		return nil, fmt.Errorf("%w: %q", ErrPrimaryKeyNotFound, primaryKID)
 	}
 
@@ -139,6 +157,7 @@ func DeriveKeyHKDF(ikm, salt []byte, info string) ([AES256KeySize]byte, error) {
 	if err != nil {
 		return out, fmt.Errorf("cryptoutil: hkdf key derivation failed: %w", err)
 	}
+	defer clear(derived)
 	copy(out[:], derived)
 	return out, nil
 }
@@ -184,35 +203,51 @@ func NewFieldCipher(kr *Keyring) (*FieldCipher, error) {
 	}, nil
 }
 
-// Seal encrypts and authenticates plaintext bound to aad using the keyring's
-// primary key and a fresh CSPRNG nonce. The returned envelope has the format
-// "v1:<kid>:<base64(nonce||ciphertext||tag)>".
+// buildEnvelopeAAD binds the version and key ID prefix into the AEAD AAD using
+// a NUL separator (forbidden inside KIDs) so envelope headers are authenticated.
+func buildEnvelopeAAD(kid string, aad []byte) []byte {
+	prefixLen := len(envelopeVersionV1) + 1 + len(kid) + 1
+	out := make([]byte, prefixLen+len(aad))
+	n := copy(out, envelopeVersionV1)
+	out[n] = ':'
+	n++
+	n += copy(out[n:], kid)
+	out[n] = 0
+	copy(out[n+1:], aad)
+	return out
+}
+
+// Seal encrypts and authenticates plaintext bound to aad (and the envelope
+// version/KID header) using the keyring's primary key and a fresh CSPRNG nonce.
+// The returned envelope has the format "v1:<kid>:<base64(nonce||ciphertext||tag)>".
 func (fc *FieldCipher) Seal(plaintext string, aad []byte) (string, error) {
 	if fc == nil || fc.primaryAEAD == nil {
 		return "", ErrNilKeyring
 	}
 
-	nonce := make([]byte, fc.primaryAEAD.NonceSize())
+	nonceSize := fc.primaryAEAD.NonceSize()
+	nonce := make([]byte, nonceSize, nonceSize+len(plaintext)+fc.primaryAEAD.Overhead())
 	if _, err := io.ReadFull(randReader, nonce); err != nil {
 		return "", fmt.Errorf("cryptoutil: nonce generation failed: %w", err)
 	}
 
-	sealed := fc.primaryAEAD.Seal(nonce, nonce, []byte(plaintext), aad)
+	boundAAD := buildEnvelopeAAD(fc.primaryKID, aad)
+	sealed := fc.primaryAEAD.Seal(nonce, nonce, []byte(plaintext), boundAAD)
 	encoded := base64.StdEncoding.EncodeToString(sealed)
 	return envelopeVersionV1 + ":" + fc.primaryKID + ":" + encoded, nil
 }
 
 func parseSealedEnvelope(sealed string) (kid, payload string, ok bool) {
 	parts := strings.SplitN(sealed, ":", 4)
-	if len(parts) != 3 || parts[0] != envelopeVersionV1 || parts[1] == "" || parts[2] == "" {
+	if len(parts) != 3 || parts[0] != envelopeVersionV1 || !isValidKID(parts[1]) || parts[2] == "" {
 		return "", "", false
 	}
 	return parts[1], parts[2], true
 }
 
 // Open authenticates and decrypts a versioned sealed envelope bound to aad.
-// It fails closed on malformed envelopes, unknown key IDs, tampered ciphertext
-// or authentication tags, and mismatched aad.
+// It fails closed on malformed envelopes, non-canonical base64, unknown key IDs,
+// tampered envelope headers, ciphertext, or authentication tags, and mismatched aad.
 func (fc *FieldCipher) Open(sealed string, aad []byte) (string, error) {
 	if fc == nil || len(fc.aeads) == 0 {
 		return "", ErrNilKeyring
@@ -228,7 +263,10 @@ func (fc *FieldCipher) Open(sealed string, aad []byte) (string, error) {
 		return "", fmt.Errorf("%w: %q", ErrUnknownKeyID, kid)
 	}
 
-	raw, err := base64.StdEncoding.DecodeString(payload)
+	if strings.ContainsAny(payload, "\r\n") {
+		return "", ErrMalformedCiphertext
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(payload)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrMalformedCiphertext, err)
 	}
@@ -238,17 +276,19 @@ func (fc *FieldCipher) Open(sealed string, aad []byte) (string, error) {
 		return "", ErrMalformedCiphertext
 	}
 
-	plain, err := aead.Open(nil, raw[:nonceSize], raw[nonceSize:], aad)
+	boundAAD := buildEnvelopeAAD(kid, aad)
+	plain, err := aead.Open(nil, raw[:nonceSize], raw[nonceSize:], boundAAD)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrDecryptFailed, err)
 	}
+	defer clear(plain)
 	return string(plain), nil
 }
 
 // NeedsRotation reports whether sealed is a valid v1 envelope sealed with a
 // key ID other than the FieldCipher's current primary KID.
 func (fc *FieldCipher) NeedsRotation(sealed string) bool {
-	if fc == nil {
+	if fc == nil || fc.primaryAEAD == nil {
 		return false
 	}
 	kid, _, ok := parseSealedEnvelope(sealed)

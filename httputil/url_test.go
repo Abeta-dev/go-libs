@@ -67,6 +67,15 @@ func TestValidateSafeURL(t *testing.T) {
 			{"/relative/path", httputil.ErrDisallowedURLScheme},
 			{"https:///missing-host", httputil.ErrInvalidURL},
 			{"https://example.com:", httputil.ErrInvalidURL},
+			{"https://example.com:0/path", httputil.ErrInvalidURL},
+			{"https://example.com:99999/path", httputil.ErrInvalidURL},
+			{"https://[fe80::1%25eth0]/", httputil.ErrInvalidURL},
+			{"https://localhost../", httputil.ErrInvalidURL},
+			{"https://example..com/", httputil.ErrInvalidURL},
+			{"https://.example.com/", httputil.ErrInvalidURL},
+			{"https://example.com/\u0085c1", httputil.ErrInvalidURL},
+			{"https://example.com/\u202ebidi", httputil.ErrInvalidURL},
+			{"https://example.com/has space", httputil.ErrInvalidURL},
 			{"https:opaque-path", httputil.ErrInvalidURL},
 		}
 		for _, tc := range invalidCases {

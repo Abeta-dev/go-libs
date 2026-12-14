@@ -49,13 +49,13 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `pagination` | **Stable** | 100.0% | Offset-based request query parser and generic slice pagination. API frozen. |
 | `rbac` | **Stable** | 100.0% | Role-based access control engine with wildcard matching. Low risk. |
 | `rbaccontext` | **Stable** | 100.0% | Context permission attachment and evaluation helpers. Low risk. |
-| `recovery` | **Stable** | 100.0% | Panic recovery middleware with structured logging. Low risk. |
+| `recovery` | **Stable** | 100.0% | Panic recovery middleware with structured logging, custom `WithPanicHook`, and `WithDisableDefaultLog`. Low risk. |
 | `requestid` | **Stable** | 100.0% | W3C correlation ID middleware and context propagator. API frozen. |
 | `retry` | **Stable** | 100.0% | Context-aware exponential backoff with full jitter. Low risk. |
-| `securityheaders` | **Stable** | 100.0% | OWASP recommended defensive HTTP security headers. Low risk. |
+| `securityheaders` | **Stable** | 100.0% | OWASP recommended defensive HTTP security headers with `WithDisableHSTS`, `WithCacheControl`, and per-request `WithCSPResolver`. Low risk. |
 | `shutdown` | **Stable** | 100.0% | Graceful OS signal interception and teardown coordinator. Low risk. |
 | `sliceutil` | **Stable** | 100.0% | Generic slice algorithms (Reduce, GroupBy, Chunk, Unique, Flatten, First). API frozen. |
-| `stringutil` | **Stable** | 100.0% | Masking and cryptographically secure random strings. API frozen. |
+| `stringutil` | **Stable** | 100.0% | Masking, cryptographically secure random strings, and validated `PrefixedID` generators. API frozen. |
 | `timeutil` | **Stable** | 100.0% | UTC/location time arithmetic, business days, `DateOnly`, strict `ParseISODate`, and heuristic parsing. |
 | `uuidutil` | **Stable** | 100.0% | Centralized RFC 4122 UUID operations and validation. API frozen. |
 | `validation` | **Stable** | 100.0% | Formatter translating validator/v10 errors into client JSON. |
@@ -72,16 +72,16 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `httpmw` | **Early** | 100.0% | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite (`Timeout`, `Logger`, `Recovery`, `REDMetrics`, `ETag`, `SSE`) with full `ginmw` parity. |
 | `loopbackguard` | **Early** | 100.0% | Local-first loopback address guard, DNS-rebinding Host allowlist, Same-Origin & CSRF verification. |
 | `sqlite` | **Early** | 100.0% | Driver-agnostic embedded SQLite WAL helper (`busy_timeout`, `BEGIN IMMEDIATE`, `user_version` migrations, `VACUUM INTO` backup). |
-| `sse` | **Early** | 100.0% | First-class Server-Sent Events (`text/event-stream`) streaming helper with heartbeats and `Last-Event-ID`. |
+| `sse` | **Early** | 100.0% | First-class Server-Sent Events (`text/event-stream`) streaming, upstream `RelayStream`, and lock-striped pub/sub `Hub`. |
 | `piimask` | **Early** | 100.0% | Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/secret scrubbing, and recursive `ScrubMap` for DPDP/GDPR logs. |
 | `tenantguard` | **Early** | 100.0% | Zero-dependency `net/http` cross-tenant IDOR guard (`MembershipResolver`, `Principal`, `MembershipChecker`) with fail-closed `400`/`403` enforcement. |
 | `deltasync` | **Early** | 100.0% | Zero-dependency generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with tombstone compaction. |
 | `hmacauth` | **Early** | 100.0% | Zero-dependency canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard. |
 | `reverseproxy` | **Early** | 100.0% | Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing. |
 | `configlayer` | **Early** | 100.0% | Zero-dependency generic layered configuration resolver with restrictive merge policies, allowlists, and hard bounds clamping. |
-| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, blind indexing, and legacy-key fallback. |
+| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, constant-time `VerifyBlindIndex`, and legacy-key fallback. |
 | `markdownutil` | **Early** | 100.0% | Zero-dependency linear-time `O(n)` safe Markdown inline link sanitizer and extractor. |
-| `urlguard` | **Early** | 100.0% | Zero-dependency SSRF-safe outbound URL validator, private/metadata IP classifier, and DNS-rebinding-resistant dialer. |
+| `urlguard` | **Early** | 100.0% | Zero-dependency SSRF-safe outbound URL validator, private/metadata IP classifier, `SafeCheckRedirect` guard, and DNS-rebinding-resistant dialer. |
 
 ---
 

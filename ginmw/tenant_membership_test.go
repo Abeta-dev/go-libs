@@ -173,4 +173,38 @@ func TestRequireTenant_MembershipVerificationAndSwitchedTenants(t *testing.T) {
 		r.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
+
+	t.Run("rejects duplicate headers, duplicate query params, and control chars", func(t *testing.T) {
+		r := gin.New()
+		r.Use(ginmw.RequireTenant(
+			ginmw.WithTenantContextKey("   "),
+			ginmw.WithTenantHeader(""),
+			ginmw.WithTenantQuery(" "),
+		))
+		r.GET("/res", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+		// Duplicate headers -> 400
+		reqDupH := httptest.NewRequest(http.MethodGet, "/res", nil)
+		reqDupH.Header.Add("x-tenant-id", "t1")
+		reqDupH.Header.Add("x-tenant-id", "t2")
+		wDupH := httptest.NewRecorder()
+		r.ServeHTTP(wDupH, reqDupH)
+		assert.Equal(t, http.StatusBadRequest, wDupH.Code)
+		assert.Contains(t, wDupH.Body.String(), "INVALID_TENANT")
+
+		// Duplicate query params -> 400
+		reqDupQ := httptest.NewRequest(http.MethodGet, "/res?tenant_id=t1&tenant_id=t2", nil)
+		wDupQ := httptest.NewRecorder()
+		r.ServeHTTP(wDupQ, reqDupQ)
+		assert.Equal(t, http.StatusBadRequest, wDupQ.Code)
+		assert.Contains(t, wDupQ.Body.String(), "INVALID_TENANT")
+
+		// Control char / embedded whitespace -> 400
+		reqCtrl := httptest.NewRequest(http.MethodGet, "/res", nil)
+		reqCtrl.Header.Set("x-tenant-id", "t1\r\nbad")
+		wCtrl := httptest.NewRecorder()
+		r.ServeHTTP(wCtrl, reqCtrl)
+		assert.Equal(t, http.StatusBadRequest, wCtrl.Code)
+		assert.Contains(t, wCtrl.Body.String(), "INVALID_TENANT")
+	})
 }

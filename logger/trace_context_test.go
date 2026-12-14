@@ -15,6 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type lazySecretValuer string
+
+func (v lazySecretValuer) LogValue() slog.Value {
+	return slog.StringValue(string(v))
+}
+
 func TestRedactingHandler_WithValueScrubber(t *testing.T) {
 	var buf bytes.Buffer
 	base := slog.NewJSONHandler(&buf, nil)
@@ -28,7 +34,10 @@ func TestRedactingHandler_WithValueScrubber(t *testing.T) {
 		logger.WithValueScrubber(scrubber),
 	)
 	l := slog.New(h).With(slog.String("ctx_note", "OTP=123456")).WithGroup("meta")
-	l.Info("sent OTP=123456", slog.String("body", "code OTP=123456"))
+	l.Info("sent OTP=123456",
+		slog.String("body", "code OTP=123456"),
+		slog.Any("lazy", lazySecretValuer("lazy OTP=123456")),
+	)
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
@@ -36,6 +45,7 @@ func TestRedactingHandler_WithValueScrubber(t *testing.T) {
 	assert.Equal(t, "OTP=[SCRUBBED]", entry["ctx_note"])
 	meta := entry["meta"].(map[string]any)
 	assert.Equal(t, "code OTP=[SCRUBBED]", meta["body"])
+	assert.Equal(t, "lazy OTP=[SCRUBBED]", meta["lazy"])
 }
 
 func TestNewTraceContextHandler(t *testing.T) {
