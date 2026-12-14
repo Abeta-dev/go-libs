@@ -1,14 +1,16 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities, generic LWW delta-sync, OTP/secret & recursive map scrubbing, strict ISO date parsing, and domain error handling using github.com/abeta-dev/go-libs@v0.9.0 (apperror, deltasync, env, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, parsing environment config, merging multi-device deltas, scrubbing secrets/maps, or manipulating slices, maps, strings, dates/business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & recursive map scrubbing, strict ISO date parsing, and domain error handling using github.com/abeta-dev/go-libs@v0.9.0 (apperror, configlayer, deltasync, env, markdownutil, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing secrets/maps, or manipulating slices, maps, strings, dates/business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
 # `go-libs-foundation` Subskill (`@v0.9.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
+- `github.com/abeta-dev/go-libs/configlayer`
 - `github.com/abeta-dev/go-libs/deltasync`
 - `github.com/abeta-dev/go-libs/env`
+- `github.com/abeta-dev/go-libs/markdownutil`
 - `github.com/abeta-dev/go-libs/sliceutil`
 - `github.com/abeta-dev/go-libs/maputil`
 - `github.com/abeta-dev/go-libs/piimask`
@@ -45,7 +47,9 @@ Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`,
 
 - **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`, and recursive non-mutating map/slice redaction via `piimask.ScrubMap(m, sensitiveKeys...)`.
 - **`deltasync`**: Generic bidirectional Last-Write-Wins delta synchronization via `deltasync.MergeLWW(local, incoming, deviceID, sinceCursorMs, allowedTypes)` and tombstone compaction via `deltasync.PruneTombstones(records, olderThanMs)`.
-- **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`.
+- **`configlayer`**: Generic typed layered configuration resolver via `configlayer.ResolveInt`, `configlayer.ResolveBool`, and `configlayer.ResolveString` with `PolicyLastWins`, `PolicyMostRestrictiveMin`, `PolicyMostRestrictiveMax`, `PolicyMostRestrictiveAND`, `PolicyMostRestrictiveOR`, string `Allowed` enforcement, and hard `[Min, Max]` bounds clamping.
+- **`markdownutil`**: Single-pass `O(n)` safe Markdown inline link neutralization (`markdownutil.SanitizeLinks`) and extraction (`markdownutil.ExtractLinks`) with `DefaultLinkValidator` allowing only `http://`, `https://`, and `mailto:` while resisting adversarial unbalanced brackets/parentheses.
+- **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`, `stringutil.PrefixedID(prefix, n)`, and `stringutil.PrefixedIDFromReader(r, prefix, n)`.
 - **`timeutil`**: `timeutil.DateOnly(t)`, `timeutil.ParseISODate(raw)`, `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t, loc)`, `timeutil.EndOfDay(t, loc)`, `timeutil.NowIn(tz)`.
 - **`uuidutil`**:
   - Time-ordered RFC 9562 UUIDv7 (recommended for B-Tree database primary keys): `uuidutil.NewV7()` (`uuid.UUID`) and `uuidutil.NewV7String()` (`string`).

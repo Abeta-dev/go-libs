@@ -5,6 +5,7 @@ package httputil
 import (
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -26,11 +27,24 @@ func SanitizeFilename(name, fallback string) string {
 	return defaultFallbackFilename
 }
 
+func isBidiOrFormatRune(r rune) bool {
+	switch {
+	case r == 0x061C, r == 0x200E, r == 0x200F, r == 0x2028, r == 0x2029, r == 0xFEFF:
+		return true
+	case r >= 0x202A && r <= 0x202E:
+		return true
+	case r >= 0x2066 && r <= 0x2069:
+		return true
+	default:
+		return false
+	}
+}
+
 func cleanFilename(raw string) string {
 	var b strings.Builder
 	b.Grow(len(raw))
 	for _, r := range raw {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) || isBidiOrFormatRune(r) {
 			continue
 		}
 		switch r {
@@ -103,7 +117,11 @@ func cleanASCIIOnly(raw string) string {
 			b.WriteRune(r)
 		}
 	}
-	return strings.Trim(b.String(), " .")
+	s := b.String()
+	for strings.Contains(s, "..") {
+		s = strings.ReplaceAll(s, "..", "")
+	}
+	return strings.Trim(s, " .")
 }
 
 func encodeRFC5987(s string) string {

@@ -1,0 +1,39 @@
+# `urlguard` Package
+
+The `urlguard` package provides zero-dependency (Depth-0 pure stdlib) SSRF-safe outbound URL validation, canonicalization, private/metadata IP classification, redirect-chain validation, and DNS-rebinding-resistant `net.Dialer` guards built exclusively on the Go standard library.
+
+> **Choosing between `urlguard` and `httputil.ValidateSafeURL`**: Use `urlguard` for outbound SSRF defense (blocking private/loopback/CGNAT/metadata IPs, DNS rebinding via `SafeDialContext`, and redirect SSRF via `SafeCheckRedirect`). Use `httputil.ValidateSafeURL` when only syntactic HTTP(S) URL validation is needed (for example, UI links or local dev callbacks where private hosts are permitted).
+
+## Features
+
+- **Strict URL Validation & Canonicalization (`Validate`, `Clean`)**: Enforces HTTPS by default (`WithAllowHTTP`, `WithAllowedSchemes`), length limits (`WithMaxLength`, default `2048`), rejects embedded userinfo (`user:pass@`), IPv6 zone IDs (`%25`), non-canonical numeric IPv4 aliases (`0x7f000001`, `0177.0.0.1`, `127.1`, `2130706433`), malformed multi-dot suffixes, and local/metadata hostnames (`localhost`, `localhost.localdomain`, `metadata`, `metadata.goog`, `.localhost`, `.local`, `.localdomain`, `.internal`, `.arpa`).
+- **Comprehensive Non-Public IP Blocking (`IsBlockedIP`)**: Unmaps IPv4-mapped IPv6 (`::ffff:127.0.0.1`), fails closed on zoned IPv6 addresses, and blocks loopback, RFC 1918 private, link-local, multicast, unspecified, CGNAT (`100.64.0.0/10`), cloud instance metadata (`169.254.169.254`, `fd00:ec2::254`), benchmark (`198.18.0.0/15`, `2001:2::/48`), documentation/TEST-NET ranges, deprecated IPv4-compatible/translated/site-local IPv6, and IPv6 ULA (`fc00::/7`).
+- **DNS-Rebinding-Safe Dialer & Redirect Guard (`SafeDialContext`, `SafeCheckRedirect`, `WithMaxRedirects`, `Resolver`, `WithResolver`)**: Resolves hostnames via a configurable `Resolver` (`*net.Resolver`), rejects the connection if any resolved IP is blocked, dials the validated IP literal directly, and re-validates every HTTP redirect destination while bounding redirect hops.
+
+## Usage
+
+```go
+package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/abeta-dev/go-libs/urlguard"
+)
+
+func main() {
+	clean := urlguard.Clean("HTTPS://API.Example.COM/webhook")
+	fmt.Println(clean) // https://api.example.com/webhook
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: urlguard.SafeDialContext(&net.Dialer{Timeout: 5 * time.Second}),
+		},
+		CheckRedirect: urlguard.SafeCheckRedirect(),
+	}
+	_ = client
+}
+```

@@ -9,6 +9,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"unicode"
 )
 
 // DefaultHeaderName is the HTTP request header inspected when Config.HeaderName
@@ -112,14 +113,25 @@ func MembershipResolverFromContext(ctx context.Context) MembershipResolver {
 	return resolver
 }
 
+func isValidTenantID(id string) bool {
+	for _, r := range id {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // RequireTenant returns standard net/http middleware that prevents cross-tenant
 // IDOR by verifying the request's tenant header against cfg.Resolver, cfg.Checker,
 // or MembershipResolverFromContext(r.Context()).
 //
-// Requests missing a tenant header are rejected with HTTP 400. Requests with a
-// missing user/principal identity, failed membership check, or resolver/checker
-// error fail closed with HTTP 403. Verified tenant IDs are stored in the request
-// context via WithTenantID and retrieved with TenantIDFromContext.
+// Requests missing a tenant header, supplying multiple tenant headers, or
+// containing control characters/whitespace in the tenant ID are rejected with
+// HTTP 400. Requests with a missing user/principal identity, failed membership
+// check, or resolver/checker error fail closed with HTTP 403. Verified tenant
+// IDs are stored in the request context via WithTenantID and retrieved with
+// TenantIDFromContext.
 func RequireTenant(cfg Config) func(http.Handler) http.Handler {
 	headerName := strings.TrimSpace(cfg.HeaderName)
 	if headerName == "" {
@@ -128,7 +140,20 @@ func RequireTenant(cfg Config) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			tenantID := strings.TrimSpace(r.Header.Get(headerName))
+			values := r.Header.Values(headerName)
+			if len(values) > 1 {
+				writeJSONError(w, http.StatusBadRequest, "INVALID_TENANT", "multiple tenant headers are not allowed")
+				return
+			}
+
+			var tenantID string
+			if len(values) == 1 {
+				tenantID = strings.TrimSpace(values[0])
+			}
+			if tenantID != "" && !isValidTenantID(tenantID) {
+				writeJSONError(w, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
+				return
+			}
 
 			if cfg.AllowBypass != nil && cfg.AllowBypass(r) {
 				if tenantID != "" {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -53,13 +54,15 @@ func HTTPSPreviewOriginPattern(hostPattern string) (*regexp.Regexp, error) {
 // matched an uncredentialed "*" wildcard rule.
 //
 // Security guarantees:
+//   - "null" origins are never allowed or reflected.
 //   - "*" is never matched when cfg.AllowCredentials is true.
 //   - "*.example.com" wildcard entries strictly require HTTPS origins with empty
-//     userinfo, path, query, and fragment, and enforce exact DNS label boundaries.
+//     userinfo, path, query, and fragment, valid port bounds, and strict RFC 1123
+//     DNS label boundaries.
 //   - AllowedOriginPatterns only evaluate syntactically valid HTTP(S) origins
-//     without userinfo, path, query, or fragment components.
+//     without userinfo, path, query, fragment, or invalid port components.
 func MatchCORSOrigin(origin string, cfg CORSConfig) (allowed, isWildcard bool) {
-	if origin == "" {
+	if origin == "" || strings.EqualFold(strings.TrimSpace(origin), "null") {
 		return false, false
 	}
 	for _, o := range cfg.AllowedOrigins {
@@ -87,18 +90,30 @@ func MatchCORSOrigin(origin string, cfg CORSConfig) (allowed, isWildcard bool) {
 	return false, false
 }
 
+func isValidPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	p, err := strconv.Atoi(port)
+	return err == nil && p >= 1 && p <= 65535
+}
+
+func hasOriginExtras(u *url.URL) bool {
+	return u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != ""
+}
+
 func parseStrictOrigin(origin string) (*url.URL, bool) {
+	if strings.ContainsAny(origin, "?#\\ \t\r\n") {
+		return nil, false
+	}
+	if !strings.HasPrefix(origin, "https://") && !strings.HasPrefix(origin, "http://") {
+		return nil, false
+	}
 	u, err := url.Parse(origin)
-	if err != nil {
+	if err != nil || hasOriginExtras(u) {
 		return nil, false
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return nil, false
-	}
-	if u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, false
-	}
-	if u.Host == "" || strings.HasSuffix(u.Host, ":") || u.Hostname() == "" {
+	if u.Host == "" || strings.HasSuffix(u.Host, ":") || u.Hostname() == "" || !isValidPort(u.Port()) {
 		return nil, false
 	}
 	return u, true
@@ -109,8 +124,42 @@ func isValidOriginSyntax(origin string) bool {
 	return ok
 }
 
+func isValidDNSLabel(label string) bool {
+	if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func isValidDomainLabels(s string) bool {
-	return s != "" && !strings.HasPrefix(s, ".") && !strings.HasSuffix(s, ".") && !strings.Contains(s, "..")
+	if s == "" {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if !isValidDNSLabel(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasOriginSpecificRule(cfg CORSConfig) bool {
+	if len(cfg.AllowedOriginPatterns) > 0 || cfg.RejectDisallowedPreflight {
+		return true
+	}
+	for _, o := range cfg.AllowedOrigins {
+		trimmed := strings.TrimSpace(o)
+		if trimmed != "" && trimmed != "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func matchWildcardOrigin(origin, pattern string) bool {
@@ -146,11 +195,16 @@ func CORS(cfg CORSConfig) func(http.Handler) http.Handler {
 	methods := strings.Join(cfg.AllowedMethods, ", ")
 	headers := strings.Join(cfg.AllowedHeaders, ", ")
 	exposed := strings.Join(cfg.ExposeHeaders, ", ")
+	variesByOrigin := hasOriginSpecificRule(cfg)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
 			allowed, isStar := MatchCORSOrigin(origin, cfg)
+
+			if variesByOrigin {
+				addVaryOrigin(w.Header())
+			}
 
 			if allowed {
 				if isStar {

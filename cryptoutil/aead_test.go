@@ -88,13 +88,19 @@ func TestNewKeyring(t *testing.T) {
 	_, err = cryptoutil.NewKeyring("bad:kid", map[string][]byte{"bad:kid": key2})
 	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidKeyID))
 
+	_, err = cryptoutil.NewKeyring("k 1", map[string][]byte{"k 1": key2})
+	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidKeyID))
+
+	_, err = cryptoutil.NewKeyring("k1\x00", map[string][]byte{"k1\x00": key2})
+	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidKeyID))
+
 	_, err = cryptoutil.NewKeyring("k1", nil)
 	assert.True(t, errors.Is(err, cryptoutil.ErrEmptyKeyring))
 
 	_, err = cryptoutil.NewKeyring("k1", map[string][]byte{"k1": key2, "bad:id": key2})
 	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidKeyID))
 
-	_, err = cryptoutil.NewKeyring("k1", map[string][]byte{"k1": make([]byte, 16)})
+	_, err = cryptoutil.NewKeyring("k1", map[string][]byte{"k1": key2, "k2": make([]byte, 16)})
 	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidKeyLength))
 
 	_, err = cryptoutil.NewKeyring("k1", map[string][]byte{"k2": key2})
@@ -165,11 +171,39 @@ func TestFieldCipher_SealOpenRotateAndFailClosed(t *testing.T) {
 	_, err = fc1.Open(reSealed, aad)
 	assert.True(t, errors.Is(err, cryptoutil.ErrUnknownKeyID))
 
+	// Envelope header KID substitution fails closed even if two KIDs share key material
+	krAlias, err := cryptoutil.NewKeyring("k1", map[string][]byte{"k1": k1, "k1-alias": k1})
+	require.NoError(t, err)
+	fcAlias, err := cryptoutil.NewFieldCipher(krAlias)
+	require.NoError(t, err)
+	swappedKID := "v1:k1-alias:" + parts[2]
+	_, err = fcAlias.Open(swappedKID, aad)
+	assert.True(t, errors.Is(err, cryptoutil.ErrDecryptFailed))
+
+	// Strict base64 rejects embedded CR/LF and non-canonical trailing padding bits
+	withNewline := "v1:k1:" + parts[2][:4] + "\n" + parts[2][4:]
+	_, err = fc1.Open(withNewline, aad)
+	assert.True(t, errors.Is(err, cryptoutil.ErrMalformedCiphertext))
+
+	sealed1Byte, err := fc1.Seal("x", aad) // len(raw)=12+1+16=29 bytes -> 1 padding '=' -> 2 unused trailing bits
+	require.NoError(t, err)
+	p1 := strings.Split(sealed1Byte, ":")
+	payloadBytes := []byte(p1[2])
+	// Flip lowest bit of last non-padding base64 char (non-canonical padding bit)
+	idx := len(payloadBytes) - 2
+	const b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	pos := strings.IndexByte(b64Alphabet, payloadBytes[idx])
+	require.GreaterOrEqual(t, pos, 0)
+	payloadBytes[idx] = b64Alphabet[pos^1]
+	_, err = fc1.Open("v1:k1:"+string(payloadBytes), aad)
+	assert.True(t, errors.Is(err, cryptoutil.ErrMalformedCiphertext))
+
 	// Malformed envelopes fail closed
 	for _, bad := range []string{
 		"",
 		"v2:k1:AAAA",
 		"v1::AAAA",
+		"v1:bad kid:AAAA",
 		"v1:k1:",
 		"v1:k1:extra:part",
 		"v1:k1:not-valid-base64!!!",
@@ -180,7 +214,7 @@ func TestFieldCipher_SealOpenRotateAndFailClosed(t *testing.T) {
 	}
 	assert.False(t, fc1.NeedsRotation("malformed"))
 
-	// Nil receiver / nil keyring fail closed
+	// Nil receiver / zero-value FieldCipher / nil keyring fail closed
 	_, err = cryptoutil.NewFieldCipher(nil)
 	assert.True(t, errors.Is(err, cryptoutil.ErrNilKeyring))
 
@@ -190,6 +224,9 @@ func TestFieldCipher_SealOpenRotateAndFailClosed(t *testing.T) {
 	_, err = nilFC.Open(sealed, nil)
 	assert.True(t, errors.Is(err, cryptoutil.ErrNilKeyring))
 	assert.False(t, nilFC.NeedsRotation(sealed))
+
+	var zeroFC cryptoutil.FieldCipher
+	assert.False(t, zeroFC.NeedsRotation(sealed))
 }
 
 func TestFieldCipher_InitAndRandFailureBranches(t *testing.T) {
@@ -252,4 +289,6 @@ func TestConstantTimeAndHMACSHA256Hex(t *testing.T) {
 	assert.False(t, cryptoutil.VerifyHMACSHA256Hex("top-secret", []byte("tampered"), sig))
 	assert.False(t, cryptoutil.VerifyHMACSHA256Hex("", payload, sig))
 	assert.False(t, cryptoutil.VerifyHMACSHA256Hex("top-secret", payload, "not-hex!"))
+	assert.False(t, cryptoutil.VerifyHMACSHA256Hex("top-secret", payload, strings.Repeat("z", 64)))
+	assert.False(t, cryptoutil.VerifyHMACSHA256Hex("top-secret", payload, strings.Repeat("a", 128)))
 }

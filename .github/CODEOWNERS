@@ -14,10 +14,12 @@
 #    Foundational, zero-dependency, type-safe generics and utility packages.
 # ------------------------------------------------------------------------------
 /apperror/          @umesh0492
+/configlayer/       @umesh0492
 /deltasync/         @umesh0492
 /env/               @umesh0492
 /sliceutil/         @umesh0492
 /maputil/           @umesh0492
+/markdownutil/      @umesh0492
 /stringutil/        @umesh0492
 /piimask/           @umesh0492
 /timeutil/          @umesh0492
@@ -59,6 +61,7 @@
 /sse/               @umesh0492
 /bodylimit/         @umesh0492
 /tenantguard/       @umesh0492
+/urlguard/          @umesh0492
 /validation/        @umesh0492
 
 # ------------------------------------------------------------------------------
@@ -72,6 +75,7 @@
 /hmacauth/          @umesh0492
 /jwks/              @umesh0492
 /cryptoutil/        @umesh0492
+/fieldcrypto/       @umesh0492
 /telemetry/         @umesh0492
 /logger/            @umesh0492
 

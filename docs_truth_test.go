@@ -105,6 +105,46 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			document:    "README.md",
 			exports:     []string{"HTTPSPreviewOriginPattern", "MatchCORSOrigin", "ValidateSafeURL", "IsSafeHTTPURL", "IsSafeHTTPSURL", "SanitizeFilename", "FormatContentDisposition"},
 		},
+		{
+			packageName: "fieldcrypto",
+			document:    "README.md",
+			exports:     []string{"Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix"},
+		},
+		{
+			packageName: "fieldcrypto",
+			document:    "fieldcrypto/README.md",
+			exports:     []string{"NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix"},
+		},
+		{
+			packageName: "urlguard",
+			document:    "README.md",
+			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "WithResolver", "WithMaxRedirects"},
+		},
+		{
+			packageName: "urlguard",
+			document:    "urlguard/README.md",
+			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "WithResolver", "WithMaxRedirects"},
+		},
+		{
+			packageName: "markdownutil",
+			document:    "README.md",
+			exports:     []string{"Link", "LinkValidator", "DefaultLinkValidator", "SanitizeLinks", "ExtractLinks"},
+		},
+		{
+			packageName: "markdownutil",
+			document:    "markdownutil/README.md",
+			exports:     []string{"Link", "LinkValidator", "DefaultLinkValidator", "SanitizeLinks", "ExtractLinks"},
+		},
+		{
+			packageName: "configlayer",
+			document:    "README.md",
+			exports:     []string{"MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+		},
+		{
+			packageName: "configlayer",
+			document:    "configlayer/README.md",
+			exports:     []string{"IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+		},
 	} {
 		assertion := assertion
 		t.Run(assertion.packageName, func(t *testing.T) {

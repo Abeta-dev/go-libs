@@ -5,6 +5,7 @@ package httpmw
 import (
 	"context"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -29,15 +30,20 @@ func WithTimeoutExemptPaths(paths ...string) TimeoutOption {
 	}
 }
 
-func isTimeoutExempt(path string, exemptPaths []string) bool {
+func isTimeoutExempt(rawPath string, exemptPaths []string) bool {
+	if len(exemptPaths) == 0 || rawPath == "" {
+		return false
+	}
+	cleaned := path.Clean(rawPath)
+	hasTrailingSlash := strings.HasSuffix(rawPath, "/") && cleaned != "/"
 	for _, p := range exemptPaths {
 		if strings.HasSuffix(p, "/") {
-			if strings.HasPrefix(path, p) {
+			if strings.HasPrefix(cleaned, p) || (hasTrailingSlash && cleaned+"/" == p) {
 				return true
 			}
 			continue
 		}
-		if path == p {
+		if cleaned == p {
 			return true
 		}
 	}
@@ -45,8 +51,9 @@ func isTimeoutExempt(path string, exemptPaths []string) bool {
 }
 
 // Timeout attaches a context deadline of duration d to each incoming request
-// via context.WithTimeout unless d <= 0 or the request path is exempt.
-// The cancel function is always deferred on handler return to avoid timer leaks.
+// via context.WithTimeout unless d <= 0 or the canonicalized request path is
+// exempt. The cancel function is always deferred on handler return to avoid
+// timer leaks.
 func Timeout(d time.Duration, opts ...TimeoutOption) Middleware {
 	var cfg timeoutConfig
 	for _, opt := range opts {
@@ -63,7 +70,11 @@ func Timeout(d time.Duration, opts ...TimeoutOption) Middleware {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isTimeoutExempt(r.URL.Path, cfg.exemptPaths) {
+			var reqPath string
+			if r.URL != nil {
+				reqPath = r.URL.Path
+			}
+			if isTimeoutExempt(reqPath, cfg.exemptPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}

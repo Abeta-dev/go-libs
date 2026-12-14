@@ -45,6 +45,29 @@ func TestTimeout(t *testing.T) {
 		if sawDeadline {
 			t.Fatal("expected no deadline on exempt prefix path /stream/chat-1")
 		}
+
+		// Exact trailing-slash prefix path gets no deadline
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream/", nil))
+		if sawDeadline {
+			t.Fatal("expected no deadline on exempt prefix path /stream/")
+		}
+
+		// Path-traversal attempt from exempt prefix MUST receive a deadline
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream/../api/orders", nil))
+		if !sawDeadline {
+			t.Fatal("expected deadline on path-traversal bypass /stream/../api/orders")
+		}
+
+		// Nil URL safely gets deadline without panicking
+		reqNilURL := httptest.NewRequest(http.MethodGet, "/api/orders", nil)
+		reqNilURL.URL = nil
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, reqNilURL)
+		if !sawDeadline {
+			t.Fatal("expected deadline when r.URL is nil")
+		}
 	})
 
 	t.Run("non-positive duration is pass-through", func(t *testing.T) {

@@ -80,4 +80,48 @@ func TestScrubMap(t *testing.T) {
 	if input["password"] != "hunter2" {
 		t.Fatal("input map was mutated")
 	}
+
+	// Verify map[string]string, []map[string]any, nil nested containers, and cyclic depth cap
+	var nilMap map[string]any
+	var nilStrMap map[string]string
+	var nilAnySlice []any
+	var nilMapSlice []map[string]any
+	var nilStrSlice []string
+
+	cyclic := map[string]any{"name": "root"}
+	cyclic["self"] = cyclic
+
+	extra := map[string]any{
+		"headers": map[string]string{
+			"Authorization": "Bearer secret-token-value-1234567890",
+			"X-Note":        "Your OTP is 654321",
+		},
+		"records": []map[string]any{
+			{"token": "raw-tok", "msg": "Code G-998877"},
+			nil,
+		},
+		"nil_map":       nilMap,
+		"nil_str_map":   nilStrMap,
+		"nil_any_slice": nilAnySlice,
+		"nil_map_slice": nilMapSlice,
+		"nil_str_slice": nilStrSlice,
+		"cyclic":        cyclic,
+	}
+	scrubbedExtra := piimask.ScrubMap(extra)
+	hdrs := scrubbedExtra["headers"].(map[string]string)
+	if hdrs["Authorization"] != "[REDACTED]" || hdrs["X-Note"] != "Your OTP is [REDACTED_OTP]" {
+		t.Fatalf("headers = %+v", hdrs)
+	}
+	recs := scrubbedExtra["records"].([]map[string]any)
+	if recs[0]["token"] != "[REDACTED]" || recs[0]["msg"] != "Code [REDACTED_OTP]" || recs[1] != nil {
+		t.Fatalf("records = %+v", recs)
+	}
+	if scrubbedExtra["nil_map"] != nil || scrubbedExtra["nil_str_map"] != nil ||
+		scrubbedExtra["nil_any_slice"] != nil || scrubbedExtra["nil_map_slice"] != nil ||
+		scrubbedExtra["nil_str_slice"] != nil {
+		t.Fatalf("expected nil containers preserved, got %+v", scrubbedExtra)
+	}
+	if scrubbedExtra["cyclic"] == nil {
+		t.Fatal("expected bounded scrubbed cyclic map")
+	}
 }

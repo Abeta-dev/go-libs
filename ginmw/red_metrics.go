@@ -83,12 +83,16 @@ func (t *MetricsTracker) recordObservation(status int, elapsed time.Duration) {
 	}
 	t.durationBuckets[len(defaultDurationBuckets)].Add(1)
 
-	counterAny, _ := t.statusCounts.LoadOrStore(status, &atomic.Uint64{})
-	counterAny.(*atomic.Uint64).Add(1)
+	if existing, ok := t.statusCounts.Load(status); ok {
+		existing.(*atomic.Uint64).Add(1)
+	} else {
+		counterAny, _ := t.statusCounts.LoadOrStore(status, &atomic.Uint64{})
+		counterAny.(*atomic.Uint64).Add(1)
+	}
 }
 
 func escapePromLabel(v string) string {
-	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
 	return r.Replace(v)
 }
 

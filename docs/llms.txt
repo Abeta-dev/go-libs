@@ -1,8 +1,8 @@
 # go-libs (github.com/abeta-dev/go-libs@v0.9.0)
 
-> 46 focused, production-hardened Go packages (Go 1.26.0, 100.0% statement coverage) covering HTTP/Gin & zero-Gin stdlib `httpmw` middleware, hardened CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, allowlisted `reverseproxy`, SSE streaming & relay, ETag/version-gated caching, loopback CSRF guards, AES-256-GCM AEAD field encryption & HKDF keyrings, `hmacauth` request signing, generic LWW `deltasync`, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
+> 50 focused, production-hardened Go packages (Go 1.26.0, 100.0% statement coverage) covering HTTP/Gin & zero-Gin stdlib `httpmw` middleware, hardened CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, outbound SSRF `urlguard`, allowlisted `reverseproxy`, SSE streaming/relay/sharded pub-sub `Hub`, ETag/version-gated caching, loopback CSRF guards, AES-256-GCM AEAD field encryption & HKDF keyrings (`cryptoutil`, `fieldcrypto`), `hmacauth` request signing, generic LWW `deltasync`, typed `configlayer`, `O(n)` `markdownutil`, resilience & concurrency, PostgreSQL & embedded SQLite WAL helpers, observability, security & RBAC, and foundational type-safe utilities.
 
-`go-libs` uses a single-module Bill of Materials (BOM) architecture (`github.com/abeta-dev/go-libs@v0.9.0`) with zero business domain logic. Every package is independently importable; 33 Depth-0 pure internal leaf packages have zero internal `go-libs` imports, and 40 minimal-footprint leaf packages (`apperror`, `async`, `bodylimit`, `cache`, `circuitbreaker`, `clock`, `compress`, `cryptoutil`, `deltasync`, `env`, `etag`, `fsm`, `health`, `hmacauth`, `httpmw`, `httputil`, `jwks`, `logger`, `loopbackguard`, `maputil`, `metrics`, `pagination`, `piimask`, `ratelimit`, `rbac`, `rbaccontext`, `requestid`, `retry`, `reverseproxy`, `securityheaders`, `shutdown`, `sliceutil`, `sqlite`, `sse`, `stringutil`, `tenantguard`, `timeutil`, `uuidutil`, `validation`, `workerpool`) never pull heavy third-party frameworks (`gin`, `pgx`, or `opentelemetry`) into downstream consumer binaries.
+`go-libs` uses a single-module Bill of Materials (BOM) architecture (`github.com/abeta-dev/go-libs@v0.9.0`) with zero business domain logic. Every package is independently importable; 37 Depth-0 pure internal leaf packages have zero internal `go-libs` imports, and 44 minimal-footprint leaf packages (`apperror`, `async`, `bodylimit`, `cache`, `circuitbreaker`, `clock`, `compress`, `configlayer`, `cryptoutil`, `deltasync`, `env`, `etag`, `fieldcrypto`, `fsm`, `health`, `hmacauth`, `httpmw`, `httputil`, `jwks`, `logger`, `loopbackguard`, `maputil`, `markdownutil`, `metrics`, `pagination`, `piimask`, `ratelimit`, `rbac`, `rbaccontext`, `requestid`, `retry`, `reverseproxy`, `securityheaders`, `shutdown`, `sliceutil`, `sqlite`, `sse`, `stringutil`, `tenantguard`, `timeutil`, `urlguard`, `uuidutil`, `validation`, `workerpool`) never pull heavy third-party frameworks (`gin`, `pgx`, or `opentelemetry`) into downstream consumer binaries.
 
 ## Quick Installation
 
@@ -18,25 +18,25 @@ npx skills add abeta-dev/go-libs
 
 - [Documentation Portal](https://abeta-dev.github.io/go-libs/): Interactive package catalog, architecture blueprints, and copy-ready snippets.
 - [LLM Discovery Index (`llms.txt`)](https://abeta-dev.github.io/go-libs/llms.txt): Structured index for AI coding assistants and LLM context ingestion.
-- [pkg.go.dev API Reference](https://pkg.go.dev/github.com/abeta-dev/go-libs): Full GoDoc symbol documentation for all 46 packages.
+- [pkg.go.dev API Reference](https://pkg.go.dev/github.com/abeta-dev/go-libs): Full GoDoc symbol documentation for all 50 packages.
 - [GitHub Repository](https://github.com/abeta-dev/go-libs): Source repository, CI/CD pipelines, and issue tracker.
 - [AGENTS.md](https://github.com/abeta-dev/go-libs/blob/main/AGENTS.md): Mandatory 6-step grounding order, multi-agent skill routing table, and verification gates.
-- [Umbrella Skill (`skills/go-libs/SKILL.md`)](https://github.com/abeta-dev/go-libs/blob/main/skills/go-libs/SKILL.md): Complete 46-package router and truth gate instructions.
+- [Umbrella Skill (`skills/go-libs/SKILL.md`)](https://github.com/abeta-dev/go-libs/blob/main/skills/go-libs/SKILL.md): Complete 50-package router and truth gate instructions.
 - [System Architecture Blueprint (`docs/ARCHITECTURE.md`)](https://github.com/abeta-dev/go-libs/blob/main/docs/ARCHITECTURE.md): Layering boundaries, execution topology, and middleware chain order.
-- [End-to-End Execution Flows (`docs/FLOWS.md`)](https://github.com/abeta-dev/go-libs/blob/main/docs/FLOWS.md): Inbound middleware pipeline, cache/singleflight invalidation, SSE/precompressed delivery, loopback CSRF, HMAC auth, delta-sync, reverse proxy, outbound HTTP resilience, DB/SQLite, and graceful shutdown flows.
-- [CodeGraph & Symbol Index (`docs/CODEGRAPH.md`)](https://github.com/abeta-dev/go-libs/blob/main/docs/CODEGRAPH.md): Deterministic AST dependency DAG and exported `file:line` symbol coordinates for all 46 packages.
+- [End-to-End Execution Flows (`docs/FLOWS.md`)](https://github.com/abeta-dev/go-libs/blob/main/docs/FLOWS.md): Inbound middleware pipeline, cache/singleflight invalidation, SSE/precompressed delivery, loopback CSRF, outbound SSRF guard, field encryption, HMAC auth, delta-sync, reverse proxy, outbound HTTP resilience, DB/SQLite, and graceful shutdown flows.
+- [CodeGraph & Symbol Index (`docs/CODEGRAPH.md`)](https://github.com/abeta-dev/go-libs/blob/main/docs/CODEGRAPH.md): Deterministic AST dependency DAG and exported `file:line` symbol coordinates for all 50 packages.
 - [Versioning & Stability Matrix (`docs/VERSIONING.md`)](https://github.com/abeta-dev/go-libs/blob/main/docs/VERSIONING.md): Semantic versioning contracts and package stability tiers.
 - [Performance Benchmarks (`BENCHMARKS.md`)](https://github.com/abeta-dev/go-libs/blob/main/BENCHMARKS.md): Throughput and zero-allocation benchmark baselines.
 
 ## AI Agent Skills (`skills/`)
 
-- `skills/go-libs/SKILL.md`: Umbrella router across all 46 packages and repository verification gates.
+- `skills/go-libs/SKILL.md`: Umbrella router across all 50 packages and repository verification gates.
 - `skills/go-libs-resilience/SKILL.md`: `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics`.
-- `skills/go-libs-http-gin/SKILL.md`: `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `validation`.
-- `skills/go-libs-data-security/SKILL.md`: `db`, `sqlite`, `rbac`, `rbaccontext`, `hmacauth`, `jwks`, `cryptoutil`, `telemetry`, `logger`.
-- `skills/go-libs-foundation/SKILL.md`: `apperror`, `deltasync`, `env`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil`.
+- `skills/go-libs-http-gin/SKILL.md`: `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `urlguard`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `validation`.
+- `skills/go-libs-data-security/SKILL.md`: `db`, `sqlite`, `rbac`, `rbaccontext`, `hmacauth`, `jwks`, `cryptoutil`, `fieldcrypto`, `telemetry`, `logger`.
+- `skills/go-libs-foundation/SKILL.md`: `apperror`, `configlayer`, `deltasync`, `env`, `markdownutil`, `piimask`, `sliceutil`, `maputil`, `stringutil`, `timeutil`, `uuidutil`.
 
-## 46-Package Catalog & Primary Exported APIs
+## 50-Package Catalog & Primary Exported APIs
 
 ### 1. Resilience, Concurrency & Runtime Infrastructure (10 Packages)
 
@@ -61,7 +61,7 @@ npx skills add abeta-dev/go-libs
 - `github.com/abeta-dev/go-libs/metrics` (`@v0.9.0`): Framework-agnostic instrumentation interfaces with zero-allocation no-op defaults.
   - Exports: `metrics.Counter`, `metrics.Gauge`, `metrics.Histogram`, `metrics.NoopCounter`, `metrics.NoopGauge`, `metrics.NoopHistogram`.
 
-### 2. HTTP Transport, Edge Middleware, Streaming & Gin/Stdlib Pipelines (18 Packages)
+### 2. HTTP Transport, Edge Middleware, Streaming & Gin/Stdlib Pipelines (19 Packages)
 
 - `github.com/abeta-dev/go-libs/ginmw` (`@v0.9.0`): Unified Gin HTTP middleware suite with hardened CORS, switched-tenant membership enforcement, request timeouts, filtered access logs, and canonical SLI metrics.
   - Exports: `ginmw.AuthMiddleware`, `ginmw.GenerateToken`, `ginmw.GetClaims`, `ginmw.Compress`, `ginmw.EdgeCache`, `ginmw.EdgeCacheWithConfig`, `ginmw.EdgeCacheConfig`, `ginmw.PrecompressedFileServer`, `ginmw.PrecompressedFS`, `ginmw.ETag`, `ginmw.WriteVersionedJSON`, `ginmw.LoopbackGuard`, `ginmw.NewLoopbackGuard`, `ginmw.SSE`, `ginmw.RBAC`, `ginmw.RequirePermission`, `ginmw.RequireAnyPermission`, `ginmw.AdminOnly`, `ginmw.CORS`, `ginmw.CORSWithConfig`, `ginmw.Timeout`, `ginmw.TimeoutOption`, `ginmw.WithTimeoutExemptPaths`, `ginmw.GlobalRateLimit`, `ginmw.AuthRateLimit`, `ginmw.LimitBodyDefault`, `ginmw.LimitBodyAuth`, `ginmw.SecurityHeaders`, `ginmw.SecurityHeadersWithOptions`, `ginmw.RequestID`, `ginmw.Logger`, `ginmw.WithMinStatus`, `ginmw.WithSlowThreshold`, `ginmw.Telemetry`, `ginmw.Idempotency`, `ginmw.RequireTenant`, `ginmw.WithMembershipChecker`, `ginmw.WithMembershipResolver`, `ginmw.WithPrincipalExtractor`, `ginmw.RespondSuccess`, `ginmw.RespondError`, `ginmw.NewMetricsTracker`, `ginmw.WithServiceName`, `ginmw.REDMetrics`, `ginmw.MetricsEndpoint`, `ginmw.ErrorHandler`, `ginmw.Recovery`, `ginmw.RateLimit`.
@@ -75,8 +75,10 @@ npx skills add abeta-dev/go-libs
   - Exports: `loopbackguard.ValidateLoopbackAddr`, `loopbackguard.GenerateCSRFToken`, `loopbackguard.Guard`, `loopbackguard.New`, `WithAllowedHosts`, `WithAllowedOrigins`, `WithCSRFToken`, `WithCSRFHeader`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithStrictReferer`, `WithAutoNativeBypass`, `WithDisableCSRF`, `WithSafeMethods`, `WithExemptPaths`, `WithStrictSecFetchSite`, `WithRequireLoopbackPeer`.
 - `github.com/abeta-dev/go-libs/reverseproxy` (`@v0.9.0`): Minimal-footprint allowlisted HTTP reverse proxy importing only stdlib + `circuitbreaker` with per-route `(Method, Path)` validation, body limits, circuit breakers (`CircuitStates`), strict header allowlisting, and SSE chunk flushing.
   - Exports: `reverseproxy.Route`, `reverseproxy.Config`, `reverseproxy.Proxy`, `reverseproxy.New`, `(*Proxy).CircuitStates`, `reverseproxy.DefaultTimeout`, `reverseproxy.DefaultMaxBodyBytes`, `reverseproxy.DefaultBreakerMaxFailures`, `reverseproxy.DefaultBreakerResetTimeout`, `reverseproxy.ErrInvalidBaseURL`, `reverseproxy.ErrNoRoutes`, `reverseproxy.ErrInvalidRoute`.
-- `github.com/abeta-dev/go-libs/sse` (`@v0.9.0`): First-class Server-Sent Events (`text/event-stream`) streaming and upstream relay helper with flushing, idle heartbeat keepalives, `Last-Event-ID`, and clean context cancellation.
-  - Exports: `sse.Stream`, `sse.Event`, `sse.NewStream`, `sse.Handler`, `sse.RelayStream`, `sse.RelayOption`, `sse.WithRelayHeartbeat`, `sse.WithHeartbeat`, `sse.WithHeartbeatComment`, `sse.WithRetry`, `sse.WithHeaders`, `sse.ErrStreamingUnsupported`, `sse.ErrStreamClosed`, `sse.ErrNilSource`.
+- `github.com/abeta-dev/go-libs/sse` (`@v0.9.0`): First-class Server-Sent Events (`text/event-stream`) streaming, upstream relay, and sharded in-memory pub/sub `Hub` with per-key quotas, non-blocking drops, silent observers, heartbeats, and `Last-Event-ID`.
+  - Exports: `sse.Stream`, `sse.Event`, `sse.NewStream`, `sse.Handler`, `sse.RelayStream`, `sse.RelayOption`, `sse.WithRelayHeartbeat`, `sse.WithHeartbeat`, `sse.WithHeartbeatComment`, `sse.WithRetry`, `sse.WithHeaders`, `sse.Hub`, `sse.NewHub`, `sse.HubOption`, `sse.WithShardCount`, `sse.WithMaxPerKey`, `sse.WithBufferSize`, `sse.SubscribeOption`, `sse.WithSilent`, `sse.Subscription`, `sse.ErrStreamingUnsupported`, `sse.ErrStreamClosed`, `sse.ErrNilSource`, `sse.ErrTooManyStreams`, `sse.ErrHubClosed`.
+- `github.com/abeta-dev/go-libs/urlguard` (`@v0.9.0`): Zero-dependency SSRF-safe outbound URL validator, canonicalizer, private/metadata IP classifier, redirect-chain `SafeCheckRedirect`, and DNS-rebinding-resistant `SafeDialContext`.
+  - Exports: `urlguard.Validate`, `urlguard.Clean`, `urlguard.IsBlockedIP`, `urlguard.SafeDialContext`, `urlguard.SafeCheckRedirect`, `urlguard.Resolver`, `urlguard.Option`, `urlguard.WithAllowHTTP`, `urlguard.WithAllowPrivateIPs`, `urlguard.WithMaxLength`, `urlguard.WithMaxRedirects`, `urlguard.WithAllowedSchemes`, `urlguard.WithResolver`, `urlguard.DefaultMaxLength`, `urlguard.DefaultMaxRedirects`, `urlguard.ErrEmptyURL`, `urlguard.ErrURLTooLong`, `urlguard.ErrInvalidURL`, `urlguard.ErrSchemeNotAllowed`, `urlguard.ErrUserInfoNotAllowed`, `urlguard.ErrHostNotAllowed`, `urlguard.ErrBlockedIP`, `urlguard.ErrResolutionFailed`, `urlguard.ErrTooManyRedirects`.
 - `github.com/abeta-dev/go-libs/httpclient` (`@v0.9.0`): Resilient composed HTTP client chaining RateLimiter -> CircuitBreaker -> Retry -> Per-Attempt Timeout -> Tuned Transport.
   - Exports: `httpclient.DefaultTransport`, `httpclient.NewInstrumented`, `httpclient.New`, `httpclient.NewRoundTripper`, `WithRetry`, `WithCircuitBreaker`, `WithRateLimiter`, `WithPerAttemptTimeout`, `WithTotalTimeout`, `WithTelemetry`.
 - `github.com/abeta-dev/go-libs/httputil` (`@v0.9.0`): Standardized JSON response writers, hardened CORS middleware with strict HTTPS preview patterns, safe URL validation, and RFC 6266 Content-Disposition helpers for `net/http`.
@@ -89,10 +91,10 @@ npx skills add abeta-dev/go-libs
   - Exports: `health.Service`, `health.New`, `health.WithChecker`, `LivenessHandler`, `ReadinessHandler`, `Handler`.
 - `github.com/abeta-dev/go-libs/requestid` (`@v0.9.0`): W3C correlation ID (`X-Request-ID`) generator, HTTP middleware, and context propagator.
   - Exports: `requestid.Middleware`, `requestid.FromContext`, `requestid.Header`.
-- `github.com/abeta-dev/go-libs/recovery` (`@v0.9.0`): Panic-to-JSON-500 `net/http` middleware with structured `slog` stack logging and OpenTelemetry span error recording.
-  - Exports: `recovery.Middleware`, `recovery.WithLogger`.
-- `github.com/abeta-dev/go-libs/securityheaders` (`@v0.9.0`): OWASP defensive HTTP header middleware (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options`, `X-Content-Type-Options`) with local-first `WithDisableHSTS()` and `WithCacheControl(...)`.
-  - Exports: `securityheaders.New`, `securityheaders.Default`, `securityheaders.WithDisableHSTS`, `securityheaders.WithCacheControl`, `securityheaders.WithCSP`, `securityheaders.WithServerName`, `securityheaders.WithHSTSMaxAge`, `securityheaders.WithPermissionsPolicy`.
+- `github.com/abeta-dev/go-libs/recovery` (`@v0.9.0`): Panic-to-JSON-500 `net/http` middleware with structured `slog` stack logging, custom panic telemetry hooks (`WithPanicHook`, `WithDisableDefaultLog`), and OpenTelemetry span error recording.
+  - Exports: `recovery.Middleware`, `recovery.WithLogger`, `recovery.WithPanicHook`, `recovery.WithDisableDefaultLog`.
+- `github.com/abeta-dev/go-libs/securityheaders` (`@v0.9.0`): OWASP defensive HTTP header middleware (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options`, `X-Content-Type-Options`) with local-first `WithDisableHSTS()`, `WithCacheControl(...)`, and per-request `WithCSPResolver(...)`.
+  - Exports: `securityheaders.New`, `securityheaders.Default`, `securityheaders.WithDisableHSTS`, `securityheaders.WithCacheControl`, `securityheaders.WithCSP`, `securityheaders.WithCSPResolver`, `securityheaders.WithServerName`, `securityheaders.WithHSTSMaxAge`, `securityheaders.WithPermissionsPolicy`.
 - `github.com/abeta-dev/go-libs/bodylimit` (`@v0.9.0`): HTTP request body byte-limit middleware preventing payload inflation attacks.
   - Exports: `bodylimit.New`, `bodylimit.MB`, `bodylimit.KB`, `bodylimit.String`.
 - `github.com/abeta-dev/go-libs/validation` (`@v0.9.0`): Human-readable `go-playground/validator/v10` struct validation error formatter.
@@ -100,12 +102,14 @@ npx skills add abeta-dev/go-libs
 - `github.com/abeta-dev/go-libs/tenantguard` (`@v0.9.0`): Zero-dependency `net/http` cross-tenant IDOR guard verifying tenant header membership via `MembershipResolver` or `MembershipChecker` with fail-closed `400`/`403` enforcement and context propagation.
   - Exports: `tenantguard.RequireTenant`, `tenantguard.Config`, `tenantguard.Principal`, `tenantguard.MembershipChecker`, `tenantguard.MembershipResolver`, `tenantguard.MembershipResolverFunc`, `tenantguard.WithMembershipResolver`, `tenantguard.MembershipResolverFromContext`, `tenantguard.WithTenantID`, `tenantguard.TenantIDFromContext`, `tenantguard.DefaultHeaderName`.
 
-### 3. Data Access, Security, RBAC & Observability (9 Packages)
+### 3. Data Access, Security, RBAC & Observability (10 Packages)
 
 - `github.com/abeta-dev/go-libs/db` (`@v0.9.0`): PostgreSQL `pgxpool` connection lifecycle, `DBTX` / `TxBeginner` interfaces, and context-propagated transactional execution.
   - Exports: `db.Connect`, `db.WithTx`, `db.WithQuerier`, `db.GetQuerier`, `db.DBTX`, `db.TxBeginner`, `db.WithMaxConns`, `db.WithMinConns`.
 - `github.com/abeta-dev/go-libs/sqlite` (`@v0.9.0`): Zero-dependency, driver-agnostic embedded SQLite WAL helper over `database/sql` with `busy_timeout`, `BEGIN IMMEDIATE` write transactions, `PRAGMA user_version` migrations, WAL checkpointing, and atomic `VACUUM INTO` backups.
   - Exports: `sqlite.Open`, `sqlite.Wrap`, `sqlite.DB`, `sqlite.Querier`, `sqlite.WithQuerier`, `sqlite.GetQuerier`, `sqlite.Migration`, `sqlite.MigrationResult`, `sqlite.CheckpointMode`, `sqlite.CheckpointStats`, `sqlite.SynchronousMode`, `sqlite.WithDriver`, `sqlite.WithBusyTimeout`, `sqlite.WithSynchronous`, `sqlite.WithJournalMode`, `sqlite.WithForeignKeys`, `sqlite.WithCacheSizeKB`, `sqlite.WithMaxOpenConns`.
+- `github.com/abeta-dev/go-libs/fieldcrypto` (`@v0.9.0`): Zero-dependency versioned AES-256-GCM field-level encryption with HKDF-SHA256 encryption/MAC subkey separation, optional AAD binding, constant-time deterministic blind indexing, and transparent legacy-key decryption fallback.
+  - Exports: `fieldcrypto.Keyring`, `fieldcrypto.NewKeyring`, `fieldcrypto.Option`, `fieldcrypto.WithLegacyKey`, `fieldcrypto.WithInfo`, `fieldcrypto.WithVersionPrefix`, `(*Keyring).Encrypt`, `(*Keyring).Decrypt`, `(*Keyring).EncryptWithAAD`, `(*Keyring).DecryptWithAAD`, `(*Keyring).BlindIndex`, `(*Keyring).VerifyBlindIndex`, `(*Keyring).IsEncrypted`, `fieldcrypto.DefaultVersionPrefix`, `fieldcrypto.DefaultInfo`, `fieldcrypto.MinKeyLength`, `fieldcrypto.ErrInvalidKey`, `fieldcrypto.ErrInvalidPrefix`, `fieldcrypto.ErrInvalidCiphertext`, `fieldcrypto.ErrDecryptionFailed`.
 - `github.com/abeta-dev/go-libs/hmacauth` (`@v0.9.0`): Zero-dependency canonical HMAC-SHA256 request signing/verification, bounded sliding-window anti-replay `NonceStore`, private/Tailscale CGNAT IP filtering, and `net/http` middleware.
   - Exports: `hmacauth.SignRequest`, `hmacauth.VerifySignature`, `hmacauth.NonceStore`, `hmacauth.NewNonceStore`, `hmacauth.IsPrivateOrTailscaleIP`, `hmacauth.Config`, `hmacauth.NewMiddleware`, `hmacauth.DefaultTimestampHeader`, `hmacauth.DefaultNonceHeader`, `hmacauth.DefaultSignatureHeader`, `hmacauth.DefaultMaxClockSkew`, `hmacauth.DefaultMaxBodyBytes`, `hmacauth.ErrMissingSecret`.
 - `github.com/abeta-dev/go-libs/rbac` (`@v0.9.0`): Multi-segment wildcard Role-Based Access Control policy evaluator.
@@ -114,19 +118,23 @@ npx skills add abeta-dev/go-libs
   - Exports: `rbaccontext.WithPermissions`, `rbaccontext.Permissions`, `rbaccontext.Can`, `rbaccontext.CanAny`, `rbaccontext.CanAll`.
 - `github.com/abeta-dev/go-libs/jwks` (`@v0.9.0`): Thread-safe cached ECDSA P-256 JWKS public key resolver with stale-key fallback on upstream outage.
   - Exports: `jwks.Resolver`, `jwks.NewResolver`, `jwks.GetECPublicKey`.
-- `github.com/abeta-dev/go-libs/cryptoutil` (`@v0.9.0`): Fail-closed AES-256-GCM AEAD field cipher + HKDF keyring, constant-time HMAC-SHA256 hex, bcrypt password hashing (OWASP cost 12), and CSPRNG temporary password generation.
+- `github.com/abeta-dev/go-libs/cryptoutil` (`@v0.9.0`): Multi-KID fail-closed AES-256-GCM AEAD field cipher + HKDF keyring, constant-time HMAC-SHA256 hex, bcrypt password hashing (OWASP cost 12), and CSPRNG temporary password generation.
   - Exports: `cryptoutil.Keyring`, `cryptoutil.NewKeyring`, `cryptoutil.DeriveKeyHKDF`, `cryptoutil.FieldCipher`, `cryptoutil.NewFieldCipher`, `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, `cryptoutil.VerifyHMACSHA256Hex`, `cryptoutil.HashPassword`, `cryptoutil.ComparePassword`, `cryptoutil.IsCorrectPassword`, `cryptoutil.GenerateTempPassword`.
 - `github.com/abeta-dev/go-libs/telemetry` (`@v0.9.0`): OpenTelemetry distributed tracing provider setup (`WithTracerProvider`), W3C trace/span extraction (`TraceAndSpanID`), and span helpers.
   - Exports: `telemetry.NewTracerProvider`, `telemetry.WithTracerProvider`, `telemetry.TraceAndSpanID`, `telemetry.InitProvider`, `telemetry.StartSpan`.
 - `github.com/abeta-dev/go-libs/logger` (`@v0.9.0`): Request-context aware structured `slog` logger with PII field redaction, pluggable value scrubbers, zero-OTel trace correlation, and log sampling.
   - Exports: `logger.Default`, `logger.FromContext`, `logger.WithContext`, `logger.WithField`, `logger.WithFields`, `logger.NewRedactingHandler`, `logger.WithValueScrubber`, `logger.NewTraceContextHandler`, `logger.NewSamplingHandler`.
 
-### 4. Foundational Type-Safe Utilities & Domain Errors (9 Packages)
+### 4. Foundational Type-Safe Utilities & Domain Errors (11 Packages)
 
 - `github.com/abeta-dev/go-libs/apperror` (`@v0.9.0`): Canonical structured domain error hierarchy mapping cleanly to HTTP status codes with `errors.Is` support.
   - Exports: `apperror.Error`, `apperror.Code`, `apperror.New`, `apperror.Wrap`, `apperror.Is`, `apperror.BadRequest`, `apperror.Unauthorized`, `apperror.Forbidden`, `apperror.NotFound`, `apperror.Conflict`, `apperror.Internal`, `CodeBadRequest`, `CodeUnauthorized`, `CodeForbidden`, `CodeNotFound`, `CodeConflict`, `CodeInternal`.
+- `github.com/abeta-dev/go-libs/configlayer` (`@v0.9.0`): Zero-dependency generic layered configuration resolver supporting last-wins and most-restrictive merge policies, string allowlists, and hard bounds clamping.
+  - Exports: `configlayer.MergePolicy`, `configlayer.PolicyLastWins`, `configlayer.PolicyMostRestrictiveMin`, `configlayer.PolicyMostRestrictiveMax`, `configlayer.PolicyMostRestrictiveAND`, `configlayer.PolicyMostRestrictiveOR`, `configlayer.DefaultLayerName`, `configlayer.IntRule`, `configlayer.BoolRule`, `configlayer.StringRule`, `configlayer.Layer[T]`, `configlayer.Resolution[T]`, `configlayer.ResolveInt`, `configlayer.ResolveBool`, `configlayer.ResolveString`.
 - `github.com/abeta-dev/go-libs/deltasync` (`@v0.9.0`): Zero-dependency generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with tombstone-safe conflict resolution, deterministic outgoing delta sorting, and tombstone compaction.
   - Exports: `deltasync.Record[T]`, `deltasync.MergeStats`, `deltasync.MergeResult[T]`, `deltasync.MergeLWW`, `deltasync.PruneTombstones`.
+- `github.com/abeta-dev/go-libs/markdownutil` (`@v0.9.0`): Zero-dependency single-pass `O(n)` safe Markdown inline link sanitizer and extractor resistant to XSS URI schemes and adversarial unbalanced delimiters.
+  - Exports: `markdownutil.Link`, `markdownutil.LinkValidator`, `markdownutil.DefaultLinkValidator`, `markdownutil.SanitizeLinks`, `markdownutil.ExtractLinks`.
 - `github.com/abeta-dev/go-libs/uuidutil` (`@v0.9.0`): Centralized RFC 4122 / RFC 9562 UUID v4 and time-ordered UUID v7 generation and validation.
   - Exports: `uuidutil.New`, `uuidutil.NewString`, `uuidutil.NewV7`, `uuidutil.NewV7String`, `uuidutil.Parse`, `uuidutil.ParsePtr`, `uuidutil.MustParse`, `uuidutil.IsValid`, `uuidutil.IsNil`, `uuidutil.Nil`.
 - `github.com/abeta-dev/go-libs/env` (`@v0.9.0`): Zero-dependency typed OS environment variable parsers with fallback defaults and panic-on-missing `Must*` variants.
@@ -135,8 +143,8 @@ npx skills add abeta-dev/go-libs
   - Exports: `sliceutil.Reduce`, `sliceutil.GroupBy`, `sliceutil.Chunk`, `sliceutil.Unique`, `sliceutil.Flatten`, `sliceutil.First`.
 - `github.com/abeta-dev/go-libs/maputil` (`@v0.9.0`): Generic type-safe map operations beyond standard library `maps`.
   - Exports: `maputil.Merge`, `maputil.Filter`.
-- `github.com/abeta-dev/go-libs/stringutil` (`@v0.9.0`): Sensitive PII masking (`MaskEmail`, `MaskPhone`), safe truncation, and CSPRNG string generation.
-  - Exports: `stringutil.OrDefault`, `stringutil.MaskEmail`, `stringutil.MaskPhone`, `stringutil.TrimAndLower`, `stringutil.Truncate`, `stringutil.RandomAlphanumeric`, `stringutil.RandomSecureString`, `stringutil.RandomStringFromReader`.
+- `github.com/abeta-dev/go-libs/stringutil` (`@v0.9.0`): Sensitive PII masking (`MaskEmail`, `MaskPhone`), safe truncation, CSPRNG string generation, and validated prefixed identifiers (`PrefixedID`).
+  - Exports: `stringutil.OrDefault`, `stringutil.MaskEmail`, `stringutil.MaskPhone`, `stringutil.TrimAndLower`, `stringutil.Truncate`, `stringutil.RandomAlphanumeric`, `stringutil.RandomSecureString`, `stringutil.RandomStringFromReader`, `stringutil.PrefixedID`, `stringutil.PrefixedIDFromReader`.
 - `github.com/abeta-dev/go-libs/piimask` (`@v0.9.0`): Rune-safe PII masking (`MaskPersonName`, `MaskIdentifier`), salted SHA-256 client IP digests (`HashClientIP`), OTP/Bearer/API-key scrubbing (`ScrubOTPsAndSecrets`), and recursive map redaction (`ScrubMap`) for DPDP/GDPR logs.
   - Exports: `piimask.MaskPersonName`, `piimask.MaskIdentifier`, `piimask.HashClientIP`, `piimask.ScrubOTPsAndSecrets`, `piimask.ScrubMap`.
 - `github.com/abeta-dev/go-libs/timeutil` (`@v0.9.0`): Parametric timezone conversion, strict ISO date parsing, day boundary helpers, and business day arithmetic.
@@ -146,7 +154,7 @@ npx skills add abeta-dev/go-libs
 
 `go-libs` is the foundational operational layer of the 4-repository **Abeta Go Ecosystem**:
 
-1. **`go-libs@v0.9.0`** (`github.com/abeta-dev/go-libs`): 46 zero-business-logic foundational Go packages for HTTP/Gin & stdlib `httpmw` middleware, hardened CORS/URL/RFC 6266 helpers, AES-256-GCM AEAD + HKDF keyrings, request deadlines, canonical SLI metrics, allowlisted `reverseproxy`, SSE streaming/relay, ETag, loopback CSRF guards, `hmacauth`, `deltasync`, resilience, concurrency, PostgreSQL & embedded SQLite WAL, RBAC, and OpenTelemetry.
+1. **`go-libs@v0.9.0`** (`github.com/abeta-dev/go-libs`): 50 zero-business-logic foundational Go packages for HTTP/Gin & stdlib `httpmw` middleware, hardened CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, SSRF `urlguard`, allowlisted `reverseproxy`, SSE streaming/relay/`Hub`, ETag, loopback CSRF guards, AEAD/HKDF field crypto (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `markdownutil`, resilience, concurrency, PostgreSQL & embedded SQLite WAL, RBAC, and OpenTelemetry.
    - Docs Portal: https://abeta-dev.github.io/go-libs/
    - GoDoc: https://pkg.go.dev/github.com/abeta-dev/go-libs
 2. **`go-fintech-india@v0.7.1`** (`github.com/abeta-dev/go-fintech-india`): Zero-dependency Indian FinTech & statutory compliance engine (`21` domain files, `270` exported symbols: exact `int64` paise `Money` math, deterministic `CalculateGST` `CGST+SGST`/`IGST`, statutory `CalculateTDS` + Section 206AA, EPF/EPS & ESIC calculators + ECR/CSV, Form 24Q salary TDS, Tally Prime XML vouchers, bulk PII scanner/redactor, `GSTIN` Mod-36, `PAN`, `Aadhaar` Verhoeff D5, `<100ns` offline `IFSC`/`MICR`, NPCI `UPI` URIs, Razorpay/Cashfree/PhonePe webhooks, Indian `FY`/Advance Tax, MCA Schedule III aging).

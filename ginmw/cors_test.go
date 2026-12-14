@@ -83,12 +83,31 @@ func TestCORS_WildcardHardeningAndCORSWithConfig(t *testing.T) {
 		assert.Equal(t, "true", w.Header().Get("Access-Control-Allow-Credentials"))
 		assert.Len(t, w.Header().Values("Vary"), 1)
 
-		// Disallowed preflight -> 403
+		// Disallowed preflight -> 403 and preserves Vary: Origin
 		preReq := httptest.NewRequest(http.MethodOptions, "/test", nil)
 		preReq.Header.Set("Origin", "https://evil.example.net")
 		preW := httptest.NewRecorder()
 		r.ServeHTTP(preW, preReq)
 		assert.Equal(t, http.StatusForbidden, preW.Code)
 		assert.Empty(t, preW.Header().Get("Access-Control-Allow-Origin"))
+		assert.Contains(t, preW.Header().Get("Vary"), "Origin")
+
+		// Origin: null is never allowed
+		nullReq := httptest.NewRequest(http.MethodGet, "/test", nil)
+		nullReq.Header.Set("Origin", "null")
+		nullW := httptest.NewRecorder()
+		r.ServeHTTP(nullW, nullReq)
+		assert.Empty(t, nullW.Header().Get("Access-Control-Allow-Origin"))
+		assert.Contains(t, nullW.Header().Get("Vary"), "Origin")
+	})
+
+	t.Run("disallowed origin on exact allowlist still emits Vary Origin", func(t *testing.T) {
+		r := newRouter(ginmw.CORS([]string{"https://console.example.com"}))
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set("Origin", "https://evil.example.net")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
+		assert.Equal(t, "Origin", w.Header().Get("Vary"))
 	})
 }

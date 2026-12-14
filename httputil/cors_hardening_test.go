@@ -52,12 +52,24 @@ func TestCORS_WildcardHardeningAndPatterns(t *testing.T) {
 	}
 
 	blockedOrigins := []string{
+		"null",
+		"NULL",
 		"http://app.example.com",
+		"HTTPS://app.example.com",
 		"https://evil.com/.example.com",
 		"https://user@.example.com",
 		"https://user:pass@app.example.com",
 		"https://evil.com?.example.com",
 		"https://evil.com#.example.com",
+		"https://app.example.com?",
+		"https://app.example.com#",
+		"https://app.example.com:0",
+		"https://app.example.com:99999",
+		"https://evil%2f.example.com",
+		"https://-bad.example.com",
+		"https://bad-.example.com",
+		"https://foo_bar.example.com",
+		"https://" + string(make([]byte, 64)) + ".example.com",
 		"https://notexample.com",
 		"https://example.com",
 		"https://.example.com",
@@ -78,8 +90,30 @@ func TestCORS_WildcardHardeningAndPatterns(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code)
 			assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
 			assert.Empty(t, rec.Header().Get("Access-Control-Allow-Credentials"))
+			assert.Contains(t, rec.Header().Get("Vary"), "Origin")
 		})
 	}
+
+	t.Run("null origin never allowed even if listed in AllowedOrigins", func(t *testing.T) {
+		nullCfg := httputil.DefaultCORSConfig("null")
+		allowed, isStar := httputil.MatchCORSOrigin("null", nullCfg)
+		assert.False(t, allowed)
+		assert.False(t, isStar)
+	})
+
+	t.Run("overlong DNS label rejected in wildcard subdomain", func(t *testing.T) {
+		longLabel := "https://" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + ".example.com"
+		allowed, _ := httputil.MatchCORSOrigin(longLabel, cfg)
+		assert.False(t, allowed)
+	})
+
+	t.Run("originless request still receives Vary Origin for origin-restricted policy", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Header().Get("Vary"), "Origin")
+	})
 
 	t.Run("reject disallowed preflight returns 403", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api", nil)

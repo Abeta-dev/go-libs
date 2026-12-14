@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // DefaultMaxURLLength is the maximum URL length permitted by ValidateSafeURL
@@ -36,10 +37,15 @@ type URLOptions struct {
 	AllowUserInfo bool
 }
 
-// ValidateSafeURL parses and validates raw as an absolute HTTP(S) URL according
-// to opts. It rejects empty strings, control characters, backslashes, relative
-// URLs, missing hosts, disallowed schemes (such as javascript: or data:),
+// ValidateSafeURL parses and validates raw as a syntactically safe absolute
+// HTTP(S) URL according to opts. It rejects empty strings, ASCII/Unicode C1
+// control characters, BiDi overrides, embedded whitespace, backslashes, relative
+// URLs, missing or malformed hosts (leading/multi-dot labels, IPv6 zone IDs),
+// out-of-range ports, disallowed schemes (such as javascript: or data:),
 // excessive lengths, and (by default) embedded userinfo.
+//
+// For outbound SSRF defense (blocking private/loopback/metadata IPs, DNS
+// rebinding, and redirect-chain SSRF), use package urlguard instead.
 func ValidateSafeURL(raw string, opts URLOptions) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -54,7 +60,7 @@ func ValidateSafeURL(raw string, opts URLOptions) (string, error) {
 		return "", ErrURLTooLong
 	}
 
-	if hasControlOrBackslash(trimmed) {
+	if hasDisallowedURLRune(trimmed) {
 		return "", ErrInvalidURL
 	}
 
@@ -68,7 +74,7 @@ func ValidateSafeURL(raw string, opts URLOptions) (string, error) {
 		return "", ErrDisallowedURLScheme
 	}
 
-	if u.Opaque != "" || u.Host == "" || strings.HasSuffix(u.Host, ":") || u.Hostname() == "" {
+	if !isValidURLHostAndPort(u) {
 		return "", ErrInvalidURL
 	}
 
@@ -80,10 +86,20 @@ func ValidateSafeURL(raw string, opts URLOptions) (string, error) {
 	return u.String(), nil
 }
 
-func hasControlOrBackslash(s string) bool {
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if b < 0x20 || b == 0x7f || b == '\\' {
+func isValidURLHostAndPort(u *url.URL) bool {
+	if u.Opaque != "" || u.Host == "" || strings.HasSuffix(u.Host, ":") || strings.Contains(u.Host, "%") {
+		return false
+	}
+	host := u.Hostname()
+	if host == "" || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	return isValidPort(u.Port())
+}
+
+func hasDisallowedURLRune(s string) bool {
+	for _, r := range s {
+		if r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) || isBidiOrFormatRune(r) {
 			return true
 		}
 	}

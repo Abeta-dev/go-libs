@@ -3,6 +3,7 @@
 package recovery_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -129,4 +130,54 @@ func TestMiddleware_PanicUnmatchedRoute(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, codes.Error, span.status)
 	assert.Equal(t, "unmatched", span.attrs["http.route"].AsString())
+}
+
+func TestMiddleware_WithPanicHookAndDisableDefaultLog(t *testing.T) {
+	var logBuf bytes.Buffer
+	customLog := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	var hookCalled bool
+	var capturedPath string
+	var capturedRecovered any
+	var capturedStack []byte
+
+	mw := recovery.Middleware(
+		nil,
+		recovery.WithLogger(customLog),
+		recovery.WithDisableDefaultLog(),
+		recovery.WithPanicHook(func(r *http.Request, recovered any, stack []byte) {
+			hookCalled = true
+			capturedPath = r.URL.Path
+			capturedRecovered = recovered
+			capturedStack = stack
+		}),
+	)
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("custom hook panic")
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/hooked", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.True(t, hookCalled)
+	assert.Equal(t, "/hooked", capturedPath)
+	assert.Equal(t, "custom hook panic", capturedRecovered)
+	assert.NotEmpty(t, capturedStack)
+	assert.Empty(t, logBuf.String(), "default slog output must be suppressed when WithDisableDefaultLog is enabled")
+
+	// A panicking panicHook must be isolated so the 500 JSON response is still written.
+	mwBadHook := recovery.Middleware(
+		recovery.WithDisableDefaultLog(),
+		recovery.WithPanicHook(func(_ *http.Request, _ any, _ []byte) {
+			panic("hook crashed")
+		}),
+	)
+	recBadHook := httptest.NewRecorder()
+	mwBadHook(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		panic("handler panic")
+	})).ServeHTTP(recBadHook, httptest.NewRequest(http.MethodGet, "/bad-hook", nil))
+	assert.Equal(t, http.StatusInternalServerError, recBadHook.Code)
 }

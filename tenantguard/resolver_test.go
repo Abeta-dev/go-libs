@@ -129,5 +129,28 @@ func TestRequireTenant_WithMembershipResolver(t *testing.T) {
 		if recErr.Code != http.StatusForbidden {
 			t.Fatalf("expected 403 on resolver error, got %d", recErr.Code)
 		}
+
+		// Multiple X-Tenant-ID headers -> 400 INVALID_TENANT (blocks header smuggling)
+		reqDup := httptest.NewRequest(http.MethodGet, "/items", nil).WithContext(ctx)
+		reqDup.Header.Add("X-Tenant-ID", "t-ok")
+		reqDup.Header.Add("X-Tenant-ID", "t-victim")
+		reqDup.Header.Set("X-User-ID", "u-1")
+		recDup := httptest.NewRecorder()
+		h.ServeHTTP(recDup, reqDup)
+		if recDup.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 on duplicate tenant headers, got %d", recDup.Code)
+		}
+
+		// Control character / embedded whitespace in tenant header -> 400 INVALID_TENANT
+		for _, badTID := range []string{"t-ok\r\nEvil: 1", "t-ok\x00admin", "t ok"} {
+			reqBad := httptest.NewRequest(http.MethodGet, "/items", nil).WithContext(ctx)
+			reqBad.Header.Set("X-Tenant-ID", badTID)
+			reqBad.Header.Set("X-User-ID", "u-1")
+			recBad := httptest.NewRecorder()
+			h.ServeHTTP(recBad, reqBad)
+			if recBad.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400 for invalid tenant ID %q, got %d", badTID, recBad.Code)
+			}
+		}
 	})
 }

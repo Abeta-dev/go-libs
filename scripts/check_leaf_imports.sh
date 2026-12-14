@@ -5,11 +5,11 @@ set -euo pipefail
 # Leaf Package Import Isolation & Minimal Footprint Gate
 #
 # Guarantees that:
-#   1. Gate 1 (Depth-0 Pure Internal Leaf DAG Isolation): All 33 pure leaf
+#   1. Gate 1 (Depth-0 Pure Internal Leaf DAG Isolation): All 37 pure leaf
 #      packages have zero internal github.com/abeta-dev/go-libs/* production
 #      imports, preventing circular or accidental intra-repo coupling.
 #   2. Gate 2 (Minimal-Footprint Isolated go.mod Sandbox Gate): Importing any
-#      of the 40 lightweight minimal-footprint packages in isolation does NOT
+#      of the 44 lightweight minimal-footprint packages in isolation does NOT
 #      drag heavy third-party dependencies (gin, pgx, opentelemetry) into a
 #      consumer's go.sum or compiled binary.
 # ==============================================================================
@@ -24,9 +24,11 @@ PURE_LEAF_PACKAGES=(
   "bodylimit"
   "clock"
   "compress"
+  "configlayer"
   "deltasync"
   "env"
   "etag"
+  "fieldcrypto"
   "fsm"
   "health"
   "hmacauth"
@@ -34,6 +36,7 @@ PURE_LEAF_PACKAGES=(
   "jwks"
   "loopbackguard"
   "maputil"
+  "markdownutil"
   "metrics"
   "pagination"
   "piimask"
@@ -50,6 +53,7 @@ PURE_LEAF_PACKAGES=(
   "telemetry"
   "tenantguard"
   "timeutil"
+  "urlguard"
   "uuidutil"
   "validation"
 )
@@ -62,10 +66,12 @@ LEAF_PACKAGES=(
   "circuitbreaker"
   "clock"
   "compress"
+  "configlayer"
   "cryptoutil"
   "deltasync"
   "env"
   "etag"
+  "fieldcrypto"
   "fsm"
   "health"
   "hmacauth"
@@ -75,6 +81,7 @@ LEAF_PACKAGES=(
   "logger"
   "loopbackguard"
   "maputil"
+  "markdownutil"
   "metrics"
   "pagination"
   "piimask"
@@ -92,6 +99,7 @@ LEAF_PACKAGES=(
   "stringutil"
   "tenantguard"
   "timeutil"
+  "urlguard"
   "uuidutil"
   "validation"
   "workerpool"

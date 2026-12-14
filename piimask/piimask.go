@@ -16,6 +16,7 @@ const (
 	redactedToken = "Bearer [REDACTED_TOKEN]" //nolint:gosec // G101: static redaction placeholder, not a credential
 	redactedKey   = "[REDACTED_KEY]"
 	redactedValue = "[REDACTED]"
+	maxScrubDepth = 64
 )
 
 var defaultSensitiveMapKeys = []string{
@@ -199,40 +200,92 @@ func ScrubMap(in map[string]any, sensitiveKeys ...string) map[string]any {
 			keys = append(keys, trimmed)
 		}
 	}
-	return scrubMapRecursive(in, keys)
+	return scrubMapRecursive(in, keys, 0)
 }
 
-func scrubMapRecursive(in map[string]any, sensitiveKeys []string) map[string]any {
+func scrubMapRecursive(in map[string]any, sensitiveKeys []string, depth int) map[string]any {
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		if isSensitiveMapKey(k, sensitiveKeys) {
 			out[k] = redactedValue
 			continue
 		}
-		out[k] = scrubAnyValue(v, sensitiveKeys)
+		out[k] = scrubAnyValue(v, sensitiveKeys, depth+1)
 	}
 	return out
 }
 
-func scrubAnyValue(v any, sensitiveKeys []string) any {
+func scrubStringMap(in map[string]string, sensitiveKeys []string) any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		if isSensitiveMapKey(k, sensitiveKeys) {
+			out[k] = redactedValue
+			continue
+		}
+		out[k], _ = ScrubOTPsAndSecrets(v)
+	}
+	return out
+}
+
+func scrubAnySlice(in []any, sensitiveKeys []string, depth int) any {
+	if in == nil {
+		return nil
+	}
+	out := make([]any, len(in))
+	for i, elem := range in {
+		out[i] = scrubAnyValue(elem, sensitiveKeys, depth+1)
+	}
+	return out
+}
+
+func scrubMapSlice(in []map[string]any, sensitiveKeys []string, depth int) any {
+	if in == nil {
+		return nil
+	}
+	out := make([]map[string]any, len(in))
+	for i, elem := range in {
+		if elem != nil {
+			out[i] = scrubMapRecursive(elem, sensitiveKeys, depth+1)
+		}
+	}
+	return out
+}
+
+func scrubStringSlice(in []string) any {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, elem := range in {
+		out[i], _ = ScrubOTPsAndSecrets(elem)
+	}
+	return out
+}
+
+func scrubAnyValue(v any, sensitiveKeys []string, depth int) any {
+	if depth >= maxScrubDepth {
+		return redactedValue
+	}
 	switch val := v.(type) {
 	case string:
 		scrubbed, _ := ScrubOTPsAndSecrets(val)
 		return scrubbed
 	case map[string]any:
-		return scrubMapRecursive(val, sensitiveKeys)
+		if val == nil {
+			return nil
+		}
+		return scrubMapRecursive(val, sensitiveKeys, depth)
+	case map[string]string:
+		return scrubStringMap(val, sensitiveKeys)
 	case []any:
-		out := make([]any, len(val))
-		for i, elem := range val {
-			out[i] = scrubAnyValue(elem, sensitiveKeys)
-		}
-		return out
+		return scrubAnySlice(val, sensitiveKeys, depth)
+	case []map[string]any:
+		return scrubMapSlice(val, sensitiveKeys, depth)
 	case []string:
-		out := make([]string, len(val))
-		for i, elem := range val {
-			out[i], _ = ScrubOTPsAndSecrets(elem)
-		}
-		return out
+		return scrubStringSlice(val)
 	default:
 		return v
 	}

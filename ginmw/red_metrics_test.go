@@ -91,6 +91,7 @@ func TestREDMetrics_WithServiceNameAndCanonicalSLI(t *testing.T) {
 	r.GET("/metrics", ginmw.MetricsEndpoint(tracker))
 
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/notfound", nil))
 
 	w := httptest.NewRecorder()
@@ -98,13 +99,13 @@ func TestREDMetrics_WithServiceNameAndCanonicalSLI(t *testing.T) {
 	body := w.Body.String()
 
 	for _, want := range []string{
-		`http_requests_total 3`,
-		`http_requests_total{service="billing-api",status="200"} 1`,
+		`http_requests_total 4`,
+		`http_requests_total{service="billing-api",status="200"} 2`,
 		`http_requests_total{service="billing-api",status="404"} 1`,
 		`http_request_duration_seconds_bucket{service="billing-api",le="0.005"}`,
-		`http_request_duration_seconds_bucket{service="billing-api",le="+Inf"} 2`,
+		`http_request_duration_seconds_bucket{service="billing-api",le="+Inf"} 3`,
 		`http_request_duration_seconds_sum{service="billing-api"}`,
-		`http_request_duration_seconds_count{service="billing-api"} 2`,
+		`http_request_duration_seconds_count{service="billing-api"} 3`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %q in Prometheus output:\n%s", want, body)

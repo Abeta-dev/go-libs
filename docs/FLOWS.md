@@ -30,7 +30,8 @@ flowchart LR
 
 ### Ordering Invariants
 - **`requestid` before `logger` & `recovery`**: Guarantees every error log and panic response carries a correlated `X-Request-ID`. Pair `logger.NewTraceContextHandler(base, telemetry.TraceAndSpanID)` and `logger.WithValueScrubber(...)` for zero-OTel trace correlation and automatic OTP/secret scrubbing, and filter noisy 2xx access logs with `ginmw.WithMinStatus` / `ginmw.WithSlowThreshold`.
-- **`securityheaders` & `loopbackguard` / `CORSWithConfig` before `compress` & handlers**: Local desktop/edge BFFs disable HSTS with `securityheaders.WithDisableHSTS()` and set `securityheaders.WithCacheControl("private, no-cache")` when pairing with `etag`. Use `httputil.CORS` / `ginmw.CORSWithConfig` with `httputil.HTTPSPreviewOriginPattern` and `RejectDisallowedPreflight` for strict HTTPS wildcard DNS-label enforcement; `"*"` never reflects origins with `Allow-Credentials: true`.
+- **`recovery` custom hooks**: Attach `recovery.WithPanicHook(...)` (and optionally `recovery.WithDisableDefaultLog()`) to route recovered panics and stack traces into custom loggers or telemetry pipelines alongside OpenTelemetry span recording.
+- **`securityheaders` & `loopbackguard` / `CORSWithConfig` before `compress` & handlers**: Local desktop/edge BFFs disable HSTS with `securityheaders.WithDisableHSTS()`, set `securityheaders.WithCacheControl("private, no-cache")` when pairing with `etag`, and resolve per-request CSP policies dynamically with `securityheaders.WithCSPResolver(...)`. Use `httputil.CORS` / `ginmw.CORSWithConfig` with `httputil.HTTPSPreviewOriginPattern` and `RejectDisallowedPreflight` for strict HTTPS wildcard DNS-label enforcement; `"*"` never reflects origins with `Allow-Credentials: true`.
 - **`Timeout` with exempt streaming paths**: Attach bounded request context deadlines via `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths("/events", "/ws/"))` or `ginmw.Timeout(...)` before handlers so downstream DB/HTTP calls cancel cleanly while SSE/WebSocket streams stay exempt.
 - **`compress` excludes `text/event-stream` and `Connection: upgrade`**: Streaming SSE (`Content-Type` or `Accept: text/event-stream`) and WebSocket upgrade (`Connection: upgrade` / `Upgrade`) requests bypass dynamic compression wrapping and buffering automatically.
 - **`etag` hashes canonical JSON**: Configured JSON keys (e.g., `cached_at_iso`, `generated_at_iso`) are excluded before hashing; `X-Client-App-Version` mismatch auto-busts `If-None-Match` and returns `200 OK` with fresh `X-App-Version` and `X-Page-Version`.
@@ -75,6 +76,7 @@ sequenceDiagram
 3. Optional heartbeat loop sends `: keepalive\n\n` comments on the configured interval to prevent proxy idle timeouts.
 4. `Send(sse.Event{ID, Event, Data, Retry})` writes framed SSE payloads and immediately flushes; exits cleanly when `r.Context().Done()` fires.
 5. For proxying upstream SSE streams, `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(interval))` streams lines/frames with immediate flushing, idle keepalive comments, and clean cancellation.
+6. For multi-subscriber in-memory fan-out, `sse.NewHub(...)` maintains lock-striped shards (`hash/maphash`), enforces per-key quotas (`WithMaxPerKey`), drops frames non-blockingly when subscriber buffers saturate (`Publish` / `PublishJSON`), and supports silent observers (`WithSilent`) excluded from `ActiveCount`.
 
 ### Precompressed Static / SPA Assets (`compress.PrecompressedFileServer`)
 1. Cleans request path and prevents traversal outside `rootDir`.
@@ -108,6 +110,8 @@ flowchart LR
 - Permanent 4xx errors are wrapped with `retry.MarkPermanent(err)` so retries abort immediately without tripping retry budgets.
 - `circuitbreaker` trips on consecutive or ratio failures, transitions `Closed` -> `Open` -> `HalfOpen`, and probes recovery safely.
 - Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned dial/TLS/header/idle timeouts and higher per-host pooling (`MaxIdleConnsPerHost: 20`).
+- **Outbound SSRF Defense (`urlguard`)**: Validate user-supplied destinations with `urlguard.Validate` / `urlguard.Clean` before issuing requests, install `urlguard.SafeDialContext(&net.Dialer{...})` on `http.Transport.DialContext` so DNS resolution checks every returned IP against `urlguard.IsBlockedIP` before dialing the validated IP literal (preventing DNS rebinding), and install `urlguard.SafeCheckRedirect()` on `http.Client.CheckRedirect` to bound and re-validate every redirect hop.
+- **Field Protection, Content Sanitization & Layered Policy (`fieldcrypto`, `markdownutil`, `configlayer`)**: Encrypt sensitive persisted fields with HKDF-isolated AES-256-GCM and blind-index lookups via `fieldcrypto.NewKeyring`, sanitize untrusted Markdown links in `O(n)` via `markdownutil.SanitizeLinks`, and merge hierarchical runtime rules with hard bounds clamping via `configlayer.ResolveInt` / `ResolveBool` / `ResolveString`.
 
 ---
 
