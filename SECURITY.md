@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-`go-libs` provides security updates for the current release series (currently v0.8.0):
+`go-libs` provides security updates for the current release series (currently v0.8.1):
 
 | Version Series | Status             | Security Updates |
 | -------------- | ------------------ | ---------------- |
