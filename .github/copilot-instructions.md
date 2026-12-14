@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — `go-libs` (`github.com/abeta-dev/go-libs`)
 
-`go-libs` is a single-module Go Bill of Materials (`v0.9.0`, `Go 1.26.0`, **50 focused packages**, **999 exported AST symbols**, **100.0% statement coverage**, zero business domain logic).
+`go-libs` is a single-module Go Bill of Materials (`v0.10.0`, `Go 1.26.0`, **50 focused packages**, **999 exported AST symbols**, **100.0% statement coverage**, zero business domain logic).
 
 ## Mandatory 6-Step Grounding Order
 

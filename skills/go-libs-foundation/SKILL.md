@@ -1,9 +1,9 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & recursive map scrubbing, strict ISO date parsing, and domain error handling using github.com/abeta-dev/go-libs@v0.9.0 (apperror, configlayer, deltasync, env, markdownutil, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing secrets/maps, or manipulating slices, maps, strings, dates/business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & recursive map scrubbing, strict ISO date parsing, and domain error handling using github.com/abeta-dev/go-libs@v0.10.0 (apperror, configlayer, deltasync, env, markdownutil, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing secrets/maps, or manipulating slices, maps, strings, dates/business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
-# `go-libs-foundation` Subskill (`@v0.9.0` · `100.0%` coverage)
+# `go-libs-foundation` Subskill (`@v0.10.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
