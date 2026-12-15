@@ -242,3 +242,38 @@ func BusinessDaysBetween(start, end time.Time) int {
 	}
 	return bDays
 }
+
+// CalendarDaysBetween returns the signed number of whole calendar days from
+// start to end evaluated in loc (end - start). If loc is nil, time.UTC is used.
+// Time-of-day components are ignored after converting both instants into loc,
+// making the computation DST-safe and O(1) with zero heap allocations.
+func CalendarDaysBetween(start, end time.Time, loc *time.Location) int {
+	if loc == nil {
+		loc = time.UTC
+	}
+	y1, m1, d1 := start.In(loc).Date()
+	y2, m2, d2 := end.In(loc).Date()
+	return daysFromCivil(y2, m2, d2) - daysFromCivil(y1, m1, d1)
+}
+
+// FiscalYearRange returns the inclusive start and end timestamps of the fiscal
+// year containing t in loc, beginning on day 1 of startMonth. Start is
+// 00:00:00.000000000 on startMonth 1, and end is 23:59:59.999999999 on the day
+// immediately preceding the next startMonth 1. If loc is nil, time.UTC is used.
+// If startMonth is outside [time.January, time.December], time.January is used.
+func FiscalYearRange(t time.Time, startMonth time.Month, loc *time.Location) (start, end time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	if startMonth < time.January || startMonth > time.December {
+		startMonth = time.January
+	}
+	local := t.In(loc)
+	year := local.Year()
+	if local.Month() < startMonth {
+		year--
+	}
+	start = time.Date(year, startMonth, 1, 0, 0, 0, 0, loc)
+	end = time.Date(year+1, startMonth, 0, 23, 59, 59, 999999999, loc)
+	return start, end
+}

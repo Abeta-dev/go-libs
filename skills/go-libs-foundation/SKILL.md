@@ -1,17 +1,20 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & recursive map scrubbing, strict ISO date parsing, and domain error handling using github.com/abeta-dev/go-libs@v0.10.0 (apperror, configlayer, deltasync, env, markdownutil, piimask, sliceutil, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing secrets/maps, or manipulating slices, maps, strings, dates/business days, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, WGS84 geospatial/geofencing, bounded CSV ingestion, FSRS v4.5 spaced repetition, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & free-text/map PII scrubbing, strict ISO date & fiscal-year helpers, and domain error handling using github.com/abeta-dev/go-libs@v0.11.0 (apperror, configlayer, csvimport, deltasync, env, geoutil, markdownutil, piimask, sliceutil, spacedrep, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, computing Haversine distances/geofences/ETAs, ingesting bounded CSVs, scheduling FSRS v4.5 spaced repetition, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing PII/secrets/maps, or manipulating slices, maps, strings, dates/calendar/business days/fiscal years, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
-# `go-libs-foundation` Subskill (`@v0.10.0` · `100.0%` coverage)
+# `go-libs-foundation` Subskill (`@v0.11.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
 - `github.com/abeta-dev/go-libs/configlayer`
+- `github.com/abeta-dev/go-libs/csvimport`
 - `github.com/abeta-dev/go-libs/deltasync`
 - `github.com/abeta-dev/go-libs/env`
+- `github.com/abeta-dev/go-libs/geoutil`
 - `github.com/abeta-dev/go-libs/markdownutil`
 - `github.com/abeta-dev/go-libs/sliceutil`
+- `github.com/abeta-dev/go-libs/spacedrep`
 - `github.com/abeta-dev/go-libs/maputil`
 - `github.com/abeta-dev/go-libs/piimask`
 - `github.com/abeta-dev/go-libs/stringutil`
@@ -45,12 +48,15 @@ Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`,
 
 ## 4. String Masking, Time & UUIDv4/UUIDv7 Helpers (`stringutil`, `timeutil`, `uuidutil`)
 
-- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`, and recursive non-mutating map/slice redaction via `piimask.ScrubMap(m, sensitiveKeys...)`.
+- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`, configurable free-text PII scrubbing via `piimask.ScrubText(text, opts...)` (`WithRedactEmails`, `WithRedactPhones`, `WithRedactNumericIDs`, `WithRedactTaxIDs`, `WithRedactSecrets`), and recursive non-mutating map/slice redaction via `piimask.ScrubMap(m, sensitiveKeys...)`.
+- **`geoutil`**: WGS84 spherical geometry via `geoutil.Point`, `geoutil.HaversineMeters(a, b)`, `geoutil.BearingDegrees(a, b)`, circular geofencing (`geoutil.CircularGeofence`, `geoutil.EvaluateCircular`), boundary-safe polygonal containment (`geoutil.PointInPolygon`), and travel ETA estimation (`geoutil.EstimateETAMinutes`).
+- **`csvimport`**: Memory-bounded CSV ingestion via `csvimport.Parse(r, specs, csvimport.DefaultOptions())` with UTF-8 BOM stripping, `csvimport.NormalizeHeader`, `ColumnSpec` alias mapping, ragged-row safety, blank-row skipping, and 1-based line numbers.
+- **`spacedrep`**: Deterministic pure-math FSRS v4.5 spaced-repetition scheduling via `spacedrep.Retrievability(elapsedDays, stability)` and `spacedrep.Next(card, rating, now, spacedrep.DefaultConfig())`.
 - **`deltasync`**: Generic bidirectional Last-Write-Wins delta synchronization via `deltasync.MergeLWW(local, incoming, deviceID, sinceCursorMs, allowedTypes)` and tombstone compaction via `deltasync.PruneTombstones(records, olderThanMs)`.
 - **`configlayer`**: Generic typed layered configuration resolver via `configlayer.ResolveInt`, `configlayer.ResolveBool`, and `configlayer.ResolveString` with `PolicyLastWins`, `PolicyMostRestrictiveMin`, `PolicyMostRestrictiveMax`, `PolicyMostRestrictiveAND`, `PolicyMostRestrictiveOR`, string `Allowed` enforcement, and hard `[Min, Max]` bounds clamping.
 - **`markdownutil`**: Single-pass `O(n)` safe Markdown inline link neutralization (`markdownutil.SanitizeLinks`) and extraction (`markdownutil.ExtractLinks`) with `DefaultLinkValidator` allowing only `http://`, `https://`, and `mailto:` while resisting adversarial unbalanced brackets/parentheses.
-- **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`, `stringutil.PrefixedID(prefix, n)`, and `stringutil.PrefixedIDFromReader(r, prefix, n)`.
-- **`timeutil`**: `timeutil.DateOnly(t)`, `timeutil.ParseISODate(raw)`, `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t, loc)`, `timeutil.EndOfDay(t, loc)`, `timeutil.NowIn(tz)`.
+- **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.FirstNonEmpty(values...)`, `stringutil.NullIfBlank(s)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`, `stringutil.PrefixedID(prefix, n)`, and `stringutil.PrefixedIDFromReader(r, prefix, n)`.
+- **`timeutil`**: `timeutil.DateOnly(t)`, `timeutil.ParseISODate(raw)`, `timeutil.CalendarDaysBetween(start, end, loc)`, `timeutil.FiscalYearRange(t, startMonth, loc)`, `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t, loc)`, `timeutil.EndOfDay(t, loc)`, `timeutil.NowIn(tz)`.
 - **`uuidutil`**:
   - Time-ordered RFC 9562 UUIDv7 (recommended for B-Tree database primary keys): `uuidutil.NewV7()` (`uuid.UUID`) and `uuidutil.NewV7String()` (`string`).
   - Random RFC 4122 UUIDv4 & parsing/validation: `uuidutil.New()`, `uuidutil.NewString()`, `uuidutil.Parse(s)`, `uuidutil.ParsePtr(s)`, `uuidutil.MustParse(s)`, `uuidutil.IsValid(s)`, `uuidutil.IsNil(id)`, `uuidutil.Nil`.

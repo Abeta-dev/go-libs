@@ -8,6 +8,7 @@ The `piimask` package provides zero-dependency, domain-agnostic PII masking and 
 - **Generic Identifier Masking (`MaskIdentifier`)**: Replaces leading runes with `'X'` while preserving a configurable number of trailing characters (for example, keeping the last 4 digits).
 - **Salted Client IP Digest (`HashClientIP`)**: Computes deterministic SHA-256 hex digests over trimmed client IPs and salts for consent and audit receipts without storing raw IP addresses.
 - **OTP & Secret Scrubbing (`ScrubOTPsAndSecrets`)**: Redacts Google `G-######` codes, context-anchored OTP/MPIN/CVV/passcodes, HTTP Bearer tokens (`>= 20` chars), and common API key prefixes (`sk-`, `AIza`, `ghp_`) while preserving currency amounts (`₹1,499`, `Rs. 500`, `INR 12000`, `$49.99`) and ISO dates (`2026-12-10`).
+- **Configurable Free-Text PII Scrubbing (`ScrubText`, `ScrubOption`)**: Redacts email addresses (`[REDACTED_EMAIL]`), international E.164 and 10-digit phone numbers (`[REDACTED_PHONE]`), 12-digit numeric identifiers (`[REDACTED_ID]`), 10-character alphanumeric tax identifiers (`[REDACTED_TAX_ID]`), and OTPs/secrets (`otp_or_secret`), returning deterministic sorted category names with per-category toggles (`WithRedactEmails`, `WithRedactPhones`, `WithRedactNumericIDs`, `WithRedactTaxIDs`, `WithRedactSecrets`).
 - **Recursive Map Scrubbing (`ScrubMap`)**: Pure-stdlib deep-copy redactor that replaces values under default and caller-supplied sensitive keys with `"[REDACTED]"` and runs `ScrubOTPsAndSecrets` on all nested string values without mutating the input map.
 
 ## Usage

@@ -15,9 +15,12 @@
 # ------------------------------------------------------------------------------
 /apperror/          @umesh0492
 /configlayer/       @umesh0492
+/csvimport/         @umesh0492
 /deltasync/         @umesh0492
 /env/               @umesh0492
+/geoutil/           @umesh0492
 /sliceutil/         @umesh0492
+/spacedrep/         @umesh0492
 /maputil/           @umesh0492
 /markdownutil/      @umesh0492
 /stringutil/        @umesh0492

@@ -1,8 +1,8 @@
-# End-to-End Execution Flows — `go-libs` (`v0.10.0`)
+# End-to-End Execution Flows — `go-libs` (`v0.11.0`)
 
 > **Step 3 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> **`docs/FLOWS.md`** -> `skills/*/SKILL.md` -> `docs/CODEGRAPH.md` -> targeted source reads only for verification).
 
-This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.10.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
+This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.11.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
 
 ---
 
@@ -111,7 +111,7 @@ flowchart LR
 - `circuitbreaker` trips on consecutive or ratio failures, transitions `Closed` -> `Open` -> `HalfOpen`, and probes recovery safely.
 - Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned dial/TLS/header/idle timeouts and higher per-host pooling (`MaxIdleConnsPerHost: 20`).
 - **Outbound SSRF Defense (`urlguard`)**: Validate user-supplied destinations with `urlguard.Validate` / `urlguard.Clean` before issuing requests, install `urlguard.SafeDialContext(&net.Dialer{...})` on `http.Transport.DialContext` so DNS resolution checks every returned IP against `urlguard.IsBlockedIP` before dialing the validated IP literal (preventing DNS rebinding), and install `urlguard.SafeCheckRedirect()` on `http.Client.CheckRedirect` to bound and re-validate every redirect hop.
-- **Field Protection, Content Sanitization & Layered Policy (`fieldcrypto`, `markdownutil`, `configlayer`)**: Encrypt sensitive persisted fields with HKDF-isolated AES-256-GCM and blind-index lookups via `fieldcrypto.NewKeyring`, sanitize untrusted Markdown links in `O(n)` via `markdownutil.SanitizeLinks`, and merge hierarchical runtime rules with hard bounds clamping via `configlayer.ResolveInt` / `ResolveBool` / `ResolveString`.
+- **Field Protection, Content Sanitization, Geospatial, Bounded CSV & Spaced Repetition (`fieldcrypto`, `markdownutil`, `configlayer`, `geoutil`, `csvimport`, `spacedrep`)**: Encrypt sensitive persisted fields with HKDF-isolated AES-256-GCM and blind-index lookups via `fieldcrypto.NewKeyring`, sanitize untrusted Markdown links in `O(n)` via `markdownutil.SanitizeLinks`, merge hierarchical runtime rules with hard bounds clamping via `configlayer.ResolveInt` / `ResolveBool` / `ResolveString`, evaluate WGS84 circular/polygonal geofences and travel ETAs via `geoutil`, parse memory-bounded BOM/alias-mapped CSV streams via `csvimport.Parse`, scrub free-form text PII via `piimask.ScrubText`, and schedule deterministic FSRS v4.5 recall intervals via `spacedrep.Next`.
 
 ---
 

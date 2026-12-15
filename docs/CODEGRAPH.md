@@ -1,16 +1,16 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.10.0)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.11.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.10.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.11.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.10.0`) |
-| **Indexed Go Packages** | `50` (`37` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `999` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.11.0`) |
+| **Indexed Go Packages** | `53` (`40` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1057` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -27,12 +27,14 @@ This deterministic AST index maps every production package, internal/external de
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 22 |
 | `configlayer` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 32 |
+| `csvimport` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `db` | 2 | 1 | `ratelimit` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn`, `github.com/jackc/pgx/v5/pgxpool` | 24 |
 | `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `etag` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `fieldcrypto` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 20 |
 | `fsm` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
+| `geoutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `ginmw` | 4 | 0 | `compress`, `etag`, `httputil`, `idempotency`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 94 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 13 |
 | `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
@@ -47,7 +49,7 @@ This deterministic AST index maps every production package, internal/external de
 | `markdownutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
-| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
+| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 38 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `rbaccontext` | 1 | 2 | `rbac` | _stdlib only_ | 5 |
@@ -58,12 +60,13 @@ This deterministic AST index maps every production package, internal/external de
 | `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `shutdown` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `sliceutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
+| `spacedrep` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 17 |
 | `sqlite` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 46 |
 | `sse` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 47 |
-| `stringutil` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 15 |
+| `stringutil` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 17 |
 | `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 20 |
 | `tenantguard` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 12 |
-| `timeutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 12 |
+| `timeutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `urlguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `uuidutil` | 0 | 0 | _none (pure leaf)_ | `github.com/google/uuid` | 11 |
 | `validation` | 0 | 0 | _none (pure leaf)_ | `github.com/go-playground/validator/v10` | 2 |
@@ -146,6 +149,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `NewKeyring` (`cryptoutil/aead.go:83`), `*Keyring.PrimaryKID` (`cryptoutil/aead.go:118`), `*Keyring.Key` (`cryptoutil/aead.go:126`), `*Keyring.HasKey` (`cryptoutil/aead.go:140`), `DeriveKeyHKDF` (`cryptoutil/aead.go:151`), `NewFieldCipher` (`cryptoutil/aead.go:176`), `*FieldCipher.Seal` (`cryptoutil/aead.go:223`), `*FieldCipher.Open` (`cryptoutil/aead.go:251`), `*FieldCipher.NeedsRotation` (`cryptoutil/aead.go:290`), `GenerateTempPassword` (`cryptoutil/cryptoutil.go:49`), `HashPassword` (`cryptoutil/cryptoutil.go:60`), `ComparePassword` (`cryptoutil/cryptoutil.go:71`), `IsCorrectPassword` (`cryptoutil/cryptoutil.go:83`), `ConstantTimeEqual` (`cryptoutil/hmac.go:15`), `SignHMACSHA256Hex` (`cryptoutil/hmac.go:21`), `VerifyHMACSHA256Hex` (`cryptoutil/hmac.go:30`)
 - **Constants / Vars**: `AES256KeySize` (`cryptoutil/aead.go:19`), `ErrEmptyKeyring` (`cryptoutil/aead.go:27`), `ErrInvalidKeyID` (`cryptoutil/aead.go:29`), `ErrPrimaryKeyNotFound` (`cryptoutil/aead.go:31`), `ErrInvalidKeyLength` (`cryptoutil/aead.go:33`), `ErrEmptyIKM` (`cryptoutil/aead.go:35`), `ErrNilKeyring` (`cryptoutil/aead.go:37`), `ErrMalformedCiphertext` (`cryptoutil/aead.go:39`), `ErrUnknownKeyID` (`cryptoutil/aead.go:41`), `ErrDecryptFailed` (`cryptoutil/aead.go:43`), `DefaultPasswordLength` (`cryptoutil/cryptoutil.go:22`), `BcryptCost` (`cryptoutil/cryptoutil.go:26`), `ErrPasswordTooShort` (`cryptoutil/cryptoutil.go:39`), `ErrInvalidHash` (`cryptoutil/cryptoutil.go:41`)
 
+### `csvimport` (16 symbols)
+
+- **Types / Interfaces / Structs**: `ColumnSpec` (`csvimport/csvimport.go:45`), `Options` (`csvimport/csvimport.go:52`), `Row` (`csvimport/csvimport.go:76`), `Result` (`csvimport/csvimport.go:83`)
+- **Functions / Methods**: `DefaultOptions` (`csvimport/csvimport.go:63`), `NormalizeHeader` (`csvimport/csvimport.go:94`), `Parse` (`csvimport/csvimport.go:130`), `*boundedReader.Read` (`csvimport/csvimport.go:195`)
+- **Constants / Vars**: `DefaultMaxBytes` (`csvimport/csvimport.go:21`), `DefaultMaxRows` (`csvimport/csvimport.go:23`), `DefaultMaxColumns` (`csvimport/csvimport.go:25`), `ErrEmptyInput` (`csvimport/csvimport.go:32`), `ErrSizeLimitExceeded` (`csvimport/csvimport.go:34`), `ErrRowLimitExceeded` (`csvimport/csvimport.go:36`), `ErrColumnLimitExceeded` (`csvimport/csvimport.go:38`), `ErrMissingRequiredColumn` (`csvimport/csvimport.go:40`)
+
 ### `db` (24 symbols)
 
 - **Types / Interfaces / Structs**: `DBTX` (`db/context.go:18`), `CopyDBTX` (`db/context.go:25`), `TxBeginner` (`db/context.go:31`), `Option` (`db/db.go:14`), `PGRateLimiter` (`db/ratelimit.go:34`), `PGRateLimiterOption` (`db/ratelimit.go:47`)
@@ -177,6 +186,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 - **Types / Interfaces / Structs**: `Transition` (`fsm/fsm.go:10`), `Config` (`fsm/fsm.go:17`), `Machine` (`fsm/fsm.go:23`)
 - **Functions / Methods**: `NewMachine` (`fsm/fsm.go:33`), `*Machine.CanTransition` (`fsm/fsm.go:51`), `*Machine.ValidateTransition` (`fsm/fsm.go:57`)
+
+### `geoutil` (14 symbols)
+
+- **Types / Interfaces / Structs**: `Point` (`geoutil/geoutil.go:34`), `CircularGeofence` (`geoutil/geoutil.go:115`), `GeofenceMatch` (`geoutil/geoutil.go:136`)
+- **Functions / Methods**: `Point.Validate` (`geoutil/geoutil.go:40`), `HaversineMeters` (`geoutil/geoutil.go:55`), `BearingDegrees` (`geoutil/geoutil.go:85`), `CircularGeofence.Contains` (`geoutil/geoutil.go:123`), `EvaluateCircular` (`geoutil/geoutil.go:144`), `PointInPolygon` (`geoutil/geoutil.go:166`), `EstimateETAMinutes` (`geoutil/geoutil.go:202`)
+- **Constants / Vars**: `EarthRadiusMeters` (`geoutil/geoutil.go:15`), `ErrInvalidCoordinate` (`geoutil/geoutil.go:26`), `ErrInvalidRadius` (`geoutil/geoutil.go:28`), `ErrInvalidPolygon` (`geoutil/geoutil.go:30`)
 
 ### `ginmw` (94 symbols)
 
@@ -257,9 +272,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:18`), `NewCursorResponse` (`pagination/cursor.go:34`), `NewTypedCursorResponse` (`pagination/cursor.go:52`), `EncodeCursor` (`pagination/cursor.go:62`), `DecodeCursor` (`pagination/cursor.go:67`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
 - **Constants / Vars**: `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
 
-### `piimask` (5 symbols)
+### `piimask` (12 symbols)
 
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:54`), `MaskIdentifier` (`piimask/piimask.go:78`), `HashClientIP` (`piimask/piimask.go:92`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:109`), `ScrubMap` (`piimask/piimask.go:192`)
+- **Types / Interfaces / Structs**: `ScrubOption` (`piimask/scrub_text.go:36`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:203`), `WithRedactEmails` (`piimask/scrub_text.go:39`), `WithRedactPhones` (`piimask/scrub_text.go:47`), `WithRedactNumericIDs` (`piimask/scrub_text.go:55`), `WithRedactTaxIDs` (`piimask/scrub_text.go:63`), `WithRedactSecrets` (`piimask/scrub_text.go:71`), `ScrubText` (`piimask/scrub_text.go:82`)
 
 ### `ratelimit` (38 symbols)
 
@@ -313,6 +329,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 - **Functions / Methods**: `Reduce` (`sliceutil/sliceutil.go:9`), `GroupBy` (`sliceutil/sliceutil.go:18`), `Chunk` (`sliceutil/sliceutil.go:29`), `Unique` (`sliceutil/sliceutil.go:50`), `Flatten` (`sliceutil/sliceutil.go:63`), `First` (`sliceutil/sliceutil.go:77`)
 
+### `spacedrep` (17 symbols)
+
+- **Types / Interfaces / Structs**: `Rating` (`spacedrep/spacedrep.go:47`), `State` (`spacedrep/spacedrep.go:66`), `CardState` (`spacedrep/spacedrep.go:80`), `Config` (`spacedrep/spacedrep.go:91`)
+- **Functions / Methods**: `Rating.Valid` (`spacedrep/spacedrep.go:61`), `DefaultConfig` (`spacedrep/spacedrep.go:98`), `Retrievability` (`spacedrep/spacedrep.go:109`), `Next` (`spacedrep/spacedrep.go:123`)
+- **Constants / Vars**: `ErrInvalidRating` (`spacedrep/spacedrep.go:44`), `RatingAgain` (`spacedrep/spacedrep.go:51`), `RatingHard` (`spacedrep/spacedrep.go:53`), `RatingGood` (`spacedrep/spacedrep.go:55`), `RatingEasy` (`spacedrep/spacedrep.go:57`), `StateNew` (`spacedrep/spacedrep.go:70`), `StateLearning` (`spacedrep/spacedrep.go:72`), `StateReview` (`spacedrep/spacedrep.go:74`), `StateRelearning` (`spacedrep/spacedrep.go:76`)
+
 ### `sqlite` (46 symbols)
 
 - **Types / Interfaces / Structs**: `SynchronousMode` (`sqlite/sqlite.go:21`), `CheckpointMode` (`sqlite/sqlite.go:33`), `Querier` (`sqlite/sqlite.go:67`), `Config` (`sqlite/sqlite.go:90`), `Option` (`sqlite/sqlite.go:104`), `DB` (`sqlite/sqlite.go:187`), `Migration` (`sqlite/sqlite.go:449`), `MigrationResult` (`sqlite/sqlite.go:457`), `CheckpointStats` (`sqlite/sqlite.go:572`)
@@ -325,10 +347,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `WithShardCount` (`sse/hub.go:37`), `WithMaxPerKey` (`sse/hub.go:47`), `WithBufferSize` (`sse/hub.go:57`), `WithSilent` (`sse/hub.go:74`), `*Subscription.Events` (`sse/hub.go:91`), `*Subscription.Done` (`sse/hub.go:96`), `*Subscription.Silent` (`sse/hub.go:101`), `NewHub` (`sse/hub.go:129`), `*Hub.Subscribe` (`sse/hub.go:162`), `*Hub.Unsubscribe` (`sse/hub.go:200`), `*Hub.Publish` (`sse/hub.go:226`), `*Hub.PublishJSON` (`sse/hub.go:248`), `*Hub.ActiveCount` (`sse/hub.go:257`), `*Hub.TotalStreams` (`sse/hub.go:273`), `*Hub.CloseKey` (`sse/hub.go:287`), `*Hub.CloseAll` (`sse/hub.go:299`), `WithRelayHeartbeat` (`sse/relay.go:28`), `RelayStream` (`sse/relay.go:45`), `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
 - **Constants / Vars**: `DefaultHubShards` (`sse/hub.go:14`), `DefaultHubBufferSize` (`sse/hub.go:16`), `ErrTooManyStreams` (`sse/hub.go:21`), `ErrHubClosed` (`sse/hub.go:23`), `ErrNilSource` (`sse/relay.go:15`), `ContentTypeEventStream` (`sse/sse.go:18`), `ErrStreamingUnsupported` (`sse/sse.go:22`), `ErrStreamClosed` (`sse/sse.go:24`)
 
-### `stringutil` (15 symbols)
+### `stringutil` (17 symbols)
 
-- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `ContainsAny` (`stringutil/stringutil.go:90`), `RandomStringFromReader` (`stringutil/stringutil.go:102`), `RandomStringFromCharset` (`stringutil/stringutil.go:118`), `RandomSecureString` (`stringutil/stringutil.go:124`), `RandomAlphanumeric` (`stringutil/stringutil.go:140`), `PrefixedIDFromReader` (`stringutil/stringutil.go:148`), `PrefixedID` (`stringutil/stringutil.go:167`)
-- **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:133`), `ErrInvalidLength` (`stringutil/stringutil.go:135`)
+- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `FirstNonEmpty` (`stringutil/stringutil.go:91`), `NullIfBlank` (`stringutil/stringutil.go:102`), `ContainsAny` (`stringutil/stringutil.go:111`), `RandomStringFromReader` (`stringutil/stringutil.go:123`), `RandomStringFromCharset` (`stringutil/stringutil.go:139`), `RandomSecureString` (`stringutil/stringutil.go:145`), `RandomAlphanumeric` (`stringutil/stringutil.go:161`), `PrefixedIDFromReader` (`stringutil/stringutil.go:169`), `PrefixedID` (`stringutil/stringutil.go:188`)
+- **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:154`), `ErrInvalidLength` (`stringutil/stringutil.go:156`)
 
 ### `telemetry` (20 symbols)
 
@@ -341,9 +363,9 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `MembershipResolverFunc.HasMembership` (`tenantguard/tenantguard.go:46`), `WithTenantID` (`tenantguard/tenantguard.go:81`), `TenantIDFromContext` (`tenantguard/tenantguard.go:90`), `WithMembershipResolver` (`tenantguard/tenantguard.go:99`), `MembershipResolverFromContext` (`tenantguard/tenantguard.go:108`), `RequireTenant` (`tenantguard/tenantguard.go:135`)
 - **Constants / Vars**: `DefaultHeaderName` (`tenantguard/tenantguard.go:17`)
 
-### `timeutil` (12 symbols)
+### `timeutil` (14 symbols)
 
-- **Functions / Methods**: `ParseTime` (`timeutil/timeutil.go:38`), `NowIn` (`timeutil/timeutil.go:54`), `FormatIn` (`timeutil/timeutil.go:63`), `StartOfDay` (`timeutil/timeutil.go:74`), `EndOfDay` (`timeutil/timeutil.go:83`), `DateOnly` (`timeutil/timeutil.go:93`), `ParseISODate` (`timeutil/timeutil.go:102`), `AddBusinessDays` (`timeutil/timeutil.go:187`), `BusinessDays` (`timeutil/timeutil.go:207`), `BusinessDaysBetween` (`timeutil/timeutil.go:214`)
+- **Functions / Methods**: `ParseTime` (`timeutil/timeutil.go:38`), `NowIn` (`timeutil/timeutil.go:54`), `FormatIn` (`timeutil/timeutil.go:63`), `StartOfDay` (`timeutil/timeutil.go:74`), `EndOfDay` (`timeutil/timeutil.go:83`), `DateOnly` (`timeutil/timeutil.go:93`), `ParseISODate` (`timeutil/timeutil.go:102`), `AddBusinessDays` (`timeutil/timeutil.go:187`), `BusinessDays` (`timeutil/timeutil.go:207`), `BusinessDaysBetween` (`timeutil/timeutil.go:214`), `CalendarDaysBetween` (`timeutil/timeutil.go:250`), `FiscalYearRange` (`timeutil/timeutil.go:264`)
 - **Constants / Vars**: `ErrInvalidTimeFormat` (`timeutil/timeutil.go:12`), `CommonLayouts` (`timeutil/timeutil.go:15`)
 
 ### `urlguard` (24 symbols)
