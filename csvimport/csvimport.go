@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MIT
+
+// Package csvimport provides zero-dependency, memory-bounded CSV ingestion with
+// UTF-8 BOM handling, header normalization, column alias resolution, ragged-row
+// safety, blank-row skipping, and 1-based source line tracking.
+package csvimport
+
+import (
+	"bytes"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"strings"
+	"unicode"
+)
+
+const (
+	// DefaultMaxBytes is the default upper bound on CSV payload size (10 MiB).
+	DefaultMaxBytes int64 = 10 << 20
+	// DefaultMaxRows is the default upper bound on parsed data rows.
+	DefaultMaxRows = 50_000
+)
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+var (
+	// ErrEmptyInput is returned when the CSV input is nil, empty, or whitespace-only.
+	ErrEmptyInput = errors.New("csvimport: empty input")
+	// ErrSizeLimitExceeded is returned when the input stream exceeds Options.MaxBytes.
+	ErrSizeLimitExceeded = errors.New("csvimport: input exceeds maximum byte size")
+	// ErrRowLimitExceeded is returned when the number of data rows exceeds Options.MaxRows.
+	ErrRowLimitExceeded = errors.New("csvimport: row count exceeds maximum row limit")
+	// ErrMissingRequiredColumn is returned when a required ColumnSpec cannot be resolved.
+	ErrMissingRequiredColumn = errors.New("csvimport: missing required column")
+)
+
+// ColumnSpec defines a target canonical column key, optional alternative header
+// aliases, and whether the column is mandatory.
+type ColumnSpec struct {
+	Key      string
+	Aliases  []string
+	Required bool
+}
+
+// Options configures size, row, delimiter, and blank-row handling for Parse.
+type Options struct {
+	MaxBytes      int64
+	MaxRows       int
+	SkipBlankRows bool
+	Comma         rune
+}
+
+// DefaultOptions returns Options populated with safe defaults: DefaultMaxBytes
+// (10 MiB), DefaultMaxRows (50,000), SkipBlankRows true, and ',' delimiter.
+func DefaultOptions() Options {
+	return Options{
+		MaxBytes:      DefaultMaxBytes,
+		MaxRows:       DefaultMaxRows,
+		SkipBlankRows: true,
+		Comma:         ',',
+	}
+}
+
+// Row represents a single parsed CSV data record with its 1-based CSV line
+// number and mapped column values.
+type Row struct {
+	Line   int
+	Values map[string]string
+}
+
+// Result contains the normalized headers, resolved column index mapping, parsed
+// data rows, and count of skipped blank rows.
+type Result struct {
+	Headers          []string
+	MappedColumns    map[string]int
+	Rows             []Row
+	SkippedBlankRows int
+}
+
+// NormalizeHeader strips any leading UTF-8 BOM, trims surrounding whitespace,
+// lowercases Unicode letters, and collapses runs of whitespace, hyphens, and
+// underscores into a single '_'.
+// Example: "\xEF\xBB\xBF First-Name " -> "first_name".
+func NormalizeHeader(h string) string {
+	cleaned := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(h), "\uFEFF"))
+	if cleaned == "" {
+		return ""
+	}
+
+	var b strings.Builder
+	b.Grow(len(cleaned))
+	prevSep := false
+	for _, r := range cleaned {
+		if unicode.IsSpace(r) || r == '-' || r == '_' {
+			if !prevSep {
+				b.WriteByte('_')
+				prevSep = true
+			}
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+		prevSep = false
+	}
+	return b.String()
+}
+
+// Parse reads a bounded CSV payload from r, strips a leading UTF-8 BOM, normalizes
+// header names, maps columns against specs (or maps all non-empty headers when
+// specs is empty), enforces MaxBytes and MaxRows, safely handles ragged rows,
+// optionally skips all-blank data rows, and records 1-based CSV line numbers.
+func Parse(r io.Reader, specs []ColumnSpec, opts Options) (*Result, error) {
+	if r == nil {
+		return nil, ErrEmptyInput
+	}
+	eff := resolveOptions(opts)
+
+	data, err := readBoundedInput(r, eff.MaxBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.Comma = eff.Comma
+	reader.FieldsPerRecord = -1
+
+	rawHeaders, err := reader.Read()
+	if err != nil {
+		return nil, err
+	}
+
+	headers := normalizeHeaders(rawHeaders)
+	mapped, err := mapColumns(headers, specs)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, skipped, err := parseDataRows(reader, mapped, eff.MaxRows, eff.SkipBlankRows)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Result{
+		Headers:          headers,
+		MappedColumns:    mapped,
+		Rows:             rows,
+		SkippedBlankRows: skipped,
+	}, nil
+}
+
+func resolveOptions(opts Options) Options {
+	if opts.MaxBytes <= 0 {
+		opts.MaxBytes = DefaultMaxBytes
+	}
+	if opts.MaxRows <= 0 {
+		opts.MaxRows = DefaultMaxRows
+	}
+	if opts.Comma == 0 {
+		opts.Comma = ','
+	}
+	return opts
+}
+
+func readBoundedInput(r io.Reader, maxBytes int64) ([]byte, error) {
+	limit := maxBytes
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: limit is %d bytes", ErrSizeLimitExceeded, maxBytes)
+	}
+	data = bytes.TrimPrefix(data, utf8BOM)
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, ErrEmptyInput
+	}
+	return data, nil
+}
+
+func normalizeHeaders(raw []string) []string {
+	headers := make([]string, len(raw))
+	for i, h := range raw {
+		headers[i] = NormalizeHeader(h)
+	}
+	return headers
+}
+
+func mapColumns(headers []string, specs []ColumnSpec) (map[string]int, error) {
+	headerIdx := make(map[string]int, len(headers))
+	for i, h := range headers {
+		if h != "" {
+			if _, exists := headerIdx[h]; !exists {
+				headerIdx[h] = i
+			}
+		}
+	}
+
+	if len(specs) == 0 {
+		return headerIdx, nil
+	}
+
+	mapped := make(map[string]int, len(specs))
+	for _, spec := range specs {
+		if idx, ok := resolveSpecIndex(headerIdx, spec); ok {
+			mapped[spec.Key] = idx
+			continue
+		}
+		if spec.Required {
+			return nil, fmt.Errorf("%w: %s", ErrMissingRequiredColumn, spec.Key)
+		}
+	}
+	return mapped, nil
+}
+
+func resolveSpecIndex(headerIdx map[string]int, spec ColumnSpec) (int, bool) {
+	if idx, ok := headerIdx[NormalizeHeader(spec.Key)]; ok {
+		return idx, true
+	}
+	for _, alias := range spec.Aliases {
+		if idx, ok := headerIdx[NormalizeHeader(alias)]; ok {
+			return idx, true
+		}
+	}
+	return 0, false
+}
+
+func parseDataRows(reader *csv.Reader, mapped map[string]int, maxRows int, skipBlank bool) ([]Row, int, error) {
+	rows := make([]Row, 0)
+	skipped := 0
+
+	for {
+		record, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return rows, skipped, nil
+		}
+		if err != nil {
+			return nil, skipped, err
+		}
+		if skipBlank && isBlankRecord(record) {
+			skipped++
+			continue
+		}
+		if len(rows) >= maxRows {
+			return nil, skipped, fmt.Errorf("%w: limit is %d rows", ErrRowLimitExceeded, maxRows)
+		}
+
+		line, _ := reader.FieldPos(0)
+		rows = append(rows, Row{
+			Line:   line,
+			Values: extractRowValues(record, mapped),
+		})
+	}
+}
+
+func isBlankRecord(record []string) bool {
+	for _, cell := range record {
+		if strings.TrimSpace(cell) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func extractRowValues(record []string, mapped map[string]int) map[string]string {
+	values := make(map[string]string, len(mapped))
+	for key, idx := range mapped {
+		if idx < len(record) {
+			values[key] = record[idx]
+		} else {
+			values[key] = ""
+		}
+	}
+	return values
+}

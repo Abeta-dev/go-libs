@@ -86,6 +86,27 @@ func IsBlank(s string) bool {
 	return strings.TrimSpace(s) == ""
 }
 
+// FirstNonEmpty returns the first whitespace-trimmed string in values that is
+// non-blank. Returns "" if values is empty or every entry is blank.
+func FirstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// NullIfBlank returns nil when s is empty or contains only whitespace;
+// otherwise it returns a pointer to the whitespace-trimmed string.
+func NullIfBlank(s string) *string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
 // ContainsAny returns true if s contains any of the given substrings.
 func ContainsAny(s string, subs ...string) bool {
 	for _, sub := range subs {

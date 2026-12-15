@@ -187,3 +187,24 @@ func TestPrefixedID(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "rand error")
 }
+
+func TestFirstNonEmpty(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "", stringutil.FirstNonEmpty())
+	assert.Equal(t, "", stringutil.FirstNonEmpty("", "   ", "\t\n"))
+	assert.Equal(t, "fallback", stringutil.FirstNonEmpty("", "  ", "  fallback  ", "later"))
+	assert.Equal(t, "first", stringutil.FirstNonEmpty("first", "second"))
+}
+
+func TestNullIfBlank(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, stringutil.NullIfBlank(""))
+	assert.Nil(t, stringutil.NullIfBlank(" \t\r\n "))
+
+	ptr := stringutil.NullIfBlank("  hello world  ")
+	if assert.NotNil(t, ptr) {
+		assert.Equal(t, "hello world", *ptr)
+	}
+}

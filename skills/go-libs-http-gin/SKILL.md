@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, SSRF urlguard, stdlib httpmw, strict CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.10.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
+description: HTTP server/client, SSRF urlguard, stdlib httpmw, strict CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.11.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.10.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.11.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`

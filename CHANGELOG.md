@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
+### Added
+- `geoutil`: Added `EarthRadiusMeters`, `Point`, `HaversineMeters`, `BearingDegrees`, `CircularGeofence`, `GeofenceMatch`, `EvaluateCircular`, `PointInPolygon`, `EstimateETAMinutes`, `ErrInvalidCoordinate`, `ErrInvalidRadius`, and `ErrInvalidPolygon` for zero-dependency WGS84 spherical distance, forward azimuth bearing, circular/polygonal geofencing, and travel ETA estimation.
+- `csvimport`: Added `DefaultMaxBytes`, `DefaultMaxRows`, `ColumnSpec`, `Options`, `DefaultOptions`, `Row`, `Result`, `NormalizeHeader`, `Parse`, `ErrEmptyInput`, `ErrSizeLimitExceeded`, `ErrRowLimitExceeded`, and `ErrMissingRequiredColumn` for zero-dependency memory-bounded CSV ingestion with UTF-8 BOM stripping, header normalization, column alias resolution, ragged-row safety, blank-row skipping, and 1-based line tracking.
+- `spacedrep`: Added `Rating`, `RatingAgain`, `RatingHard`, `RatingGood`, `RatingEasy`, `State`, `StateNew`, `StateLearning`, `StateReview`, `StateRelearning`, `CardState`, `Config`, `DefaultConfig`, `Retrievability`, `Next`, and `ErrInvalidRating` implementing the deterministic pure-math FSRS v4.5 spaced-repetition memory scheduling algorithm.
+- `timeutil`: Added `CalendarDaysBetween` (O(1) DST-safe signed whole calendar day difference in a caller-specified `*time.Location`) and `FiscalYearRange` (parametric inclusive fiscal-year start/end range for any `startMonth` and `*time.Location`).
+- `piimask`: Added `ScrubOption`, `WithRedactEmails`, `WithRedactPhones`, `WithRedactNumericIDs`, `WithRedactTaxIDs`, `WithRedactSecrets`, and `ScrubText` for configurable free-text PII scrubbing across emails, international E.164 and 10-digit phones, 12-digit numeric identifiers, 10-character alphanumeric tax identifiers, and OTPs/secrets with deterministic sorted category reporting.
+- `stringutil`: Added `FirstNonEmpty` and `NullIfBlank` for whitespace-trimmed non-blank string fallback selection and nullable pointer construction.
+
+### Documentation
+- **Release `v0.11.0` Grounding, Agents & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 53 packages (40 Depth-0 pure leaves, 47 minimal-footprint leaves, 1054 exported AST symbols), updated `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, `.github/copilot-instructions.md`, `.github/agents/*.agent.md`, `.github/instructions/docs.instructions.md`, `.github/CODEOWNERS`, `.github/module-agents.json`, `.github/PULL_REQUEST_TEMPLATE.md`, and `.github/workflows/issue-triage.yml` with `100.0%` statement coverage.
+
 ## [0.10.0] - 2026-12-14
 
 ### Security

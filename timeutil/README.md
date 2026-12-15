@@ -33,16 +33,23 @@ eod := timeutil.EndOfDay(time.Now(), loc)   // 23:59:59.999999999
 
 // Add 5 business days (skips Saturdays and Sundays; no public holiday awareness)
 deadline := timeutil.AddBusinessDays(order.IssuedAt, 5)
+// ── Calendar Days & Parametric Fiscal Years ──────────────────────────────────
+
+// Signed whole calendar days in loc (DST-safe, O(1))
+days := timeutil.CalendarDaysBetween(start, end, loc)
+
+// Parametric fiscal year range starting on startMonth 1 in loc
+fyStart, fyEnd := timeutil.FiscalYearRange(time.Now(), time.April, loc)
 ```
 
 ## Domain Localization
 
-Regional localization logic (such as Indian Standard Time or financial year bounds) belongs in domain libraries (e.g. `go-app-kit/india`).
+Regional localization logic (such as jurisdiction-specific timezone defaults or public holiday calendars) belongs in domain libraries (e.g. `go-app-kit/india`).
 
 ## What it does NOT do
 
 - **Public holidays** — `AddBusinessDays` only skips weekends. Calendar-specific holidays belong in domain modules.
-- **Financial years or aging reports** — Domain-specific fiscal logic belongs in application services.
+- **Statutory accounting calendars or aging reports** — Jurisdiction-specific fiscal policies belong in application services.
 
 ## 📊 Test Coverage Status
 - **Coverage**: `100.0% of statements`

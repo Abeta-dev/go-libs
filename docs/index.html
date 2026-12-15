@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>go-libs · Production-Hardened Go Microservice Foundations</title>
-  <meta name="description" content="50 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
+  <meta name="description" content="53 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
   <meta name="theme-color" content="#0b0f19">
 
   <!-- Open Graph -->
   <meta property="og:title" content="go-libs · Production-Hardened Go Microservice Foundations">
-  <meta property="og:description" content="50 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
+  <meta property="og:description" content="53 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://abeta-dev.github.io/go-libs/">
 
@@ -1047,11 +1047,11 @@
           <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
         </svg>
         <span>go-libs</span>
-        <span class="brand-badge">v0.10.0</span>
+        <span class="brand-badge">v0.11.0</span>
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (50)</a></li>
+        <li><a href="#packages">Packages (53)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,16 +1080,16 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 50 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 53 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
-        <span>Release v0.10.0 · Go 1.26.0+ · Single-Module BOM</span>
+        <span>Release v0.11.0 · Go 1.26.0+ · Single-Module BOM</span>
       </div>
 
       <div class="install-row">
         <div class="install-box">
           <span class="install-prompt">$</span>
-          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.10.0</code>
+          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.11.0</code>
           <button type="button" class="copy-btn" onclick="copyInstall(this)">Copy</button>
         </div>
       </div>
@@ -1118,7 +1118,7 @@
       <!-- Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-val">50</div>
+          <div class="stat-val">53</div>
           <div class="stat-lbl">Hardened Packages</div>
         </div>
         <div class="stat-card">
@@ -1233,7 +1233,10 @@
             <span class="pkg-chip">metrics</span>
             <span class="pkg-chip">apperror</span>
             <span class="pkg-chip">configlayer</span>
+            <span class="pkg-chip">csvimport</span>
+            <span class="pkg-chip">geoutil</span>
             <span class="pkg-chip">sliceutil</span>
+            <span class="pkg-chip">spacedrep</span>
             <span class="pkg-chip">maputil</span>
             <span class="pkg-chip">markdownutil</span>
             <span class="pkg-chip">stringutil</span>
@@ -1267,10 +1270,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (50 Packages) -->
+    <!-- Interactive Package Directory (53 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (50 Packages)</h2>
+        <h2>Package Directory (53 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1279,14 +1282,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (50)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (53)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (9)</button>
-            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (14)</button>
+            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (17)</button>
             <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (17)</button>
             <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (8)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 50 of 50 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 53 of 53 packages</div>
         </div>
       </div>
 
@@ -1675,7 +1678,7 @@ func main() {
         <a href="https://github.com/abeta-dev/go-libs/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
       </div>
       <div class="footer-ecosystem" aria-label="Abeta Go Ecosystem">
-        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.10.0</a>
+        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.11.0</a>
         <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.7.1</a>
         <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.9.3</a>
         <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability v0.5.1</a>
@@ -1798,6 +1801,13 @@ func main() {
         exports: ["Keyring", "NewKeyring", "DeriveKeyHKDF", "FieldCipher", "NewFieldCipher", "SignHMACSHA256Hex", "VerifyHMACSHA256Hex", "HashPassword"]
       },
       {
+        name: "csvimport",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency memory-bounded CSV ingestion with UTF-8 BOM stripping, header normalization, column alias resolution, ragged-row safety, and 1-based line tracking.",
+        exports: ["NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse"]
+      },
+      {
         name: "db",
         category: "security",
         coverage: "100.0%",
@@ -1838,6 +1848,13 @@ func main() {
         coverage: "100.0%",
         desc: "Declarative in-memory finite state machine with O(1) state transition validation.",
         exports: ["Machine", "NewMachine", "ValidateTransition", "CanTransition"]
+      },
+      {
+        name: "geoutil",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency WGS84 spherical Haversine distance, forward azimuth bearing, circular/polygonal geofencing, and travel ETA estimation.",
+        exports: ["EarthRadiusMeters", "Point", "HaversineMeters", "BearingDegrees", "CircularGeofence", "EvaluateCircular", "PointInPolygon", "EstimateETAMinutes"]
       },
       {
         name: "ginmw",
@@ -1941,8 +1958,8 @@ func main() {
         name: "piimask",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/Bearer/API-key scrubbing, and recursive ScrubMap redaction for DPDP/GDPR logs.",
-        exports: ["MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubMap"]
+        desc: "Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/Bearer/API-key scrubbing, configurable free-text ScrubText, and recursive ScrubMap redaction for DPDP/GDPR logs.",
+        exports: ["MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubOption", "ScrubMap"]
       },
       {
         name: "ratelimit",
@@ -2015,6 +2032,13 @@ func main() {
         exports: ["Reduce", "GroupBy", "Chunk", "Unique", "Flatten", "First"]
       },
       {
+        name: "spacedrep",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency pure-math FSRS v4.5 spaced-repetition memory scheduling algorithm with power-law forgetting curve and deterministic interval computation.",
+        exports: ["Rating", "State", "CardState", "Config", "DefaultConfig", "Retrievability", "Next"]
+      },
+      {
         name: "sqlite",
         category: "security",
         coverage: "100.0%",
@@ -2032,8 +2056,8 @@ func main() {
         name: "stringutil",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Allocation-conscious string operations, email/phone PII masking, cryptographic random strings, and validated prefixed IDs.",
-        exports: ["MaskEmail", "MaskPhone", "Truncate", "RandomSecureString", "RandomAlphanumeric", "PrefixedID"]
+        desc: "Allocation-conscious string operations, blank-string helpers, email/phone PII masking, cryptographic random strings, and validated prefixed IDs.",
+        exports: ["FirstNonEmpty", "NullIfBlank", "MaskEmail", "MaskPhone", "Truncate", "RandomSecureString", "PrefixedID"]
       },
       {
         name: "telemetry",
@@ -2053,8 +2077,8 @@ func main() {
         name: "timeutil",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Business calendar operations, DateOnly, strict ParseISODate, weekend skipping, date range calculations, and timezone formatting.",
-        exports: ["DateOnly", "ParseISODate", "ParseTime", "AddBusinessDays", "BusinessDays", "BusinessDaysBetween"]
+        desc: "Business calendar operations, DateOnly, strict ParseISODate, DST-safe CalendarDaysBetween, parametric FiscalYearRange, weekend skipping, and timezone formatting.",
+        exports: ["DateOnly", "ParseISODate", "CalendarDaysBetween", "FiscalYearRange", "AddBusinessDays", "BusinessDays", "BusinessDaysBetween"]
       },
       {
         name: "urlguard",

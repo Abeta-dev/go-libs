@@ -56,6 +56,10 @@ if stringutil.ContainsAny(filename, ".exe", ".sh", ".bat") {
 
 // Prefixed cryptographic identifiers (<prefix>_<random>)
 id, err := stringutil.PrefixedID("req", 16)
+
+// First non-blank fallback and nullable trimmed string pointer
+label := stringutil.FirstNonEmpty("", "  ", "  primary  ", "secondary") // "primary"
+optionalPtr := stringutil.NullIfBlank("   ")                           // nil
 ```
 
 ---

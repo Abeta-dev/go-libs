@@ -38,12 +38,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "piimask",
 			document:    "README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubOption", "ScrubMap"},
 		},
 		{
 			packageName: "piimask",
 			document:    "piimask/README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubOption", "ScrubMap"},
 		},
 		{
 			packageName: "hmacauth",
@@ -144,6 +144,46 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			packageName: "configlayer",
 			document:    "configlayer/README.md",
 			exports:     []string{"IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+		},
+		{
+			packageName: "geoutil",
+			document:    "README.md",
+			exports:     []string{"EarthRadiusMeters", "Point", "HaversineMeters", "BearingDegrees", "CircularGeofence", "GeofenceMatch", "EvaluateCircular", "PointInPolygon", "EstimateETAMinutes"},
+		},
+		{
+			packageName: "geoutil",
+			document:    "geoutil/README.md",
+			exports:     []string{"EarthRadiusMeters", "Point", "HaversineMeters", "BearingDegrees", "CircularGeofence", "GeofenceMatch", "EvaluateCircular", "PointInPolygon", "EstimateETAMinutes"},
+		},
+		{
+			packageName: "csvimport",
+			document:    "README.md",
+			exports:     []string{"NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse"},
+		},
+		{
+			packageName: "csvimport",
+			document:    "csvimport/README.md",
+			exports:     []string{"NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse"},
+		},
+		{
+			packageName: "spacedrep",
+			document:    "README.md",
+			exports:     []string{"Rating", "State", "CardState", "Config", "DefaultConfig", "Retrievability", "Next"},
+		},
+		{
+			packageName: "spacedrep",
+			document:    "spacedrep/README.md",
+			exports:     []string{"Rating", "State", "CardState", "Config", "DefaultConfig", "Retrievability", "Next"},
+		},
+		{
+			packageName: "timeutil",
+			document:    "README.md",
+			exports:     []string{"DateOnly", "ParseISODate", "CalendarDaysBetween", "FiscalYearRange"},
+		},
+		{
+			packageName: "stringutil",
+			document:    "README.md",
+			exports:     []string{"FirstNonEmpty", "NullIfBlank", "PrefixedID"},
 		},
 	} {
 		assertion := assertion
