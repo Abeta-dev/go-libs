@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -173,7 +174,17 @@ func isProtectedNumber(text string, start, end int) bool {
 	if start >= 2 && (text[start-1] == '-' || text[start-1] == '.' || text[start-1] == ',') && isASCIIDigit(text[start-2]) {
 		return true
 	}
+	return hasCurrencyPrefix(text, start)
+}
+
+func hasCurrencyPrefix(text string, start int) bool {
 	prefix := strings.TrimRight(text[:start], " \t")
+	if len(prefix) > 16 {
+		prefix = prefix[len(prefix)-16:]
+		for prefix != "" && !utf8.RuneStart(prefix[0]) {
+			prefix = prefix[1:]
+		}
+	}
 	return reCurrencyPrefix.MatchString(prefix)
 }
 

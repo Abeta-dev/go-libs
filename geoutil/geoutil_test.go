@@ -72,6 +72,35 @@ func TestHaversineMeters(t *testing.T) {
 		t.Fatalf("HaversineMeters(antipodal) = %v, want %v", antipodal, wantAntipodal)
 	}
 
+	// Non-equatorial antipodal points -> pi * R with no NaN from float64 rounding.
+	antipodalExact, err := geoutil.HaversineMeters(
+		geoutil.Point{Lat: 45, Lon: 0},
+		geoutil.Point{Lat: -45, Lon: 180},
+	)
+	if err != nil || math.IsNaN(antipodalExact) || math.Abs(antipodalExact-wantAntipodal) > 1e-6 {
+		t.Fatalf("HaversineMeters(antipodal 45/-45) = (%v, %v), want %v", antipodalExact, err, wantAntipodal)
+	}
+	antipodalTilted, err := geoutil.HaversineMeters(
+		geoutil.Point{Lat: 37.7749, Lon: -122.4194},
+		geoutil.Point{Lat: -37.7749, Lon: 57.5806},
+	)
+	if err != nil || math.IsNaN(antipodalTilted) || math.Abs(antipodalTilted-wantAntipodal) > 1.0 {
+		t.Fatalf("HaversineMeters(antipodal tilted) = (%v, %v), want ~%v", antipodalTilted, err, wantAntipodal)
+	}
+
+	// Identical spherical points with distinct coordinate encodings: poles & ±180° antimeridian.
+	for _, pair := range [][2]geoutil.Point{
+		{{Lat: 90, Lon: 0}, {Lat: 90, Lon: 180}},
+		{{Lat: -90, Lon: -45}, {Lat: -90, Lon: 135}},
+		{{Lat: 0, Lon: 180}, {Lat: 0, Lon: -180}},
+		{{Lat: 25, Lon: -180}, {Lat: 25, Lon: 180}},
+	} {
+		d, err := geoutil.HaversineMeters(pair[0], pair[1])
+		if err != nil || d != 0 {
+			t.Fatalf("HaversineMeters(%+v, %+v) = (%v, %v), want (0, nil)", pair[0], pair[1], d, err)
+		}
+	}
+
 	// London to Paris (~343.5 km).
 	london := geoutil.Point{Lat: 51.5074, Lon: -0.1278}
 	paris := geoutil.Point{Lat: 48.8566, Lon: 2.3522}
@@ -104,6 +133,12 @@ func TestBearingDegrees(t *testing.T) {
 		{"east", geoutil.Point{Lat: 0, Lon: 0}, geoutil.Point{Lat: 0, Lon: 10}, 90},
 		{"south", geoutil.Point{Lat: 10, Lon: 0}, geoutil.Point{Lat: 0, Lon: 0}, 180},
 		{"west", geoutil.Point{Lat: 0, Lon: 10}, geoutil.Point{Lat: 0, Lon: 0}, 270},
+		{"same north pole", geoutil.Point{Lat: 90, Lon: 0}, geoutil.Point{Lat: 90, Lon: 90}, 0},
+		{"same antimeridian", geoutil.Point{Lat: 0, Lon: 180}, geoutil.Point{Lat: 0, Lon: -180}, 0},
+		{"from north pole", geoutil.Point{Lat: 90, Lon: 0}, geoutil.Point{Lat: 0, Lon: 90}, 180},
+		{"to south pole", geoutil.Point{Lat: 10, Lon: 20}, geoutil.Point{Lat: -90, Lon: 100}, 180},
+		{"from south pole", geoutil.Point{Lat: -90, Lon: 0}, geoutil.Point{Lat: 10, Lon: 45}, 0},
+		{"to north pole", geoutil.Point{Lat: 89.999999, Lon: 0}, geoutil.Point{Lat: 90, Lon: -90}, 0},
 	}
 
 	for _, tc := range cases {
@@ -247,6 +282,37 @@ func TestPointInPolygon(t *testing.T) {
 	onDiag, err := geoutil.PointInPolygon(geoutil.Point{Lat: 5, Lon: 5}, triangle)
 	if err != nil || !onDiag {
 		t.Fatalf("PointInPolygon(diagonal edge) = (%v, %v), want (true, nil)", onDiag, err)
+	}
+
+	// Scale-invariant tiny polygon: point outside hypotenuse must NOT falsely match boundary.
+	tinyTri := []geoutil.Point{
+		{Lat: 0, Lon: 0},
+		{Lat: 0, Lon: 1e-6},
+		{Lat: 1e-6, Lon: 1e-6},
+	}
+	if inside, err := geoutil.PointInPolygon(geoutil.Point{Lat: 1e-6, Lon: 0}, tinyTri); err != nil || inside {
+		t.Fatalf("PointInPolygon(outside tiny triangle) = (%v, %v), want (false, nil)", inside, err)
+	}
+	if inside, err := geoutil.PointInPolygon(geoutil.Point{Lat: 5e-7, Lon: 5e-7}, tinyTri); err != nil || !inside {
+		t.Fatalf("PointInPolygon(on tiny triangle hypotenuse) = (%v, %v), want (true, nil)", inside, err)
+	}
+
+	// GeoJSON-style closed ring with repeated start/end vertex (zero-length segment).
+	closedSquare := []geoutil.Point{
+		{Lat: 0, Lon: 0},
+		{Lat: 0, Lon: 2},
+		{Lat: 2, Lon: 2},
+		{Lat: 2, Lon: 0},
+		{Lat: 0, Lon: 0},
+	}
+	if inside, err := geoutil.PointInPolygon(geoutil.Point{Lat: 1, Lon: 1}, closedSquare); err != nil || !inside {
+		t.Fatalf("PointInPolygon(inside closed ring) = (%v, %v), want (true, nil)", inside, err)
+	}
+	if inside, err := geoutil.PointInPolygon(geoutil.Point{Lat: 0, Lon: 0}, closedSquare); err != nil || !inside {
+		t.Fatalf("PointInPolygon(vertex on closed ring) = (%v, %v), want (true, nil)", inside, err)
+	}
+	if inside, err := geoutil.PointInPolygon(geoutil.Point{Lat: 3, Lon: 3}, closedSquare); err != nil || inside {
+		t.Fatalf("PointInPolygon(outside closed ring) = (%v, %v), want (false, nil)", inside, err)
 	}
 
 	// Error cases.

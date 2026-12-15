@@ -274,7 +274,6 @@ func FiscalYearRange(t time.Time, startMonth time.Month, loc *time.Location) (st
 		year--
 	}
 	start = time.Date(year, startMonth, 1, 0, 0, 0, 0, loc)
-	lastDay := time.Date(year+1, startMonth, 1, 0, 0, 0, 0, loc).AddDate(0, 0, -1)
-	end = time.Date(lastDay.Year(), lastDay.Month(), lastDay.Day(), 23, 59, 59, 999999999, loc)
+	end = time.Date(year+1, startMonth, 0, 23, 59, 59, 999999999, loc)
 	return start, end
 }

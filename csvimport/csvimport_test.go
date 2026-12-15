@@ -30,6 +30,10 @@ func TestNormalizeHeader(t *testing.T) {
 		{"", ""},
 		{"   \t  ", ""},
 		{"\xEF\xBB\xBF", ""},
+		{"\xEF\xBB\xBF\xEF\xBB\xBF  Name  ", "name"},
+		{"---", ""},
+		{" - _ - ", ""},
+		{" - First Name - ", "first_name"},
 		{"\xEF\xBB\xBF First-Name ", "first_name"},
 		{" \xEF\xBB\xBF  Email---Address__Primary  ", "email_address_primary"},
 		{"USER_ID", "user_id"},
@@ -47,7 +51,11 @@ func TestDefaultOptions(t *testing.T) {
 	t.Parallel()
 
 	opts := csvimport.DefaultOptions()
-	if opts.MaxBytes != csvimport.DefaultMaxBytes || opts.MaxRows != csvimport.DefaultMaxRows || !opts.SkipBlankRows || opts.Comma != ',' {
+	if opts.MaxBytes != csvimport.DefaultMaxBytes ||
+		opts.MaxRows != csvimport.DefaultMaxRows ||
+		opts.MaxColumns != csvimport.DefaultMaxColumns ||
+		!opts.SkipBlankRows ||
+		opts.Comma != ',' {
 		t.Fatalf("DefaultOptions() = %+v, unexpected defaults", opts)
 	}
 }
@@ -95,8 +103,33 @@ func TestParse_BasicBOMAliasesRaggedAndBlankRows(t *testing.T) {
 	if res.Rows[1].Line != 5 || res.Rows[1].Values["name"] != "Bob" || res.Rows[1].Values["notes"] != "" {
 		t.Fatalf("Row[1] = %+v, unexpected", res.Rows[1])
 	}
+	if _, inflated := res.Rows[1].Values["notes"]; inflated {
+		t.Fatalf("ragged short row should not inflate Values map with missing trailing keys: %+v", res.Rows[1].Values)
+	}
 	if _, exists := res.MappedColumns["optional_missing"]; exists {
 		t.Fatalf("optional_missing should not be mapped: %+v", res.MappedColumns)
+	}
+}
+
+func TestParse_BOMQuotedCRLFAndLeadingWhitespaceLines(t *testing.T) {
+	t.Parallel()
+
+	payload := "\xEF\xBB\xBF\"Full-Name\",\"E-Mail\"\r\nAlice,alice@example.com\r\n"
+	res, err := csvimport.Parse(strings.NewReader(payload), nil, csvimport.DefaultOptions())
+	if err != nil {
+		t.Fatalf("Parse(BOM quoted CRLF) unexpected error: %v", err)
+	}
+	if len(res.Rows) != 1 || res.Rows[0].Line != 2 || res.Rows[0].Values["full_name"] != "Alice" {
+		t.Fatalf("unexpected BOM quoted CRLF result: %+v", res)
+	}
+
+	withLeadingSpace := "   \nname,email\nAlice,alice@example.com\n"
+	res2, err := csvimport.Parse(strings.NewReader(withLeadingSpace), nil, csvimport.DefaultOptions())
+	if err != nil {
+		t.Fatalf("Parse(leading blank line) unexpected error: %v", err)
+	}
+	if len(res2.Rows) != 1 || res2.Rows[0].Line != 3 || res2.Rows[0].Values["name"] != "Alice" {
+		t.Fatalf("unexpected leading blank line result: %+v", res2)
 	}
 }
 
@@ -184,6 +217,19 @@ func TestParse_Errors(t *testing.T) {
 	// Row limit exceeded.
 	if _, err := csvimport.Parse(strings.NewReader("id\n1\n2\n3\n"), nil, csvimport.Options{MaxRows: 2}); !errors.Is(err, csvimport.ErrRowLimitExceeded) {
 		t.Fatalf("Parse(over MaxRows) err = %v, want ErrRowLimitExceeded", err)
+	}
+
+	// Column limit exceeded on header and on ragged wide data row (memory amplification DoS defense).
+	if _, err := csvimport.Parse(strings.NewReader("a,b,c\n1,2,3\n"), nil, csvimport.Options{MaxColumns: 2}); !errors.Is(err, csvimport.ErrColumnLimitExceeded) {
+		t.Fatalf("Parse(over MaxColumns header) err = %v, want ErrColumnLimitExceeded", err)
+	}
+	if _, err := csvimport.Parse(strings.NewReader("a,b\n1,2,3\n"), nil, csvimport.Options{MaxColumns: 2}); !errors.Is(err, csvimport.ErrColumnLimitExceeded) {
+		t.Fatalf("Parse(over MaxColumns row) err = %v, want ErrColumnLimitExceeded", err)
+	}
+
+	// Invalid CSV delimiter rejected.
+	if _, err := csvimport.Parse(strings.NewReader("a,b\n1,2\n"), nil, csvimport.Options{Comma: '"'}); err == nil {
+		t.Fatal("Parse(invalid comma delimiter) expected error, got nil")
 	}
 
 	// Malformed CSV header.

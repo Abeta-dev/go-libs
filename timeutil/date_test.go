@@ -110,6 +110,22 @@ func TestCalendarDaysBetween(t *testing.T) {
 	if got := timeutil.CalendarDaysBetween(nonLeapStart, nonLeapEnd, time.UTC); got != 1 {
 		t.Fatalf("CalendarDaysBetween(non-leap) = %d, want 1", got)
 	}
+
+	// DST spring-forward (23h day) & fall-back (25h day) in America/New_York.
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("LoadLocation(America/New_York): %v", err)
+	}
+	springStart := time.Date(2026, time.March, 8, 0, 30, 0, 0, ny)
+	springEnd := time.Date(2026, time.March, 9, 0, 30, 0, 0, ny) // only 23h elapsed
+	if got := timeutil.CalendarDaysBetween(springStart, springEnd, ny); got != 1 {
+		t.Fatalf("CalendarDaysBetween(DST spring-forward) = %d, want 1", got)
+	}
+	fallStart := time.Date(2026, time.November, 1, 0, 30, 0, 0, ny)
+	fallEnd := time.Date(2026, time.November, 1, 23, 30, 0, 0, ny) // 24h elapsed, same calendar day
+	if got := timeutil.CalendarDaysBetween(fallStart, fallEnd, ny); got != 0 {
+		t.Fatalf("CalendarDaysBetween(DST fall-back same day) = %d, want 0", got)
+	}
 }
 
 func TestFiscalYearRange(t *testing.T) {
@@ -150,5 +166,16 @@ func TestFiscalYearRange(t *testing.T) {
 		if !start.Equal(wantS) || !end.Equal(wantE) || start.Location() != loc || end.Location() != loc {
 			t.Fatalf("FiscalYearRange(invalid month %d) = (%v, %v), want (%v, %v)", invalidMonth, start, end, wantS, wantE)
 		}
+	}
+
+	// DST-observing zone (America/Havana, midnight DST transitions) preserves exact start/end dates.
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatalf("LoadLocation(America/Havana): %v", err)
+	}
+	start, end = timeutil.FiscalYearRange(time.Date(2026, time.June, 1, 12, 0, 0, 0, havana), time.April, havana)
+	if start.Format(time.DateOnly) != "2026-04-01" || end.Format(time.DateOnly) != "2027-03-31" {
+		t.Fatalf("FiscalYearRange(Havana) = (%s, %s), want (2026-04-01, 2027-03-31)",
+			start.Format(time.DateOnly), end.Format(time.DateOnly))
 	}
 }

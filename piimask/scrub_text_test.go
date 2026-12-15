@@ -5,7 +5,9 @@ package piimask_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/abeta-dev/go-libs/piimask"
 )
@@ -75,6 +77,48 @@ func TestScrubText_OptionsAndBoundaries(t *testing.T) {
 	)
 	if got != full || len(cats) != 0 {
 		t.Fatalf("ScrubText(all disabled) = (%q, %v), want unchanged and empty categories", got, cats)
+	}
+}
+
+func TestScrubText_FalsePositivesUTF8AndLinearTime(t *testing.T) {
+	t.Parallel()
+
+	// Preserve standard UUIDs with numeric 12-digit tails, decimal coordinates/amounts,
+	// currency-prefixed amounts, multi-byte UTF-8 prefixes, and alnum-prefixed parens.
+	preserved := []string{
+		"request_id=550e8400-e29b-41d4-a716-446655440000",
+		"lat=37.7749123456 lon=-122.419412345678",
+		"amount=1234567890.50 total=$1234567890 inr=Rs. 123456789012",
+		"café+1234567890",
+		"fn1(202) 555-0199",
+		// Long multi-byte UTF-8 prefix (>16 bytes) where byte-window cut lands inside a rune.
+		"日本語日本語日本語日本語₹1234567890",
+	}
+	for _, sample := range preserved {
+		got, cats := piimask.ScrubText(sample)
+		if got != sample || len(cats) != 0 {
+			t.Fatalf("ScrubText(%q) = (%q, %v), want preserved with no categories", sample, got, cats)
+		}
+	}
+
+	// Non-UUID dashed prefixes with 12-digit tails MUST still redact as numeric_id,
+	// and parenthesized local phones at string start or after whitespace MUST still redact.
+	nonUUID := "aaaaaaaaaaaaaaaaaaaaaaaa-234567890123 and zzzzzzzz-zzzz-zzzz-zzzz-234567890123 and (202) 555-0199"
+	got, cats := piimask.ScrubText(nonUUID)
+	want := "aaaaaaaaaaaaaaaaaaaaaaaa-[REDACTED_ID] and zzzzzzzz-zzzz-zzzz-zzzz-[REDACTED_ID] and [REDACTED_PHONE]"
+	if got != want || !slices.Equal(cats, []string{"numeric_id", "phone"}) {
+		t.Fatalf("ScrubText(non-UUID) = (%q, %v), want (%q, [numeric_id phone])", got, cats, want)
+	}
+
+	// Adversarial 50 KiB repeated payload must complete rapidly in linear time (no O(N^2) prefix scan).
+	large := strings.Repeat("OTP is 482910 ", 3600)
+	start := time.Now()
+	scrubbed, cats := piimask.ScrubText(large)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("ScrubText(50 KiB adversarial) took %v, expected linear-time execution", elapsed)
+	}
+	if !strings.Contains(scrubbed, "[REDACTED_OTP]") || !slices.Equal(cats, []string{"otp_or_secret"}) {
+		t.Fatalf("ScrubText(50 KiB adversarial) unexpected categories: %v", cats)
 	}
 }
 

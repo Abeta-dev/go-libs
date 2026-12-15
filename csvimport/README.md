@@ -4,9 +4,9 @@ The `csvimport` package provides zero-dependency, memory-bounded CSV ingestion w
 
 ## Features
 
-- **Header Normalization (`NormalizeHeader`)**: Strips UTF-8 BOM (`\xEF\xBB\xBF`), trims whitespace, lowercases Unicode characters, and collapses runs of whitespace, hyphens, and underscores into a single `_`.
-- **Bounded Ingestion (`Parse`, `Options`, `DefaultOptions`, `DefaultMaxBytes`, `DefaultMaxRows`)**: Enforces byte limits (`io.LimitReader(r, maxBytes+1)`) with `ErrSizeLimitExceeded` and row count caps with `ErrRowLimitExceeded` before unbounded memory growth can occur.
-- **Declarative Schema & Alias Mapping (`ColumnSpec`, `Result`, `Row`)**: Resolves canonical column keys via `Key` or `Aliases`, fails fast with `ErrMissingRequiredColumn` on missing required headers, handles ragged rows without panicking, skips all-blank rows when `SkipBlankRows` is true, and annotates every `Row` with its 1-based CSV `Line`.
+- **Header Normalization (`NormalizeHeader`)**: Strips leading UTF-8 BOMs (`\xEF\xBB\xBF`), trims whitespace, lowercases Unicode characters, collapses runs of whitespace, hyphens, and underscores into a single `_`, and trims leading/trailing underscores.
+- **Streaming Bounded Ingestion (`Parse`, `Options`, `DefaultOptions`, `DefaultMaxBytes`, `DefaultMaxRows`, `DefaultMaxColumns`)**: Streams directly from `r` without full-payload buffering, enforcing byte limits (`ErrSizeLimitExceeded`), row count caps (`ErrRowLimitExceeded`), and per-record column caps (`ErrColumnLimitExceeded`) while preventing ragged-row map amplification.
+- **Declarative Schema & Alias Mapping (`ColumnSpec`, `Result`, `Row`)**: Resolves canonical column keys via `Key` or `Aliases`, fails fast with `ErrMissingRequiredColumn` on missing required headers, handles ragged rows safely without inflating missing trailing cells, skips all-blank rows when `SkipBlankRows` is true, and annotates every `Row` with its 1-based physical CSV `Line`.
 
 ## Usage
 

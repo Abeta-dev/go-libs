@@ -6,12 +6,12 @@
 package csvimport
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"unicode"
 )
@@ -21,6 +21,8 @@ const (
 	DefaultMaxBytes int64 = 10 << 20
 	// DefaultMaxRows is the default upper bound on parsed data rows.
 	DefaultMaxRows = 50_000
+	// DefaultMaxColumns is the default upper bound on columns per CSV record.
+	DefaultMaxColumns = 256
 )
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -32,6 +34,8 @@ var (
 	ErrSizeLimitExceeded = errors.New("csvimport: input exceeds maximum byte size")
 	// ErrRowLimitExceeded is returned when the number of data rows exceeds Options.MaxRows.
 	ErrRowLimitExceeded = errors.New("csvimport: row count exceeds maximum row limit")
+	// ErrColumnLimitExceeded is returned when a CSV record exceeds Options.MaxColumns fields.
+	ErrColumnLimitExceeded = errors.New("csvimport: column count exceeds maximum column limit")
 	// ErrMissingRequiredColumn is returned when a required ColumnSpec cannot be resolved.
 	ErrMissingRequiredColumn = errors.New("csvimport: missing required column")
 )
@@ -44,27 +48,31 @@ type ColumnSpec struct {
 	Required bool
 }
 
-// Options configures size, row, delimiter, and blank-row handling for Parse.
+// Options configures size, row, column, delimiter, and blank-row handling for Parse.
 type Options struct {
 	MaxBytes      int64
 	MaxRows       int
+	MaxColumns    int
 	SkipBlankRows bool
 	Comma         rune
 }
 
 // DefaultOptions returns Options populated with safe defaults: DefaultMaxBytes
-// (10 MiB), DefaultMaxRows (50,000), SkipBlankRows true, and ',' delimiter.
+// (10 MiB), DefaultMaxRows (50,000), DefaultMaxColumns (256), SkipBlankRows
+// true, and ',' delimiter.
 func DefaultOptions() Options {
 	return Options{
 		MaxBytes:      DefaultMaxBytes,
 		MaxRows:       DefaultMaxRows,
+		MaxColumns:    DefaultMaxColumns,
 		SkipBlankRows: true,
 		Comma:         ',',
 	}
 }
 
 // Row represents a single parsed CSV data record with its 1-based CSV line
-// number and mapped column values.
+// number and mapped column values. Missing trailing cells in ragged short rows
+// are omitted from Values (reading as "") to prevent memory amplification.
 type Row struct {
 	Line   int
 	Values map[string]string
@@ -79,12 +87,12 @@ type Result struct {
 	SkippedBlankRows int
 }
 
-// NormalizeHeader strips any leading UTF-8 BOM, trims surrounding whitespace,
-// lowercases Unicode letters, and collapses runs of whitespace, hyphens, and
-// underscores into a single '_'.
+// NormalizeHeader strips any leading UTF-8 BOMs, trims surrounding whitespace,
+// lowercases Unicode letters, collapses runs of whitespace, hyphens, and
+// underscores into a single '_', and trims leading or trailing underscores.
 // Example: "\xEF\xBB\xBF First-Name " -> "first_name".
 func NormalizeHeader(h string) string {
-	cleaned := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(h), "\uFEFF"))
+	cleaned := stripLeadingBOMAndSpace(h)
 	if cleaned == "" {
 		return ""
 	}
@@ -103,29 +111,42 @@ func NormalizeHeader(h string) string {
 		b.WriteRune(unicode.ToLower(r))
 		prevSep = false
 	}
-	return b.String()
+	return strings.Trim(b.String(), "_")
 }
 
-// Parse reads a bounded CSV payload from r, strips a leading UTF-8 BOM, normalizes
-// header names, maps columns against specs (or maps all non-empty headers when
-// specs is empty), enforces MaxBytes and MaxRows, safely handles ragged rows,
-// optionally skips all-blank data rows, and records 1-based CSV line numbers.
+func stripLeadingBOMAndSpace(s string) string {
+	cleaned := strings.TrimSpace(s)
+	for strings.HasPrefix(cleaned, "\uFEFF") {
+		cleaned = strings.TrimSpace(strings.TrimPrefix(cleaned, "\uFEFF"))
+	}
+	return cleaned
+}
+
+// Parse streams a bounded CSV payload from r, strips a leading UTF-8 BOM,
+// normalizes header names, maps columns against specs (or maps all non-empty
+// headers when specs is empty), enforces MaxBytes, MaxRows, and MaxColumns,
+// safely handles ragged rows without memory amplification, optionally skips
+// all-blank data rows, and records 1-based physical CSV line numbers.
 func Parse(r io.Reader, specs []ColumnSpec, opts Options) (*Result, error) {
 	if r == nil {
 		return nil, ErrEmptyInput
 	}
 	eff := resolveOptions(opts)
 
-	data, err := readBoundedInput(r, eff.MaxBytes)
-	if err != nil {
+	br := bufio.NewReader(&boundedReader{
+		r:         r,
+		remaining: eff.MaxBytes,
+		maxBytes:  eff.MaxBytes,
+	})
+	if err := stripUTF8BOM(br); err != nil {
 		return nil, err
 	}
 
-	reader := csv.NewReader(bytes.NewReader(data))
+	reader := csv.NewReader(br)
 	reader.Comma = eff.Comma
 	reader.FieldsPerRecord = -1
 
-	rawHeaders, err := reader.Read()
+	rawHeaders, err := readHeaderRecord(reader, eff.MaxColumns)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +157,7 @@ func Parse(r io.Reader, specs []ColumnSpec, opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	rows, skipped, err := parseDataRows(reader, mapped, eff.MaxRows, eff.SkipBlankRows)
+	rows, skipped, err := parseDataRows(reader, mapped, eff)
 	if err != nil {
 		return nil, err
 	}
@@ -156,29 +177,66 @@ func resolveOptions(opts Options) Options {
 	if opts.MaxRows <= 0 {
 		opts.MaxRows = DefaultMaxRows
 	}
+	if opts.MaxColumns <= 0 {
+		opts.MaxColumns = DefaultMaxColumns
+	}
 	if opts.Comma == 0 {
 		opts.Comma = ','
 	}
 	return opts
 }
 
-func readBoundedInput(r io.Reader, maxBytes int64) ([]byte, error) {
-	limit := maxBytes
-	if limit < math.MaxInt64 {
-		limit++
+type boundedReader struct {
+	r         io.Reader
+	remaining int64
+	maxBytes  int64
+}
+
+func (b *boundedReader) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		var probe [1]byte
+		n, err := b.r.Read(probe[:])
+		if n > 0 {
+			return 0, fmt.Errorf("%w: limit is %d bytes", ErrSizeLimitExceeded, b.maxBytes)
+		}
+		return 0, err
 	}
-	data, err := io.ReadAll(io.LimitReader(r, limit))
-	if err != nil {
-		return nil, err
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
 	}
-	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("%w: limit is %d bytes", ErrSizeLimitExceeded, maxBytes)
+	n, err := b.r.Read(p)
+	b.remaining -= int64(n)
+	return n, err
+}
+
+func stripUTF8BOM(br *bufio.Reader) error {
+	peek, err := br.Peek(len(utf8BOM))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
-	data = bytes.TrimPrefix(data, utf8BOM)
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, ErrEmptyInput
+	if bytes.Equal(peek, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
 	}
-	return data, nil
+	return nil
+}
+
+func readHeaderRecord(reader *csv.Reader, maxColumns int) ([]string, error) {
+	for {
+		rec, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return nil, ErrEmptyInput
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(rec) > maxColumns {
+			return nil, fmt.Errorf("%w: limit is %d columns", ErrColumnLimitExceeded, maxColumns)
+		}
+		if len(rec) == 1 && strings.TrimSpace(rec[0]) == "" {
+			continue
+		}
+		return rec, nil
+	}
 }
 
 func normalizeHeaders(raw []string) []string {
@@ -228,7 +286,7 @@ func resolveSpecIndex(headerIdx map[string]int, spec ColumnSpec) (int, bool) {
 	return 0, false
 }
 
-func parseDataRows(reader *csv.Reader, mapped map[string]int, maxRows int, skipBlank bool) ([]Row, int, error) {
+func parseDataRows(reader *csv.Reader, mapped map[string]int, opts Options) ([]Row, int, error) {
 	rows := make([]Row, 0)
 	skipped := 0
 
@@ -240,12 +298,15 @@ func parseDataRows(reader *csv.Reader, mapped map[string]int, maxRows int, skipB
 		if err != nil {
 			return nil, skipped, err
 		}
-		if skipBlank && isBlankRecord(record) {
+		if len(record) > opts.MaxColumns {
+			return nil, skipped, fmt.Errorf("%w: limit is %d columns", ErrColumnLimitExceeded, opts.MaxColumns)
+		}
+		if opts.SkipBlankRows && isBlankRecord(record) {
 			skipped++
 			continue
 		}
-		if len(rows) >= maxRows {
-			return nil, skipped, fmt.Errorf("%w: limit is %d rows", ErrRowLimitExceeded, maxRows)
+		if len(rows) >= opts.MaxRows {
+			return nil, skipped, fmt.Errorf("%w: limit is %d rows", ErrRowLimitExceeded, opts.MaxRows)
 		}
 
 		line, _ := reader.FieldPos(0)
@@ -266,12 +327,10 @@ func isBlankRecord(record []string) bool {
 }
 
 func extractRowValues(record []string, mapped map[string]int) map[string]string {
-	values := make(map[string]string, len(mapped))
+	values := make(map[string]string, min(len(mapped), len(record)))
 	for key, idx := range mapped {
 		if idx < len(record) {
 			values[key] = record[idx]
-		} else {
-			values[key] = ""
 		}
 	}
 	return values

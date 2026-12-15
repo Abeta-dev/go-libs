@@ -214,6 +214,71 @@ func TestNext_SubsequentTransitionsAndEdgeCases(t *testing.T) {
 	}
 }
 
+func TestNext_OverflowBoundsAndAdversarialState(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 15, 9, 0, 0, 0, time.FixedZone("UTC+05:30", 5*3600+30*60))
+
+	// Extreme MaximumIntervalDays (math.MaxInt) + tiny retention must NEVER overflow time.Duration.
+	extremeCfg := spacedrep.Config{
+		RequestRetention:    0.01,
+		MaximumIntervalDays: math.MaxInt,
+	}
+	card, err := spacedrep.Next(spacedrep.CardState{}, spacedrep.RatingEasy, now, extremeCfg)
+	if err != nil {
+		t.Fatalf("Next(extreme cfg) error: %v", err)
+	}
+	if !card.DueAt.After(now) {
+		t.Fatalf("DueAt %v must be strictly after now %v (no int64 duration overflow)", card.DueAt, now)
+	}
+	if card.DueAt.Location() != now.Location() {
+		t.Fatalf("DueAt location = %v, want %v", card.DueAt.Location(), now.Location())
+	}
+
+	// 200 consecutive Easy reviews must stay finite, bounded, and monotonically scheduled forward.
+	sim := spacedrep.CardState{}
+	simNow := now
+	for i := 0; i < 200; i++ {
+		next, err := spacedrep.Next(sim, spacedrep.RatingEasy, simNow, extremeCfg)
+		if err != nil {
+			t.Fatalf("review %d failed: %v", i, err)
+		}
+		if math.IsNaN(next.Stability) || math.IsInf(next.Stability, 0) || next.Stability < 0.1 || next.Stability > 365000.0 {
+			t.Fatalf("review %d stability out of bounds: %v", i, next.Stability)
+		}
+		if math.IsNaN(next.Difficulty) || math.IsInf(next.Difficulty, 0) || next.Difficulty < 1.0 || next.Difficulty > 10.0 {
+			t.Fatalf("review %d difficulty out of bounds: %v", i, next.Difficulty)
+		}
+		if !next.DueAt.After(simNow) {
+			t.Fatalf("review %d DueAt %v not after %v", i, next.DueAt, simNow)
+		}
+		sim = next
+		simNow = next.DueAt
+	}
+
+	// Corrupted incoming state (extreme subnormal/huge stability, negative lapses, clock skew backwards) + zero now.
+	corrupted := spacedrep.CardState{
+		Difficulty:   math.Inf(1),
+		Stability:    1e308,
+		Reps:         5,
+		Lapses:       -4,
+		State:        spacedrep.StateReview,
+		LastReviewAt: now.Add(24 * time.Hour),
+	}
+	repaired, err := spacedrep.Next(corrupted, spacedrep.RatingGood, now, spacedrep.DefaultConfig())
+	if err != nil {
+		t.Fatalf("Next(corrupted) error: %v", err)
+	}
+	if repaired.Lapses != 0 || !repaired.DueAt.After(now) || repaired.Stability > 365000.0 {
+		t.Fatalf("corrupted state not normalized safely: %+v", repaired)
+	}
+
+	zeroNow, err := spacedrep.Next(spacedrep.CardState{}, spacedrep.RatingGood, time.Time{}, spacedrep.DefaultConfig())
+	if err != nil || !zeroNow.DueAt.After(time.Time{}) {
+		t.Fatalf("Next(zero now) = (%+v, %v), want valid forward schedule", zeroNow, err)
+	}
+}
+
 func ExampleNext() {
 	now := time.Date(2026, time.December, 15, 9, 0, 0, 0, time.UTC)
 	card, _ := spacedrep.Next(spacedrep.CardState{}, spacedrep.RatingGood, now, spacedrep.DefaultConfig())

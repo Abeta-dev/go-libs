@@ -59,6 +59,9 @@ func HaversineMeters(a, b Point) (float64, error) {
 	if err := b.Validate(); err != nil {
 		return 0, err
 	}
+	if sameSphericalPoint(a, b) {
+		return 0, nil
+	}
 
 	lat1 := a.Lat * degToRadFactor
 	lat2 := b.Lat * degToRadFactor
@@ -76,7 +79,9 @@ func HaversineMeters(a, b Point) (float64, error) {
 }
 
 // BearingDegrees returns the initial forward azimuth in degrees normalized to
-// [0, 360) from point a to point b. Returns 0 when a and b are identical.
+// [0, 360) from point a to point b. Returns 0 when a and b represent the same
+// spherical point, 180 when departing the North Pole or heading to the South
+// Pole, and 0 when departing the South Pole or heading to the North Pole.
 func BearingDegrees(a, b Point) (float64, error) {
 	if err := a.Validate(); err != nil {
 		return 0, err
@@ -84,7 +89,13 @@ func BearingDegrees(a, b Point) (float64, error) {
 	if err := b.Validate(); err != nil {
 		return 0, err
 	}
-	if a.Lat == b.Lat && a.Lon == b.Lon {
+	if sameSphericalPoint(a, b) {
+		return 0, nil
+	}
+	if a.Lat == 90.0 || b.Lat == -90.0 {
+		return 180.0, nil
+	}
+	if a.Lat == -90.0 || b.Lat == 90.0 {
 		return 0, nil
 	}
 
@@ -202,9 +213,25 @@ func EstimateETAMinutes(distanceMeters, speedKmh, defaultSpeedKmh float64) float
 	return (distanceMeters / 1000.0) / speed * 60.0
 }
 
+func sameSphericalPoint(a, b Point) bool {
+	if a.Lat != b.Lat {
+		return false
+	}
+	if a.Lon == b.Lon || math.Abs(a.Lat) == 90.0 {
+		return true
+	}
+	return math.Abs(a.Lon) == 180.0 && math.Abs(b.Lon) == 180.0
+}
+
 func pointOnSegment(p, a, b Point) bool {
-	cross := (p.Lat-a.Lat)*(b.Lon-a.Lon) - (p.Lon-a.Lon)*(b.Lat-a.Lat)
-	if math.Abs(cross) > segmentEpsilon {
+	dLat := b.Lat - a.Lat
+	dLon := b.Lon - a.Lon
+	segLen := math.Hypot(dLat, dLon)
+	if segLen == 0 {
+		return math.Hypot(p.Lat-a.Lat, p.Lon-a.Lon) <= segmentEpsilon
+	}
+	cross := (p.Lat-a.Lat)*dLon - (p.Lon-a.Lon)*dLat
+	if math.Abs(cross) > segmentEpsilon*segLen {
 		return false
 	}
 	minLat, maxLat := math.Min(a.Lat, b.Lat), math.Max(a.Lat, b.Lat)

@@ -5,6 +5,8 @@ package piimask
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -108,11 +110,11 @@ func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []
 		hasPhone = hasPhone || changed
 	}
 	if cfg.redactNumericIDs {
-		out, hasNumericID = replaceIfAllowed(out, reNumericID12, redactedID, allowNotPlusPrefixed)
+		out, hasNumericID = replaceIfAllowed(out, reNumericID12, redactedID, allowNumericIDBoundary)
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneLocal, redactedPhone, allowNotPlusPrefixed)
+		out, changed = replaceIfAllowed(out, rePhoneLocal, redactedPhone, allowLocalPhoneBoundary)
 		hasPhone = hasPhone || changed
 	}
 
@@ -155,7 +157,7 @@ func collectRedactedCategories(hasEmail, hasNumericID, hasSecret, hasPhone, hasT
 	return cats
 }
 
-func replaceIfAllowed(text string, re *regexp.Regexp, repl string, allow func(string, int) bool) (string, bool) {
+func replaceIfAllowed(text string, re *regexp.Regexp, repl string, allow func(string, int, int) bool) (string, bool) {
 	locs := re.FindAllStringIndex(text, -1)
 	if len(locs) == 0 {
 		return text, false
@@ -166,7 +168,7 @@ func replaceIfAllowed(text string, re *regexp.Regexp, repl string, allow func(st
 	last := 0
 	changed := false
 	for _, loc := range locs {
-		if !allow(text, loc[0]) {
+		if !allow(text, loc[0], loc[1]) {
 			continue
 		}
 		b.WriteString(text[last:loc[0]])
@@ -181,15 +183,63 @@ func replaceIfAllowed(text string, re *regexp.Regexp, repl string, allow func(st
 	return b.String(), true
 }
 
-func allowE164Boundary(text string, start int) bool {
+func allowE164Boundary(text string, start, _ int) bool {
+	return allowNonAlnumBefore(text, start)
+}
+
+func allowNumericIDBoundary(text string, start, end int) bool {
+	if start > 0 && text[start-1] == '+' {
+		return false
+	}
+	return !isDecimalAdjacent(text, start, end) &&
+		!hasCurrencyPrefix(text, start) &&
+		!isUUIDTail(text, start, end)
+}
+
+func allowLocalPhoneBoundary(text string, start, end int) bool {
+	if start > 0 && text[start-1] == '+' {
+		return false
+	}
+	if text[start] == '(' && !allowNonAlnumBefore(text, start) {
+		return false
+	}
+	return !isDecimalAdjacent(text, start, end) && !hasCurrencyPrefix(text, start)
+}
+
+func allowNonAlnumBefore(text string, start int) bool {
 	if start == 0 {
 		return true
 	}
-	prev := text[start-1]
-	isAlpha := (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z')
-	return !isAlpha && !isASCIIDigit(prev)
+	r, _ := utf8.DecodeLastRuneInString(text[:start])
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 }
 
-func allowNotPlusPrefixed(text string, start int) bool {
-	return start == 0 || text[start-1] != '+'
+func isDecimalAdjacent(text string, start, end int) bool {
+	if start >= 2 && text[start-1] == '.' && isASCIIDigit(text[start-2]) {
+		return true
+	}
+	return end+1 < len(text) && text[end] == '.' && isASCIIDigit(text[end+1])
+}
+
+func isUUIDTail(text string, start, end int) bool {
+	if end-start != 12 || start < 24 || text[start-1] != '-' {
+		return false
+	}
+	u := text[start-24 : end]
+	if u[8] != '-' || u[13] != '-' || u[18] != '-' || u[23] != '-' {
+		return false
+	}
+	for i := 0; i < 24; i++ {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		if !isASCIIHex(u[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIHex(b byte) bool {
+	return isASCIIDigit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }

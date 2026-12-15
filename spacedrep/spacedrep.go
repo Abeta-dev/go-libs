@@ -18,6 +18,7 @@ const (
 
 	defaultRequestRetention    = 0.90
 	defaultMaximumIntervalDays = 36500
+	maxSafeIntervalDays        = int(math.MaxInt64 / int64(24*time.Hour))
 
 	minDifficulty = 1.0
 	maxDifficulty = 10.0
@@ -164,18 +165,19 @@ func scheduleSubsequent(card CardState, rating Rating, now time.Time, cfg Config
 	}
 
 	prevDifficulty := clampDifficulty(card.Difficulty)
-	r := Retrievability(elapsedDays, card.Stability)
+	prevStability := clampStability(card.Stability)
+	r := Retrievability(elapsedDays, prevStability)
 	d := nextDifficulty(prevDifficulty, rating)
 
 	next := CardState{
 		Difficulty:   d,
 		Reps:         card.Reps + 1,
-		Lapses:       card.Lapses,
+		Lapses:       max(0, card.Lapses),
 		LastReviewAt: now,
 	}
 
 	if rating == RatingAgain {
-		next.Stability = nextForgetStability(d, card.Stability, r)
+		next.Stability = nextForgetStability(d, prevStability, r)
 		next.Lapses++
 		if card.State == StateLearning {
 			next.State = StateLearning
@@ -187,7 +189,7 @@ func scheduleSubsequent(card CardState, rating Rating, now time.Time, cfg Config
 		return next
 	}
 
-	next.Stability = nextRecallStability(d, card.Stability, r, rating)
+	next.Stability = nextRecallStability(d, prevStability, r, rating)
 	next.State = StateReview
 	next.DueAt = now.Add(time.Duration(nextIntervalDays(next.Stability, cfg)) * 24 * time.Hour)
 	return next
@@ -199,6 +201,8 @@ func normalizeConfig(cfg Config) Config {
 	}
 	if cfg.MaximumIntervalDays <= 0 {
 		cfg.MaximumIntervalDays = defaultMaximumIntervalDays
+	} else if cfg.MaximumIntervalDays > maxSafeIntervalDays {
+		cfg.MaximumIntervalDays = maxSafeIntervalDays
 	}
 	return cfg
 }

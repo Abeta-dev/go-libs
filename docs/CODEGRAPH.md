@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.11.0`) |
 | **Indexed Go Packages** | `53` (`40` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1054` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1057` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -27,7 +27,7 @@ This deterministic AST index maps every production package, internal/external de
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 22 |
 | `configlayer` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 32 |
-| `csvimport` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 13 |
+| `csvimport` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `db` | 2 | 1 | `ratelimit` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn`, `github.com/jackc/pgx/v5/pgxpool` | 24 |
 | `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
@@ -149,11 +149,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `NewKeyring` (`cryptoutil/aead.go:83`), `*Keyring.PrimaryKID` (`cryptoutil/aead.go:118`), `*Keyring.Key` (`cryptoutil/aead.go:126`), `*Keyring.HasKey` (`cryptoutil/aead.go:140`), `DeriveKeyHKDF` (`cryptoutil/aead.go:151`), `NewFieldCipher` (`cryptoutil/aead.go:176`), `*FieldCipher.Seal` (`cryptoutil/aead.go:223`), `*FieldCipher.Open` (`cryptoutil/aead.go:251`), `*FieldCipher.NeedsRotation` (`cryptoutil/aead.go:290`), `GenerateTempPassword` (`cryptoutil/cryptoutil.go:49`), `HashPassword` (`cryptoutil/cryptoutil.go:60`), `ComparePassword` (`cryptoutil/cryptoutil.go:71`), `IsCorrectPassword` (`cryptoutil/cryptoutil.go:83`), `ConstantTimeEqual` (`cryptoutil/hmac.go:15`), `SignHMACSHA256Hex` (`cryptoutil/hmac.go:21`), `VerifyHMACSHA256Hex` (`cryptoutil/hmac.go:30`)
 - **Constants / Vars**: `AES256KeySize` (`cryptoutil/aead.go:19`), `ErrEmptyKeyring` (`cryptoutil/aead.go:27`), `ErrInvalidKeyID` (`cryptoutil/aead.go:29`), `ErrPrimaryKeyNotFound` (`cryptoutil/aead.go:31`), `ErrInvalidKeyLength` (`cryptoutil/aead.go:33`), `ErrEmptyIKM` (`cryptoutil/aead.go:35`), `ErrNilKeyring` (`cryptoutil/aead.go:37`), `ErrMalformedCiphertext` (`cryptoutil/aead.go:39`), `ErrUnknownKeyID` (`cryptoutil/aead.go:41`), `ErrDecryptFailed` (`cryptoutil/aead.go:43`), `DefaultPasswordLength` (`cryptoutil/cryptoutil.go:22`), `BcryptCost` (`cryptoutil/cryptoutil.go:26`), `ErrPasswordTooShort` (`cryptoutil/cryptoutil.go:39`), `ErrInvalidHash` (`cryptoutil/cryptoutil.go:41`)
 
-### `csvimport` (13 symbols)
+### `csvimport` (16 symbols)
 
-- **Types / Interfaces / Structs**: `ColumnSpec` (`csvimport/csvimport.go:41`), `Options` (`csvimport/csvimport.go:48`), `Row` (`csvimport/csvimport.go:68`), `Result` (`csvimport/csvimport.go:75`)
-- **Functions / Methods**: `DefaultOptions` (`csvimport/csvimport.go:57`), `NormalizeHeader` (`csvimport/csvimport.go:86`), `Parse` (`csvimport/csvimport.go:113`)
-- **Constants / Vars**: `DefaultMaxBytes` (`csvimport/csvimport.go:21`), `DefaultMaxRows` (`csvimport/csvimport.go:23`), `ErrEmptyInput` (`csvimport/csvimport.go:30`), `ErrSizeLimitExceeded` (`csvimport/csvimport.go:32`), `ErrRowLimitExceeded` (`csvimport/csvimport.go:34`), `ErrMissingRequiredColumn` (`csvimport/csvimport.go:36`)
+- **Types / Interfaces / Structs**: `ColumnSpec` (`csvimport/csvimport.go:45`), `Options` (`csvimport/csvimport.go:52`), `Row` (`csvimport/csvimport.go:76`), `Result` (`csvimport/csvimport.go:83`)
+- **Functions / Methods**: `DefaultOptions` (`csvimport/csvimport.go:63`), `NormalizeHeader` (`csvimport/csvimport.go:94`), `Parse` (`csvimport/csvimport.go:130`), `*boundedReader.Read` (`csvimport/csvimport.go:195`)
+- **Constants / Vars**: `DefaultMaxBytes` (`csvimport/csvimport.go:21`), `DefaultMaxRows` (`csvimport/csvimport.go:23`), `DefaultMaxColumns` (`csvimport/csvimport.go:25`), `ErrEmptyInput` (`csvimport/csvimport.go:32`), `ErrSizeLimitExceeded` (`csvimport/csvimport.go:34`), `ErrRowLimitExceeded` (`csvimport/csvimport.go:36`), `ErrColumnLimitExceeded` (`csvimport/csvimport.go:38`), `ErrMissingRequiredColumn` (`csvimport/csvimport.go:40`)
 
 ### `db` (24 symbols)
 
@@ -189,8 +189,8 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ### `geoutil` (14 symbols)
 
-- **Types / Interfaces / Structs**: `Point` (`geoutil/geoutil.go:34`), `CircularGeofence` (`geoutil/geoutil.go:104`), `GeofenceMatch` (`geoutil/geoutil.go:125`)
-- **Functions / Methods**: `Point.Validate` (`geoutil/geoutil.go:40`), `HaversineMeters` (`geoutil/geoutil.go:55`), `BearingDegrees` (`geoutil/geoutil.go:80`), `CircularGeofence.Contains` (`geoutil/geoutil.go:112`), `EvaluateCircular` (`geoutil/geoutil.go:133`), `PointInPolygon` (`geoutil/geoutil.go:155`), `EstimateETAMinutes` (`geoutil/geoutil.go:191`)
+- **Types / Interfaces / Structs**: `Point` (`geoutil/geoutil.go:34`), `CircularGeofence` (`geoutil/geoutil.go:115`), `GeofenceMatch` (`geoutil/geoutil.go:136`)
+- **Functions / Methods**: `Point.Validate` (`geoutil/geoutil.go:40`), `HaversineMeters` (`geoutil/geoutil.go:55`), `BearingDegrees` (`geoutil/geoutil.go:85`), `CircularGeofence.Contains` (`geoutil/geoutil.go:123`), `EvaluateCircular` (`geoutil/geoutil.go:144`), `PointInPolygon` (`geoutil/geoutil.go:166`), `EstimateETAMinutes` (`geoutil/geoutil.go:202`)
 - **Constants / Vars**: `EarthRadiusMeters` (`geoutil/geoutil.go:15`), `ErrInvalidCoordinate` (`geoutil/geoutil.go:26`), `ErrInvalidRadius` (`geoutil/geoutil.go:28`), `ErrInvalidPolygon` (`geoutil/geoutil.go:30`)
 
 ### `ginmw` (94 symbols)
@@ -274,8 +274,8 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ### `piimask` (12 symbols)
 
-- **Types / Interfaces / Structs**: `ScrubOption` (`piimask/scrub_text.go:34`)
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:54`), `MaskIdentifier` (`piimask/piimask.go:78`), `HashClientIP` (`piimask/piimask.go:92`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:109`), `ScrubMap` (`piimask/piimask.go:192`), `WithRedactEmails` (`piimask/scrub_text.go:37`), `WithRedactPhones` (`piimask/scrub_text.go:45`), `WithRedactNumericIDs` (`piimask/scrub_text.go:53`), `WithRedactTaxIDs` (`piimask/scrub_text.go:61`), `WithRedactSecrets` (`piimask/scrub_text.go:69`), `ScrubText` (`piimask/scrub_text.go:80`)
+- **Types / Interfaces / Structs**: `ScrubOption` (`piimask/scrub_text.go:36`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:203`), `WithRedactEmails` (`piimask/scrub_text.go:39`), `WithRedactPhones` (`piimask/scrub_text.go:47`), `WithRedactNumericIDs` (`piimask/scrub_text.go:55`), `WithRedactTaxIDs` (`piimask/scrub_text.go:63`), `WithRedactSecrets` (`piimask/scrub_text.go:71`), `ScrubText` (`piimask/scrub_text.go:82`)
 
 ### `ratelimit` (38 symbols)
 
@@ -331,9 +331,9 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ### `spacedrep` (17 symbols)
 
-- **Types / Interfaces / Structs**: `Rating` (`spacedrep/spacedrep.go:46`), `State` (`spacedrep/spacedrep.go:65`), `CardState` (`spacedrep/spacedrep.go:79`), `Config` (`spacedrep/spacedrep.go:90`)
-- **Functions / Methods**: `Rating.Valid` (`spacedrep/spacedrep.go:60`), `DefaultConfig` (`spacedrep/spacedrep.go:97`), `Retrievability` (`spacedrep/spacedrep.go:108`), `Next` (`spacedrep/spacedrep.go:122`)
-- **Constants / Vars**: `ErrInvalidRating` (`spacedrep/spacedrep.go:43`), `RatingAgain` (`spacedrep/spacedrep.go:50`), `RatingHard` (`spacedrep/spacedrep.go:52`), `RatingGood` (`spacedrep/spacedrep.go:54`), `RatingEasy` (`spacedrep/spacedrep.go:56`), `StateNew` (`spacedrep/spacedrep.go:69`), `StateLearning` (`spacedrep/spacedrep.go:71`), `StateReview` (`spacedrep/spacedrep.go:73`), `StateRelearning` (`spacedrep/spacedrep.go:75`)
+- **Types / Interfaces / Structs**: `Rating` (`spacedrep/spacedrep.go:47`), `State` (`spacedrep/spacedrep.go:66`), `CardState` (`spacedrep/spacedrep.go:80`), `Config` (`spacedrep/spacedrep.go:91`)
+- **Functions / Methods**: `Rating.Valid` (`spacedrep/spacedrep.go:61`), `DefaultConfig` (`spacedrep/spacedrep.go:98`), `Retrievability` (`spacedrep/spacedrep.go:109`), `Next` (`spacedrep/spacedrep.go:123`)
+- **Constants / Vars**: `ErrInvalidRating` (`spacedrep/spacedrep.go:44`), `RatingAgain` (`spacedrep/spacedrep.go:51`), `RatingHard` (`spacedrep/spacedrep.go:53`), `RatingGood` (`spacedrep/spacedrep.go:55`), `RatingEasy` (`spacedrep/spacedrep.go:57`), `StateNew` (`spacedrep/spacedrep.go:70`), `StateLearning` (`spacedrep/spacedrep.go:72`), `StateReview` (`spacedrep/spacedrep.go:74`), `StateRelearning` (`spacedrep/spacedrep.go:76`)
 
 ### `sqlite` (46 symbols)
 
