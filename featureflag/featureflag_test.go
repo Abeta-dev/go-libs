@@ -29,6 +29,15 @@ func TestBucketDeterminismAndDistribution(t *testing.T) {
 		t.Fatalf("Bucket mismatch: got1=%d got2=%d want=%d", got1, got2, want)
 	}
 
+	// Verify long-key (>128 byte stack buffer) path matches canonical SHA-256 formula.
+	longTenant := "tenant-" + string(make([]byte, 96))
+	longKey := "flag-" + string(make([]byte, 64))
+	longSum := sha256.Sum256([]byte(longTenant + ":" + longKey))
+	wantLong := int(binary.BigEndian.Uint32(longSum[:4]) % 100)
+	if gotLong := featureflag.Bucket(longTenant, longKey); gotLong != wantLong {
+		t.Fatalf("long Bucket mismatch: got=%d want=%d", gotLong, wantLong)
+	}
+
 	// Verify distribution spans [0, 99] cleanly across 1000 tenants.
 	inRange := 0
 	for i := range 1000 {

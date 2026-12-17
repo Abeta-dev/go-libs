@@ -90,9 +90,41 @@ type Store interface {
 
 // Bucket returns a deterministic rollout bucket in [0, 99] computed from the
 // SHA-256 digest of "<trimmed tenantID>:<trimmed flagKey>".
+// Uses a stack buffer for keys up to 128 bytes to avoid heap allocations on hot paths.
 func Bucket(tenantID, flagKey string) int {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(tenantID) + ":" + strings.TrimSpace(flagKey)))
+	tid := strings.TrimSpace(tenantID)
+	key := strings.TrimSpace(flagKey)
+	totalLen := len(tid) + 1 + len(key)
+
+	var sum [sha256.Size]byte
+	var stackBuf [128]byte
+	if totalLen <= len(stackBuf) {
+		n := copy(stackBuf[:], tid)
+		stackBuf[n] = ':'
+		copy(stackBuf[n+1:], key)
+		sum = sha256.Sum256(stackBuf[:totalLen])
+	} else {
+		buf := make([]byte, totalLen)
+		n := copy(buf, tid)
+		buf[n] = ':'
+		copy(buf[n+1:], key)
+		sum = sha256.Sum256(buf)
+	}
 	return int(binary.BigEndian.Uint32(sum[:4]) % 100)
+}
+
+func normalizeTenantID(tenantID string) (string, error) {
+	tid := strings.TrimSpace(tenantID)
+	if tid == "" {
+		return "", ErrEmptyTenantID
+	}
+	return tid, nil
+}
+
+func sortFlagsByKey(flags []Flag) {
+	slices.SortFunc(flags, func(a, b Flag) int {
+		return cmp.Compare(a.Key, b.Key)
+	})
 }
 
 func validateFlagKey(key string) (string, error) {
@@ -151,9 +183,7 @@ func (s *MemoryStore) LoadFlags(ctx context.Context) ([]Flag, error) {
 		out = append(out, f)
 	}
 	s.mu.RUnlock()
-	slices.SortFunc(out, func(a, b Flag) int {
-		return cmp.Compare(a.Key, b.Key)
-	})
+	sortFlagsByKey(out)
 	return out, nil
 }
 
@@ -162,9 +192,9 @@ func (s *MemoryStore) LoadOverrides(ctx context.Context, tenantID string) ([]Ove
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tid := strings.TrimSpace(tenantID)
-	if tid == "" {
-		return nil, ErrEmptyTenantID
+	tid, err := normalizeTenantID(tenantID)
+	if err != nil {
+		return nil, err
 	}
 	s.mu.RLock()
 	tenantOverrides := s.overrides[tid]
@@ -206,9 +236,9 @@ func (s *MemoryStore) SetOverride(ctx context.Context, override Override) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tid := strings.TrimSpace(override.TenantID)
-	if tid == "" {
-		return ErrEmptyTenantID
+	tid, err := normalizeTenantID(override.TenantID)
+	if err != nil {
+		return err
 	}
 	key, err := validateFlagKey(override.FlagKey)
 	if err != nil {
@@ -235,9 +265,9 @@ func (s *MemoryStore) DeleteOverride(ctx context.Context, tenantID, flagKey stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tid := strings.TrimSpace(tenantID)
-	if tid == "" {
-		return ErrEmptyTenantID
+	tid, err := normalizeTenantID(tenantID)
+	if err != nil {
+		return err
 	}
 	key, err := validateFlagKey(flagKey)
 	if err != nil {
@@ -403,9 +433,7 @@ func (r *Registry) ListFlags(ctx context.Context) ([]Flag, error) {
 	for _, flag := range flags {
 		out = append(out, flag)
 	}
-	slices.SortFunc(out, func(a, b Flag) int {
-		return cmp.Compare(a.Key, b.Key)
-	})
+	sortFlagsByKey(out)
 	return out, nil
 }
 
@@ -436,9 +464,9 @@ func (r *Registry) UpsertFlag(ctx context.Context, flag Flag) error {
 // SetTenantOverride validates and persists a per-tenant override and immediately
 // invalidates that tenant's cached overrides.
 func (r *Registry) SetTenantOverride(ctx context.Context, override Override) error {
-	tid := strings.TrimSpace(override.TenantID)
-	if tid == "" {
-		return ErrEmptyTenantID
+	tid, err := normalizeTenantID(override.TenantID)
+	if err != nil {
+		return err
 	}
 	key, err := validateFlagKey(override.FlagKey)
 	if err != nil {
@@ -459,9 +487,9 @@ func (r *Registry) SetTenantOverride(ctx context.Context, override Override) err
 // DeleteTenantOverride removes a per-tenant override and immediately invalidates
 // that tenant's cached overrides.
 func (r *Registry) DeleteTenantOverride(ctx context.Context, tenantID, flagKey string) error {
-	tid := strings.TrimSpace(tenantID)
-	if tid == "" {
-		return ErrEmptyTenantID
+	tid, err := normalizeTenantID(tenantID)
+	if err != nil {
+		return err
 	}
 	key, err := validateFlagKey(flagKey)
 	if err != nil {

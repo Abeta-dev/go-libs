@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"runtime/metrics"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,8 +18,10 @@ import (
 )
 
 var (
-	processStartTime       = time.Now()
-	defaultDurationBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0}
+	processStartTime            = time.Now()
+	defaultDurationBuckets      = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0}
+	defaultDurationBucketLabels = [...]string{"0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10"}
+	promLabelEscaper            = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
 )
 
 const defaultServiceName = "default"
@@ -203,8 +204,7 @@ func (t *MetricsTracker) recordObservation(status int, elapsed time.Duration) {
 }
 
 func escapePromLabel(v string) string {
-	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
-	return r.Replace(v)
+	return promLabelEscaper.Replace(v)
 }
 
 // DefaultMetrics is the package-level default metrics tracker.
@@ -288,6 +288,7 @@ func MetricsEndpoint(tracker ...*MetricsTracker) gin.HandlerFunc {
 func formatPrometheusMetrics(t *MetricsTracker, svc string, uptime int64) string {
 	escapedSvc := escapePromLabel(svc)
 	var sb strings.Builder
+	sb.Grow(2048)
 
 	sb.WriteString("# HELP app_uptime_seconds Total service uptime in seconds\n")
 	sb.WriteString("# TYPE app_uptime_seconds gauge\n")
@@ -322,12 +323,12 @@ func formatPrometheusMetrics(t *MetricsTracker, svc string, uptime int64) string
 
 	sb.WriteString("# HELP http_request_duration_seconds HTTP request duration distribution in seconds\n")
 	sb.WriteString("# TYPE http_request_duration_seconds histogram\n")
-	for i, bound := range defaultDurationBuckets {
-		le := strconv.FormatFloat(bound, 'g', -1, 64)
+	counts := t.loadHistogramCounts()
+	for i, le := range defaultDurationBucketLabels {
 		fmt.Fprintf(&sb, "http_request_duration_seconds_bucket{service=\"%s\",le=\"%s\"} %d\n",
-			escapedSvc, le, t.durationBuckets[i].Load())
+			escapedSvc, le, counts[i])
 	}
-	totalObs := t.durationBuckets[len(defaultDurationBuckets)].Load()
+	totalObs := counts[len(defaultDurationBuckets)]
 	fmt.Fprintf(&sb, "http_request_duration_seconds_bucket{service=\"%s\",le=\"+Inf\"} %d\n", escapedSvc, totalObs)
 	fmt.Fprintf(&sb, "http_request_duration_seconds_sum{service=\"%s\"} %g\n",
 		escapedSvc, float64(t.durationSumNs.Load())/float64(time.Second))
