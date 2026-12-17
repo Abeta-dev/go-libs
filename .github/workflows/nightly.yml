@@ -48,4 +48,5 @@ jobs:
             ./urlguard/... \
             ./markdownutil/... \
             ./configlayer/... \
-            ./featureflag/...
+            ./featureflag/... \
+            ./impersonation/...

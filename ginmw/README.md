@@ -139,9 +139,9 @@ router.GET("/public/custom", ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{
 router.Use(ginmw.Logger())
 ```
 
-### Observability, Tracing, SLI Quantiles, Feature Gates & Recovery
+### Observability, Tracing, SLI Quantiles, Feature Gates, Impersonation & Recovery
 
-Use `NewMetricsTracker` with `WithServiceName` and `WithRuntimeMetrics` to emit canonical Prometheus SLI histograms plus Go runtime gauges (`go_goroutines`, `go_memstats_alloc_bytes`), read interpolated latency quantiles and error rates programmatically via `Snapshot` (`MetricsSnapshot`) and `Quantile`, and gate routes behind tenant-scoped feature flags with `RequireFeature` (`FeatureGateConfig`).
+Use `NewMetricsTracker` with `WithServiceName` and `WithRuntimeMetrics` to emit canonical Prometheus SLI histograms plus Go runtime gauges (`go_goroutines`, `go_memstats_alloc_bytes`), read interpolated latency quantiles and error rates programmatically via `Snapshot` (`MetricsSnapshot`) and `Quantile`, gate routes behind tenant-scoped feature flags with `RequireFeature` (`FeatureGateConfig`), and enforce RFC 8693 read-only/path-blocking impersonation safety policies with `ImpersonationGuard` (`ImpersonationGuardConfig`).
 
 ```go
 // Telemetry: extracts W3C traceparent/tracestate, starts root/child span,
@@ -168,6 +168,12 @@ router.GET("/beta", ginmw.RequireFeature("beta_search", ginmw.FeatureGateConfig{
         return flagRegistry.IsEnabled(ctx, tenantID, flagKey), nil
     },
 }), betaHandler)
+
+// Impersonation Safety Guard: RFC 8693 read-only default & sensitive path blocker (401/403)
+router.Use(ginmw.ImpersonationGuard(ginmw.ImpersonationGuardConfig{
+    Extractor: extractImpersonationSession,
+    Policy:    impersonation.DefaultPolicy(),
+}))
 ```
 
 ### Recommended Middleware Chain Order

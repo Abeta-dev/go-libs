@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: MIT
+
+package impersonation_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/abeta-dev/go-libs/impersonation"
+)
+
+func TestSessionContext(t *testing.T) {
+	t.Parallel()
+
+	if _, ok := impersonation.SessionFromContext(context.TODO()); ok {
+		t.Fatal("expected no session on empty context")
+	}
+
+	var nilCtx context.Context
+	if _, ok := impersonation.SessionFromContext(nilCtx); ok {
+		t.Fatal("expected no session on nil context")
+	}
+
+	want := impersonation.Session{
+		SessionID:  "imp-001",
+		ActorID:    "actor-1",
+		ActorEmail: "ops@example.com",
+		SubjectID:  "user-42",
+		TenantID:   "tenant-a",
+		Mode:       impersonation.ModeReadOnly,
+		Reason:     "support ticket #1042",
+		ExpiresAt:  time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
+	}
+
+	ctxFromNil := impersonation.WithSession(nilCtx, want)
+	got, ok := impersonation.SessionFromContext(ctxFromNil)
+	if !ok || got != want {
+		t.Fatalf("WithSession(nil) round-trip mismatch: ok=%t got=%+v want=%+v", ok, got, want)
+	}
+
+	ctx := impersonation.WithSession(context.Background(), want)
+	got, ok = impersonation.SessionFromContext(ctx)
+	if !ok || got != want {
+		t.Fatalf("WithSession round-trip mismatch: ok=%t got=%+v want=%+v", ok, got, want)
+	}
+}
+
+func TestDefaultPolicy(t *testing.T) {
+	t.Parallel()
+
+	p1 := impersonation.DefaultPolicy()
+	if p1.AllowFullMode {
+		t.Fatal("DefaultPolicy must disable AllowFullMode")
+	}
+	if len(p1.AllowedReadMethods) != 3 {
+		t.Fatalf("unexpected AllowedReadMethods: %v", p1.AllowedReadMethods)
+	}
+	if len(p1.BlockedPathPrefixes) != 4 {
+		t.Fatalf("unexpected BlockedPathPrefixes: %v", p1.BlockedPathPrefixes)
+	}
+
+	// Mutating p1 must not affect subsequent calls to DefaultPolicy.
+	p1.BlockedPathPrefixes[0] = "/mutated"
+	p2 := impersonation.DefaultPolicy()
+	if p2.BlockedPathPrefixes[0] != "/auth/password" {
+		t.Fatalf("DefaultPolicy returned shared slice: %v", p2.BlockedPathPrefixes)
+	}
+}
+
+func TestEffectiveMode(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		mode          impersonation.Mode
+		allowFullMode bool
+		want          impersonation.Mode
+		wantErr       error
+	}{
+		{name: "empty defaults to read_only", mode: "", allowFullMode: false, want: impersonation.ModeReadOnly},
+		{name: "whitespace defaults to read_only", mode: "  ", allowFullMode: true, want: impersonation.ModeReadOnly},
+		{name: "explicit read_only", mode: impersonation.ModeReadOnly, allowFullMode: true, want: impersonation.ModeReadOnly},
+		{name: "full allowed", mode: impersonation.ModeFull, allowFullMode: true, want: impersonation.ModeFull},
+		{name: "full downgraded when policy disallows", mode: impersonation.ModeFull, allowFullMode: false, want: impersonation.ModeReadOnly},
+		{name: "unknown mode rejected", mode: impersonation.Mode("super"), allowFullMode: true, wantErr: impersonation.ErrInvalidMode},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := impersonation.EffectiveMode(tc.mode, tc.allowFullMode)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("EffectiveMode(%q, %t) err=%v want=%v", tc.mode, tc.allowFullMode, err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Fatalf("EffectiveMode(%q, %t) got=%q want=%q", tc.mode, tc.allowFullMode, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNormalizePath(t *testing.T) {
+	t.Parallel()
+
+	valid := []struct {
+		raw  string
+		want string
+	}{
+		{raw: "", want: "/"},
+		{raw: "/", want: "/"},
+		{raw: "/api/v1/orders", want: "/api/v1/orders"},
+		{raw: "api/v1/orders", want: "/api/v1/orders"},
+		{raw: "//auth///password/", want: "/auth/password"},
+		{raw: "/auth/./password", want: "/auth/password"},
+		{raw: "/%61uth/password", want: "/auth/password"},
+		{raw: "/api/v1/items/100%25", want: "/api/v1/items/100%"},
+		{raw: "/api/v1/v1..v2/status", want: "/api/v1/v1..v2/status"},
+	}
+
+	for _, tc := range valid {
+		tc := tc
+		t.Run("valid_"+tc.raw, func(t *testing.T) {
+			t.Parallel()
+			got, err := impersonation.NormalizePath(tc.raw)
+			if err != nil {
+				t.Fatalf("NormalizePath(%q) unexpected error: %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Fatalf("NormalizePath(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+
+	invalid := []string{
+		"/api/../auth/password",
+		"..",
+		"/..",
+		"/api/%2e%2e/auth/password",
+		"/api/%2E%2E/auth/password",
+		"/api/..%2fauth/password",
+		"/api/%2e./auth/password",
+		"/api/%252e%252e/auth/password",
+		"/api/%252fauth/password",
+		"/api/%255cauth/password",
+		"/api/%2500/auth",
+		`/auth\password`,
+		"/auth%5cpassword",
+		"/auth%5Cpassword",
+		"/auth\x00/password",
+		"/auth%00/password",
+		"/auth\r\n/password",
+		"/auth%ZZ/password",
+	}
+
+	for _, raw := range invalid {
+		raw := raw
+		t.Run("invalid_"+raw, func(t *testing.T) {
+			t.Parallel()
+			got, err := impersonation.NormalizePath(raw)
+			if !errors.Is(err, impersonation.ErrPathTraversal) {
+				t.Fatalf("NormalizePath(%q) = (%q, %v), want ErrPathTraversal", raw, got, err)
+			}
+		})
+	}
+}
+
+func TestEvaluateRequest(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	future := now.Add(15 * time.Minute)
+	past := now.Add(-1 * time.Minute)
+
+	defaultPolicy := impersonation.DefaultPolicy()
+	fullPolicy := impersonation.DefaultPolicy()
+	fullPolicy.AllowFullMode = true
+
+	cases := []struct {
+		name        string
+		method      string
+		rawPath     string
+		session     impersonation.Session
+		policy      impersonation.Policy
+		now         time.Time
+		wantAllowed bool
+		wantErr     error
+	}{
+		{
+			name:        "read_only allows GET",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "empty mode defaults to read_only and allows lowercase head",
+			method:      "head",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "read_only allows OPTIONS",
+			method:      "OPTIONS",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "read_only blocks POST",
+			method:      "POST",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "read_only blocks DELETE",
+			method:      "DELETE",
+			rawPath:     "/api/v1/orders/42",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "read_only blocks blank method",
+			method:      "   ",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "ModeFull downgraded to read_only when policy disallows full mode",
+			method:      "PATCH",
+			rawPath:     "/api/v1/orders/42",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "ModeFull downgraded allows GET",
+			method:      "GET",
+			rawPath:     "/api/v1/orders/42",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "ModeFull allows POST when AllowFullMode is true",
+			method:      "POST",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull, ExpiresAt: future},
+			policy:      fullPolicy,
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "blocked prefix denied even in ModeFull",
+			method:      "GET",
+			rawPath:     "/auth/password/reset",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull, ExpiresAt: future},
+			policy:      fullPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "blocked prefix exact match case-insensitive and percent-encoded",
+			method:      "GET",
+			rawPath:     "/%41UTH//MFA/",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull, ExpiresAt: future},
+			policy:      fullPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "blocked prefix respects segment boundaries",
+			method:      "GET",
+			rawPath:     "/auth/passwords",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "blocked prefix root blocks all paths",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull},
+			policy:      impersonation.Policy{AllowFullMode: true, BlockedPathPrefixes: []string{"  ", "/"}},
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "malformed blocked prefix fails closed",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeFull},
+			policy:      impersonation.Policy{AllowFullMode: true, BlockedPathPrefixes: []string{"/bad/../prefix"}},
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "traversal rejected before expiration check",
+			method:      "GET",
+			rawPath:     "/api/%2e%2e/auth/password",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: past},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathTraversal,
+		},
+		{
+			name:        "expired session rejected at exact ExpiresAt boundary",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: now},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrSessionExpired,
+		},
+		{
+			name:        "zero now falls back to wall clock and rejects past expiry",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)},
+			policy:      defaultPolicy,
+			now:         time.Time{},
+			wantAllowed: false,
+			wantErr:     impersonation.ErrSessionExpired,
+		},
+		{
+			name:        "unknown mode rejected",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.Mode("elevated"), ExpiresAt: future},
+			policy:      defaultPolicy,
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrInvalidMode,
+		},
+		{
+			name:        "empty AllowedReadMethods defaults to GET/HEAD/OPTIONS",
+			method:      "GET",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly},
+			policy:      impersonation.Policy{},
+			now:         now,
+			wantAllowed: true,
+		},
+		{
+			name:        "custom AllowedReadMethods restricts HEAD",
+			method:      "HEAD",
+			rawPath:     "/api/v1/orders",
+			session:     impersonation.Session{SessionID: "s1", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly},
+			policy:      impersonation.Policy{AllowedReadMethods: []string{"GET"}},
+			now:         now,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dec := impersonation.EvaluateRequest(tc.method, tc.rawPath, tc.session, tc.policy, tc.now)
+			if dec.Allowed != tc.wantAllowed {
+				t.Fatalf("Allowed=%t want=%t (decision=%+v)", dec.Allowed, tc.wantAllowed, dec)
+			}
+			if !errors.Is(dec.Err, tc.wantErr) {
+				t.Fatalf("Err=%v want=%v (decision=%+v)", dec.Err, tc.wantErr, dec)
+			}
+			if dec.Reason == "" {
+				t.Fatalf("expected non-empty Reason in decision: %+v", dec)
+			}
+		})
+	}
+}
+
+func ExampleEvaluateRequest() {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	session := impersonation.Session{
+		SessionID: "imp-1",
+		ActorID:   "operator-7",
+		SubjectID: "user-42",
+		Mode:      impersonation.ModeReadOnly,
+		ExpiresAt: now.Add(15 * time.Minute),
+	}
+	policy := impersonation.DefaultPolicy()
+
+	readDec := impersonation.EvaluateRequest("GET", "/api/v1/orders", session, policy, now)
+	writeDec := impersonation.EvaluateRequest("POST", "/api/v1/orders", session, policy, now)
+	blockedDec := impersonation.EvaluateRequest("GET", "/auth/password", session, policy, now)
+
+	fmt.Println(readDec.Allowed, writeDec.Allowed, errors.Is(writeDec.Err, impersonation.ErrMutationBlocked), errors.Is(blockedDec.Err, impersonation.ErrPathBlocked))
+	// Output:
+	// true false true true
+}
+
+func ExampleNormalizePath() {
+	cleaned, err := impersonation.NormalizePath("//api/v1/./orders/")
+	fmt.Println(cleaned, err)
+	// Output:
+	// /api/v1/orders <nil>
+}
+
+func ExampleWithSession() {
+	ctx := impersonation.WithSession(context.Background(), impersonation.Session{
+		SessionID: "imp-2",
+		ActorID:   "operator-7",
+		SubjectID: "user-42",
+		Mode:      impersonation.ModeReadOnly,
+	})
+	s, ok := impersonation.SessionFromContext(ctx)
+	fmt.Println(ok, s.ActorID, s.SubjectID, s.Mode)
+	// Output:
+	// true operator-7 user-42 read_only
+}

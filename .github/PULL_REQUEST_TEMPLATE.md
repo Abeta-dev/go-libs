@@ -15,17 +15,17 @@
 - [ ] **HTTP & Gin Middleware**: `ginmw` · `httpmw` · `bodylimit` · `compress` · `etag` · `health` · `httpclient` · `httputil` · `idempotency` · `loopbackguard` · `pagination` · `recovery` · `requestid` · `reverseproxy` · `securityheaders` · `sse` · `tenantguard` · `urlguard` · `validation`
 - [ ] **Resilience & Concurrency**: `async` · `cache` · `circuitbreaker` · `clock` · `fsm` · `metrics` · `ratelimit` · `retry` · `shutdown` · `workerpool`
 - [ ] **Data, Security & Observability**: `cryptoutil` · `db` · `fieldcrypto` · `hmacauth` · `jwks` · `logger` · `rbac` · `rbaccontext` · `sqlite` · `telemetry`
-- [ ] **Foundational Utilities**: `apperror` · `configlayer` · `csvimport` · `deltasync` · `env` · `featureflag` · `geoutil` · `maputil` · `markdownutil` · `piimask` · `sliceutil` · `spacedrep` · `stringutil` · `timeutil` · `uuidutil`
+- [ ] **Foundational Utilities**: `apperror` · `configlayer` · `csvimport` · `deltasync` · `env` · `featureflag` · `geoutil` · `impersonation` · `maputil` · `markdownutil` · `piimask` · `sliceutil` · `spacedrep` · `stringutil` · `timeutil` · `uuidutil`
 - [ ] **Reference Service & Docs**: `examples/microservice` · `docs/` · `skills/` · `.github/workflows/`
 
 ## Mandatory Quality & Security Gates
 - [ ] `./scripts/check_secrets.sh` passed with **0 leaked credentials or verified TruffleHog findings**.
-- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 54-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
-- [ ] `./scripts/check_leaf_imports.sh` passed (all 41 Depth-0 pure leaves and 48 minimal-footprint leaf packages remain isolated).
-- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 54 packages and zero badge drift.
+- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 55-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
+- [ ] `./scripts/check_leaf_imports.sh` passed (all 42 Depth-0 pure leaves and 49 minimal-footprint leaf packages remain isolated).
+- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 55 packages and zero badge drift.
 - [ ] `go test -race ./...` and `(cd examples/microservice && go test -race -cover ./...)` passed with **0 data races** and **100.0% coverage**.
 - [ ] `golangci-lint run ./...` passed with **0 issues**.
-- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 54-package count sync, and 0 hardcoded local paths).
+- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 55-package count sync, and 0 hardcoded local paths).
 - [ ] **Documentation & AI Context Sync**: Updated `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/llms.txt` (`llms.txt`), `docs/CODEGRAPH.md`, `docs/FLOWS.md`, `AGENTS.md`, and `skills/*/SKILL.md` where applicable.
 - [ ] **Public API Contract**: Added Godoc comments and testable `Example*()` functions for all newly exported symbols.
 - [ ] **`/impeccable` & Knowledge Graph Hygiene**: Verified `impeccable detect --json docs/index.html` returns `[]` (`0` anti-patterns), `SECURITY.md` + `TESTING_PARAMETERS.md` + `nightly.yml` are updated, version bump is applied when shipping features/fixes, and local `graphify-out/` knowledge graphs are rebuilt path-agnostically.
