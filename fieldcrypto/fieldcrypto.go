@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -30,8 +31,8 @@ const (
 var (
 	// ErrInvalidKey is returned when a master key or legacy key fails length validation.
 	ErrInvalidKey = errors.New("fieldcrypto: invalid key length")
-	// ErrInvalidPrefix is returned when an empty or whitespace-only version prefix is configured.
-	ErrInvalidPrefix = errors.New("fieldcrypto: version prefix must be non-empty")
+	// ErrInvalidPrefix is returned when a version prefix is empty, contains whitespace/control characters, or lacks a non-base64 separator.
+	ErrInvalidPrefix = errors.New("fieldcrypto: version prefix must be non-empty and contain a non-base64 separator")
 	// ErrInvalidCiphertext is returned when a ciphertext is malformed or cannot be parsed.
 	ErrInvalidCiphertext = errors.New("fieldcrypto: invalid ciphertext")
 	// ErrDecryptionFailed is returned when authenticated decryption fails.
@@ -77,6 +78,7 @@ type Option func(*config)
 func WithLegacyKey(key []byte) Option {
 	copied := append([]byte(nil), key...)
 	return func(c *config) {
+		clear(c.legacyKey)
 		c.legacyKey = copied
 		c.legacyKeySet = true
 	}
@@ -123,6 +125,7 @@ func WithMACInfo(info string) Option {
 func WithMACKey(key []byte) Option {
 	copied := append([]byte(nil), key...)
 	return func(c *config) {
+		clear(c.macKey)
 		c.macKey = copied
 		c.macKeySet = true
 		c.blindIndexDerivator = nil
@@ -135,6 +138,7 @@ func WithMACKey(key []byte) Option {
 func WithBlindIndexDerivator(fn func(masterKey []byte) ([]byte, error)) Option {
 	return func(c *config) {
 		if fn != nil {
+			clear(c.macKey)
 			c.blindIndexDerivator = fn
 			c.macKeySet = false
 			c.macKey = nil
@@ -174,7 +178,9 @@ func WithEmptyPassthrough(enabled bool) Option {
 }
 
 // WithVersionPrefix sets the version prefix prepended to encrypted values.
-// Defaults to DefaultVersionPrefix ("v2:").
+// Prefixes must be non-empty, free of whitespace or control characters, and
+// contain at least one non-base64 separator character (e.g. ":") to prevent
+// ambiguity with unversioned legacy ciphertexts. Defaults to DefaultVersionPrefix ("v2:").
 func WithVersionPrefix(prefix string) Option {
 	return func(c *config) {
 		c.versionPrefix = prefix
@@ -214,8 +220,12 @@ func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
 			opt(&cfg)
 		}
 	}
+	defer func() {
+		clear(cfg.legacyKey)
+		clear(cfg.macKey)
+	}()
 
-	if strings.TrimSpace(cfg.versionPrefix) == "" {
+	if !isValidVersionPrefix(cfg.versionPrefix) {
 		return nil, ErrInvalidPrefix
 	}
 
@@ -268,6 +278,7 @@ func resolveEncAEAD(masterKey []byte, cfg *config) (cipher.AEAD, error) {
 func resolveMACKey(masterKey []byte, cfg *config) ([]byte, error) {
 	switch {
 	case cfg.macKeySet:
+		defer clear(cfg.macKey)
 		if len(cfg.macKey) < MinKeyLength {
 			return nil, ErrInvalidKey
 		}
@@ -297,13 +308,16 @@ func resolveMACKey(masterKey []byte, cfg *config) ([]byte, error) {
 }
 
 func resolveLegacyAEAD(cfg *config) (cipher.AEAD, error) {
+	defer clear(cfg.legacyKey)
 	if !cfg.legacyKeySet {
 		return nil, nil
 	}
 	if !isValidAESKeySize(len(cfg.legacyKey)) {
 		return nil, ErrInvalidKey
 	}
-	legacyAEAD, err := newAESGCM(cfg.legacyKey)
+	keyCopy := append([]byte(nil), cfg.legacyKey...)
+	defer clear(keyCopy)
+	legacyAEAD, err := newAESGCM(keyCopy)
 	if err != nil {
 		return nil, ErrInvalidKey
 	}
@@ -312,6 +326,39 @@ func resolveLegacyAEAD(cfg *config) (cipher.AEAD, error) {
 
 func isValidAESKeySize(n int) bool {
 	return n == 16 || n == 24 || n == 32
+}
+
+func isValidVersionPrefix(prefix string) bool {
+	if strings.TrimSpace(prefix) == "" {
+		return false
+	}
+	hasSeparator := false
+	for _, r := range prefix {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+		if !isBase64Rune(r) {
+			hasSeparator = true
+		}
+	}
+	return hasSeparator
+}
+
+func isBase64Rune(r rune) bool {
+	return (r >= 'A' && r <= 'Z') ||
+		(r >= 'a' && r <= 'z') ||
+		(r >= '0' && r <= '9') ||
+		r == '+' || r == '/' || r == '=' || r == '-' || r == '_'
+}
+
+// Close zeroizes retained in-memory MAC key material on clean shutdown.
+// Callers must ensure no concurrent BlindIndex or VerifyBlindIndex calls are
+// in flight when invoking Close.
+func (k *Keyring) Close() {
+	if k == nil {
+		return
+	}
+	clear(k.macKey)
 }
 
 // Encrypt encrypts plaintext using AES-256-GCM with a freshly generated CSPRNG

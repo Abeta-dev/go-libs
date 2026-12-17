@@ -93,17 +93,16 @@ func (l *TokenBucketLimiter) initDefaults() {
 	}
 }
 
-func (l *TokenBucketLimiter) getBucket(key string) *tbBucket {
+func (l *TokenBucketLimiter) acquireBucket(key string) (*tbBucket, clock.Clock, int, time.Duration) {
 	l.mu.RLock()
-	if l.buckets != nil {
-		b, ok := l.buckets[key]
-		l.mu.RUnlock()
-		if ok {
-			return b
+	if l.buckets != nil && l.maxKeys <= 0 {
+		if b, ok := l.buckets[key]; ok {
+			clk, capVal, rate := l.clock, l.capacity, l.refillRate
+			l.mu.RUnlock()
+			return b, clk, capVal, rate
 		}
-	} else {
-		l.mu.RUnlock()
 	}
+	l.mu.RUnlock()
 
 	if l.preLockHook != nil {
 		l.preLockHook()
@@ -116,7 +115,10 @@ func (l *TokenBucketLimiter) getBucket(key string) *tbBucket {
 	l.maybeGC()
 
 	if b, ok := l.buckets[key]; ok {
-		return b
+		if b.elem != nil {
+			l.order.MoveToBack(b.elem)
+		}
+		return b, l.clock, l.capacity, l.refillRate
 	}
 
 	if l.maxKeys > 0 && len(l.buckets) >= l.maxKeys {
@@ -130,7 +132,30 @@ func (l *TokenBucketLimiter) getBucket(key string) *tbBucket {
 	}
 	b.elem = l.order.PushBack(b)
 	l.buckets[key] = b
+	return b, l.clock, l.capacity, l.refillRate
+}
+
+func (l *TokenBucketLimiter) getBucket(key string) *tbBucket {
+	b, _, _, _ := l.acquireBucket(key)
 	return b
+}
+
+func (l *TokenBucketLimiter) lookupBucket(key string) (*tbBucket, clock.Clock, int, time.Duration) {
+	l.mu.RLock()
+	if l.buckets != nil {
+		b := l.buckets[key]
+		clk, capVal, rate := l.clock, l.capacity, l.refillRate
+		l.mu.RUnlock()
+		return b, clk, capVal, rate
+	}
+	l.mu.RUnlock()
+
+	l.mu.Lock()
+	l.initDefaults()
+	b := l.buckets[key]
+	clk, capVal, rate := l.clock, l.capacity, l.refillRate
+	l.mu.Unlock()
+	return b, clk, capVal, rate
 }
 
 func (l *TokenBucketLimiter) evictOldest() {
@@ -164,12 +189,10 @@ func (l *TokenBucketLimiter) maybeGC() {
 
 // Limit returns the configured burst capacity of the token bucket.
 func (l *TokenBucketLimiter) Limit() int {
-	l.mu.RLock()
+	l.mu.Lock()
+	l.initDefaults()
 	capVal := l.capacity
-	l.mu.RUnlock()
-	if capVal <= 0 {
-		return 1
-	}
+	l.mu.Unlock()
 	return capVal
 }
 
@@ -195,45 +218,49 @@ func (l *TokenBucketLimiter) AllowRemaining(key string) (allowed bool, remaining
 }
 
 func (l *TokenBucketLimiter) allowN(key string, n int) (allowed bool, remaining int, retryAfter time.Duration) {
-	b := l.getBucket(key)
+	b, clk, capVal, rate := l.acquireBucket(key)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	now := l.clock.Now()
+	now := clk.Now()
 	elapsed := now.Sub(b.last)
-	refill := int(elapsed / l.refillRate)
+	refill := int(elapsed / rate)
 	if refill > 0 {
 		b.tokens += refill
-		if b.tokens >= l.capacity {
-			b.tokens = l.capacity
+		if b.tokens >= capVal {
+			b.tokens = capVal
 			b.last = now
 		} else {
-			b.last = b.last.Add(time.Duration(refill) * l.refillRate)
+			b.last = b.last.Add(time.Duration(refill) * rate)
 		}
 	}
 
 	if b.tokens < n {
 		needed := n - b.tokens
 		sinceLast := max(time.Duration(0), now.Sub(b.last))
-		wait := max(time.Nanosecond, time.Duration(needed)*l.refillRate-sinceLast)
+		wait := max(time.Nanosecond, time.Duration(needed)*rate-sinceLast)
 		return false, b.tokens, wait
 	}
 	b.tokens -= n
 	return true, b.tokens, 0
 }
 
-// Remaining returns the estimated number of permitted requests remaining.
+// Remaining returns the estimated number of permitted requests remaining without
+// creating or evicting bucket state for unknown keys.
 func (l *TokenBucketLimiter) Remaining(key string) int {
-	b := l.getBucket(key)
+	b, clk, capVal, rate := l.lookupBucket(key)
+	if b == nil {
+		return capVal
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	now := l.clock.Now()
+	now := clk.Now()
 	elapsed := now.Sub(b.last)
-	refill := int(elapsed / l.refillRate)
+	refill := int(elapsed / rate)
 	tokens := b.tokens + refill
-	if tokens > l.capacity {
-		tokens = l.capacity
+	if tokens > capVal {
+		tokens = capVal
 	}
 	return tokens
 }

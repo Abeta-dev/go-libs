@@ -91,4 +91,39 @@ func TestInternalErrorBranches(t *testing.T) {
 			t.Fatalf("expected entropy failure, got %v", err)
 		}
 	})
+
+	t.Run("resolveLegacyAEAD_clears_legacy_key_and_close_zeroizes_macKey", func(t *testing.T) {
+		legacy := append([]byte(nil), master...)
+		cfg := &config{legacyKey: legacy, legacyKeySet: true}
+		aead, err := resolveLegacyAEAD(cfg)
+		if err != nil || aead == nil {
+			t.Fatalf("resolveLegacyAEAD failed: (%v, %v)", aead, err)
+		}
+		for i, b := range cfg.legacyKey {
+			if b != 0 {
+				t.Fatalf("cfg.legacyKey[%d] = %d, want 0 (zeroized)", i, b)
+			}
+		}
+
+		kr, err := NewKeyring(master)
+		if err != nil {
+			t.Fatalf("NewKeyring: %v", err)
+		}
+		nonZeroBefore := false
+		for _, b := range kr.macKey {
+			if b != 0 {
+				nonZeroBefore = true
+				break
+			}
+		}
+		if !nonZeroBefore {
+			t.Fatal("expected non-zero macKey before Close")
+		}
+		kr.Close()
+		for i, b := range kr.macKey {
+			if b != 0 {
+				t.Fatalf("kr.macKey[%d] = %d after Close, want 0", i, b)
+			}
+		}
+	})
 }

@@ -336,6 +336,189 @@ func TestStore_Lock_ConflictsAndReclaim(t *testing.T) {
 		require.NotNil(t, rec.Response)
 		assert.Empty(t, rec.Response.Headers)
 	})
+
+	t.Run("expired record CAS lost re-reads live in-progress row", func(t *testing.T) {
+		statusCode := 200
+		execCount := 0
+		queryCount := 0
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCount++
+				switch execCount {
+				case 1:
+					return pgconn.NewCommandTag("INSERT 0"), nil
+				case 2:
+					// Reclaim CAS loses to another worker
+					return pgconn.NewCommandTag("UPDATE 0"), nil
+				default:
+					return pgconn.NewCommandTag("INSERT 0"), nil
+				}
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				queryCount++
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						if queryCount == 1 {
+							// First read sees an expired COMPLETED record
+							*dest[0].(*string) = string(idempotency.StatusCompleted)
+							*dest[1].(**int) = &statusCode
+							*dest[2].(*[]byte) = nil
+							*dest[3].(*[]byte) = []byte("stale-expired-body")
+							*dest[4].(*time.Time) = now.Add(-10 * time.Minute)
+							*dest[5].(*time.Time) = now.Add(-10 * time.Minute)
+							return nil
+						}
+						// Second read sees the winning worker's live IN_PROGRESS row
+						*dest[0].(*string) = string(idempotency.StatusInProgress)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						*dest[4].(*time.Time) = now.Add(30 * time.Second)
+						*dest[5].(*time.Time) = now.Add(24 * time.Hour)
+						return nil
+					},
+				}
+			},
+		}
+
+		store, err := pgstore.New(mock, pgstore.WithNowFunc(func() time.Time { return now }))
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "expired-cas-lost")
+		require.NoError(t, err)
+		assert.True(t, exists)
+		require.NotNil(t, rec)
+		assert.Equal(t, idempotency.StatusInProgress, rec.Status)
+		assert.Nil(t, rec.Response, "must not replay stale expired response after losing reclaim CAS")
+		assert.Equal(t, 2, queryCount)
+	})
+
+	t.Run("stale lease CAS lost re-reads live row", func(t *testing.T) {
+		execCount := 0
+		queryCount := 0
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCount++
+				if execCount == 2 {
+					return pgconn.NewCommandTag("UPDATE 0"), nil
+				}
+				return pgconn.NewCommandTag("INSERT 0"), nil
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				queryCount++
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						*dest[0].(*string) = string(idempotency.StatusInProgress)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						if queryCount == 1 {
+							*dest[4].(*time.Time) = now.Add(-5 * time.Minute)
+						} else {
+							*dest[4].(*time.Time) = now.Add(5 * time.Minute)
+						}
+						*dest[5].(*time.Time) = now.Add(24 * time.Hour)
+						return nil
+					},
+				}
+			},
+		}
+
+		store, err := pgstore.New(mock, pgstore.WithNowFunc(func() time.Time { return now }))
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "lease-cas-lost")
+		require.NoError(t, err)
+		assert.True(t, exists)
+		require.NotNil(t, rec)
+		assert.Equal(t, idempotency.StatusInProgress, rec.Status)
+		assert.Equal(t, 2, queryCount)
+	})
+
+	t.Run("reclaim DB errors propagate", func(t *testing.T) {
+		// 1. reclaimExpired DB error
+		execCalls := 0
+		mockExpErr := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCalls++
+				if execCalls == 1 {
+					return pgconn.NewCommandTag("INSERT 0"), nil
+				}
+				return pgconn.CommandTag{}, errors.New("reclaim expired failed")
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						*dest[0].(*string) = string(idempotency.StatusCompleted)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						*dest[4].(*time.Time) = now.Add(-10 * time.Minute)
+						*dest[5].(*time.Time) = now.Add(-10 * time.Minute)
+						return nil
+					},
+				}
+			},
+		}
+		storeExpErr, err := pgstore.New(mockExpErr, pgstore.WithNowFunc(func() time.Time { return now }))
+		require.NoError(t, err)
+		exists, rec, err := storeExpErr.Lock(ctx, "exp-db-err")
+		assert.ErrorContains(t, err, "reclaim expired record failed")
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+
+		// 2. reclaimStaleLease DB error
+		leaseCalls := 0
+		mockLeaseErr := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				leaseCalls++
+				if leaseCalls == 1 {
+					return pgconn.NewCommandTag("INSERT 0"), nil
+				}
+				return pgconn.CommandTag{}, errors.New("reclaim lease failed")
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						*dest[0].(*string) = string(idempotency.StatusInProgress)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						*dest[4].(*time.Time) = now.Add(-5 * time.Minute)
+						*dest[5].(*time.Time) = now.Add(24 * time.Hour)
+						return nil
+					},
+				}
+			},
+		}
+		storeLeaseErr, err := pgstore.New(mockLeaseErr, pgstore.WithNowFunc(func() time.Time { return now }))
+		require.NoError(t, err)
+		exists, rec, err = storeLeaseErr.Lock(ctx, "lease-db-err")
+		assert.ErrorContains(t, err, "reclaim stale lease failed")
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+	})
+
+	t.Run("ErrNoRows retry exhaustion returns error instead of infinite recursion", func(t *testing.T) {
+		execCalls := 0
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCalls++
+				return pgconn.NewCommandTag("INSERT 0"), nil
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{scanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+			},
+		}
+		store, err := pgstore.New(mock)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "hot-contention-key")
+		assert.ErrorContains(t, err, "lock contention retry limit exceeded")
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+		assert.Equal(t, 3, execCalls)
+	})
 }
 
 func TestStore_Save_Unlock_Delete(t *testing.T) {

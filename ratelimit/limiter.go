@@ -162,12 +162,13 @@ func writeBlockedHeaders(h http.Header, limit int, now time.Time, retryAfter tim
 		h.Set("X-RateLimit-Limit", limitStr)
 	}
 	secs := retryAfterSeconds(retryAfter)
+	secsStr := strconv.FormatInt(secs, 10)
 	resetUnix := strconv.FormatInt(now.Add(time.Duration(secs)*time.Second).Unix(), 10)
 	h.Set("RateLimit-Remaining", "0")
 	h.Set("X-RateLimit-Remaining", "0")
-	h.Set("RateLimit-Reset", resetUnix)
+	h.Set("RateLimit-Reset", secsStr)
 	h.Set("X-RateLimit-Reset", resetUnix)
-	h.Set("Retry-After", strconv.FormatInt(secs, 10))
+	h.Set("Retry-After", secsStr)
 }
 
 func writeAllowedHeaders(h http.Header, limit, remaining int) {

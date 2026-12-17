@@ -165,6 +165,26 @@ func TestRecoveryREDMetricsAndEndpoint(t *testing.T) {
 		t.Fatalf("mid-stream panic corrupted response: code=%d body=%q", recMid.Code, recMid.Body.String())
 	}
 
+	// Panic after Flush() (without explicit WriteHeader/Write) must not write duplicate 500
+	flushErrWriterCalled := false
+	hFlushPanic := httpmw.Recovery(
+		httpmw.WithRecoveryLogger(recLog),
+		httpmw.WithRecoveryErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+			flushErrWriterCalled = true
+		}),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		rc := http.NewResponseController(w)
+		if err := rc.Flush(); err != nil {
+			t.Fatalf("Flush failed: %v", err)
+		}
+		panic("after-flush-boom")
+	}))
+	recFlush := httptest.NewRecorder()
+	hFlushPanic.ServeHTTP(recFlush, httptest.NewRequest(http.MethodGet, "/flush-panic", nil))
+	if flushErrWriterCalled || recFlush.Code != http.StatusOK || recFlush.Body.Len() != 0 {
+		t.Fatalf("panic after Flush wrote unexpected response: errWriter=%v code=%d body=%q", flushErrWriterCalled, recFlush.Code, recFlush.Body.String())
+	}
+
 	// http.ErrAbortHandler must be re-panicked untouched
 	func() {
 		defer func() {

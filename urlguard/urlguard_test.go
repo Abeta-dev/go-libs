@@ -151,6 +151,9 @@ func TestValidateAndClean(t *testing.T) {
 		if got := urlguard.Clean("http://stream.example.com", urlguard.WithAllowedSchemes("wss"), urlguard.WithAllowHTTP()); got != "http://stream.example.com" {
 			t.Fatalf("expected http allowed alongside custom schemes, got %q", got)
 		}
+		if _, err := urlguard.Validate("http://example.com", urlguard.WithAllowHTTP(), urlguard.WithAllowedSchemes("https")); !errors.Is(err, urlguard.ErrSchemeNotAllowed) {
+			t.Fatalf("expected WithAllowedSchemes(\"https\") after WithAllowHTTP() to reject http://, got %v", err)
+		}
 		if got := urlguard.Clean("https://example.com", urlguard.WithAllowedSchemes("  ")); got != "https://example.com" {
 			t.Fatalf("empty WithAllowedSchemes should keep default https, got %q", got)
 		}
@@ -517,9 +520,64 @@ func TestSafeDialFuncAndResolveAndValidateIPs(t *testing.T) {
 		if _, err := nilDial(ctx, "tcp", "redis:6379"); !errors.Is(err, urlguard.ErrHostNotAllowed) {
 			t.Fatalf("expected ErrHostNotAllowed for redis:6379, got %v", err)
 		}
+		// Control characters and backslashes in host must be rejected by SafeDialFunc
+		for _, badAddr := range []string{"example.com\r\n:443", "example.com\x00:443", `example.com\evil:443`} {
+			if _, err := nilDial(ctx, "tcp", badAddr); !errors.Is(err, urlguard.ErrInvalidURL) {
+				t.Fatalf("SafeDialFunc(%q) = %v, want ErrInvalidURL", badAddr, err)
+			}
+		}
+	})
+
+	t.Run("SafeDialFunc_context_cancellation_fails_fast", func(t *testing.T) {
+		multiIPs := []netip.Addr{
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("1.1.1.1"),
+		}
+
+		// 1. Already-canceled context fails fast before dialing any IP
+		canceledCtx, cancelNow := context.WithCancel(context.Background())
+		cancelNow()
+		dialCalls := 0
+		dialPreCanceled := urlguard.SafeDialFunc(
+			func(_ context.Context, _, _ string) (net.Conn, error) {
+				dialCalls++
+				return nil, errors.New("should not dial")
+			},
+			urlguard.WithResolver(stubResolver{ips: multiIPs}),
+		)
+		if _, err := dialPreCanceled(canceledCtx, "tcp", "example.com:443"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if dialCalls != 0 {
+			t.Fatalf("expected 0 dial calls on pre-canceled context, got %d", dialCalls)
+		}
+
+		// 2. Context canceled during first IP dial breaks immediately without dialing second IP
+		liveCtx, cancelDuring := context.WithCancel(context.Background())
+		midDialCalls := 0
+		dialMidCanceled := urlguard.SafeDialFunc(
+			func(_ context.Context, _, _ string) (net.Conn, error) {
+				midDialCalls++
+				cancelDuring()
+				return nil, errors.New("dial canceled")
+			},
+			urlguard.WithResolver(stubResolver{ips: multiIPs}),
+		)
+		if _, err := dialMidCanceled(liveCtx, "tcp", "example.com:443"); err == nil {
+			t.Fatal("expected dial error when canceled mid-dial")
+		}
+		if midDialCalls != 1 {
+			t.Fatalf("expected 1 dial call before breaking on canceled context, got %d", midDialCalls)
+		}
 	})
 
 	t.Run("ResolveAndValidateIPs", func(t *testing.T) {
+		// Control characters and backslashes rejected
+		for _, badHost := range []string{"example.com\r\n", "example.com\x00", `example.com\evil`} {
+			if _, err := urlguard.ResolveAndValidateIPs(ctx, badHost); !errors.Is(err, urlguard.ErrInvalidURL) {
+				t.Fatalf("ResolveAndValidateIPs(%q) = %v, want ErrInvalidURL", badHost, err)
+			}
+		}
 		// IP literal path
 		ips, err := urlguard.ResolveAndValidateIPs(ctx, "93.184.216.34")
 		if err != nil || len(ips) != 1 || ips[0].String() != "93.184.216.34" {

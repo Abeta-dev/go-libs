@@ -45,6 +45,7 @@ func (w *statusResponseWriter) Write(p []byte) (int, error) {
 
 func (w *statusResponseWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.headerWritten = true
 		f.Flush()
 	}
 }

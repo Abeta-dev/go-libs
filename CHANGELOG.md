@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.13.0] - 2026-12-17
 
 ### Security
-- `ratelimit`: Added fail-closed `X-Forwarded-For` suffix traversal (`WithStrictXFFSuffix`) and `X-Real-IP` fallback opt-out (`WithIgnoreXRealIP`) in `RealIPWithOptions` and middleware constructors, plus bounded `WithMaxKeys` FIFO eviction on `TokenBucketLimiter` and `SlidingWindowLimiter` to prevent memory-exhaustion OOM under distributed IP floods.
+- `ratelimit`: Added fail-closed `X-Forwarded-For` suffix traversal (`WithStrictXFFSuffix`) and `X-Real-IP` fallback opt-out (`WithIgnoreXRealIP`) in `RealIPWithOptions` and middleware constructors, plus bounded `WithMaxKeys` LRU eviction on `TokenBucketLimiter` and `SlidingWindowLimiter` to prevent memory-exhaustion OOM under distributed IP floods.
 - `urlguard`: Rejected single-label internal hostnames (such as `redis`, `postgres`, `intranet.`) by default when private IPs are disallowed (with explicit opt-in via `WithAllowSingleLabelHost`), and stripped `Authorization`, `Cookie`, and `Proxy-Authorization` headers across cross-origin redirects by default in `SafeCheckRedirect` (configurable via `WithStripSensitiveHeadersOnRedirect`).
 - `idempotency`: Eliminated cross-tenant response replay collisions in `Middleware` via collision-free length-prefixed key scoping (`WithKeyScope`) and prevented unbounded response-body buffering OOM via `WithMaxResponseBytes`.
 
@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `recovery`: Added `ErrorWriter` and `WithErrorWriter` for custom panic response envelopes alongside `Unwrap`-compatible response header tracking.
 - `httpmw`: Added `RecoveryErrorWriter` and `WithRecoveryErrorWriter` for custom stdlib panic response envelopes.
 - `ginmw`: Added `WithRecoveryErrorWriter` for custom Gin panic response envelopes.
-- `fieldcrypto`: Added `WithEncoding`, `WithEncInfo`, `WithMACInfo`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, and `WithEmptyPassthrough` for additive multi-consumer wire compatibility without re-encryption.
+- `fieldcrypto`: Added `WithEncoding`, `WithEncInfo`, `WithMACInfo`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, `WithEmptyPassthrough`, and `Close` (to zeroize retained MAC key material on shutdown) for additive multi-consumer wire compatibility without re-encryption, and required non-base64 separators on `WithVersionPrefix`.
 - `idempotency`: Added `KeyScopeFunc`, `WithKeyScope`, and `WithMaxResponseBytes` to `MiddlewareOptions` and `Middleware`, plus `Unwrap` and header-written tracking on the response recorder.
 - `idempotency/pgstore`: Added decoupled PostgreSQL adapter subpackage (`DefaultTableName`, `DefaultLockTTL`, `DefaultResponseTTL`, `SchemaDDL`, `DBTX`, `Store`, `Option`, `WithLockTTL`, `WithResponseTTL`, `WithTableName`, `WithNowFunc`, `New`) implementing `idempotency.Store` over a minimal `pgx/v5` interface.
 
@@ -64,7 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `idempotency`: Deprecated PostgreSQL-coupled root symbols (`PGStore`, `NewPGStore`, `PGOption`, `WithPGLockTTL`, `WithPGResponseTTL`, `WithPGTableName`, `IdempotencySchemaDDL`) since `v0.13.0` (remove in `>= v0.15.0`); migrate to `github.com/abeta-dev/go-libs/idempotency/pgstore`.
 
 ### Documentation
-- **Release `v0.13.0` Grounding, Agents & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 56 packages (42 Depth-0 pure leaves, 49 minimal-footprint leaves, 1189 exported AST symbols), updated `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, `.github/copilot-instructions.md`, `.github/agents/*.agent.md`, `.github/instructions/docs.instructions.md`, `.github/CODEOWNERS`, `.github/module-agents.json`, and `.github/PULL_REQUEST_TEMPLATE.md` with `100.0%` statement coverage.
+- **Release `v0.13.0` Grounding, Agents & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 56 packages (42 Depth-0 pure leaves, 49 minimal-footprint leaves, 1190 exported AST symbols), updated `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, `.github/copilot-instructions.md`, `.github/agents/*.agent.md`, `.github/instructions/docs.instructions.md`, `.github/CODEOWNERS`, `.github/module-agents.json`, and `.github/PULL_REQUEST_TEMPLATE.md` with `100.0%` statement coverage.
 
 ## [0.12.0] - 2026-12-16
 

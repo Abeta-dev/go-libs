@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/abeta-dev/go-libs/idempotency"
@@ -404,4 +405,129 @@ func TestMiddleware_MaxResponseBytes_HeaderWritten_And_Unwrap(t *testing.T) {
 	assert.Equal(t, "0123456789-overflow", recLarge2.Body.String())
 	assert.Empty(t, recLarge2.Header().Get("X-Cache-Lookup"))
 	assert.Equal(t, 3, execCount)
+}
+
+func TestMiddleware_DetachedCleanupContext_SaveFailureUnlock_And_LongScopedKeyHash(t *testing.T) {
+	t.Run("canceled_request_context_still_saves_and_unlocks_with_bounded_context", func(t *testing.T) {
+		var saveCtxErr error
+		var saveHasDeadline bool
+		var unlockCtxErr error
+		var unlockHasDeadline bool
+
+		mock := &mockStore{
+			saveFunc: func(ctx context.Context, _ string, _ idempotency.Response) error {
+				saveCtxErr = ctx.Err()
+				_, saveHasDeadline = ctx.Deadline()
+				return nil
+			},
+			unlockFunc: func(ctx context.Context, _ string) error {
+				unlockCtxErr = ctx.Err()
+				_, unlockHasDeadline = ctx.Deadline()
+				return nil
+			},
+		}
+
+		// 1. Save path after client disconnect (canceled r.Context)
+		mw := idempotency.Middleware(mock)
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		req1 := httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(ctx1)
+		req1.Header.Set("Idempotency-Key", "k-save")
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			cancel1()
+			w.WriteHeader(http.StatusCreated)
+		})).ServeHTTP(httptest.NewRecorder(), req1)
+		assert.NoError(t, saveCtxErr)
+		assert.True(t, saveHasDeadline)
+
+		// 2. Panic unlock path after client disconnect
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		req2 := httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(ctx2)
+		req2.Header.Set("Idempotency-Key", "k-panic")
+		assert.Panics(t, func() {
+			mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+				cancel2()
+				panic("boom-after-cancel")
+			})).ServeHTTP(httptest.NewRecorder(), req2)
+		})
+		assert.NoError(t, unlockCtxErr)
+		assert.True(t, unlockHasDeadline)
+	})
+
+	t.Run("failed_save_releases_lock_instead_of_stranding_409", func(t *testing.T) {
+		unlockedKey := ""
+		mock := &mockStore{
+			saveFunc: func(_ context.Context, _ string, _ idempotency.Response) error {
+				return errors.New("db write timeout")
+			},
+			unlockFunc: func(ctx context.Context, key string) error {
+				assert.NoError(t, ctx.Err())
+				unlockedKey = key
+				return nil
+			},
+		}
+
+		mw := idempotency.Middleware(mock)
+		req := httptest.NewRequest(http.MethodPost, "/orders", nil)
+		req.Header.Set("Idempotency-Key", "save-fail-key")
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("ok"))
+		})).ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusCreated, rec.Code)
+		assert.Equal(t, "save-fail-key", unlockedKey)
+	})
+
+	t.Run("oversized_scoped_key_deterministically_hashes_within_255_bytes", func(t *testing.T) {
+		var lockedKeys []string
+		mem := idempotency.NewMemoryStore()
+		spy := &mockStore{
+			lockFunc: func(ctx context.Context, key string) (bool, *idempotency.Record, error) {
+				lockedKeys = append(lockedKeys, key)
+				return mem.Lock(ctx, key)
+			},
+			saveFunc:   mem.Save,
+			unlockFunc: mem.Unlock,
+			deleteFunc: mem.Delete,
+		}
+
+		mw := idempotency.Middleware(spy, idempotency.WithKeyScope(func(r *http.Request) string {
+			return r.Header.Get("X-Tenant") + ":" + strings.Repeat("segment/", 40)
+		}))
+
+		calls := 0
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("tenant=" + r.Header.Get("X-Tenant")))
+		}))
+
+		req1 := httptest.NewRequest(http.MethodPost, "/charges", nil)
+		req1.Header.Set("X-Tenant", "tenant-alpha")
+		req1.Header.Set("Idempotency-Key", strings.Repeat("k", 64))
+		rec1 := httptest.NewRecorder()
+		h.ServeHTTP(rec1, req1)
+		assert.Equal(t, http.StatusCreated, rec1.Code)
+		require.Len(t, lockedKeys, 1)
+		assert.LessOrEqual(t, len(lockedKeys[0]), 255)
+		assert.True(t, strings.HasPrefix(lockedKeys[0], "sha256:"))
+		assert.Len(t, lockedKeys[0], 71)
+
+		// Identical tenant + key replays deterministically
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, req1)
+		assert.Equal(t, "HIT - Idempotency", rec2.Header().Get("X-Cache-Lookup"))
+		assert.Equal(t, 1, calls)
+
+		// Distinct tenant with identical long raw key produces distinct hash
+		reqOther := httptest.NewRequest(http.MethodPost, "/charges", nil)
+		reqOther.Header.Set("X-Tenant", "tenant-beta")
+		reqOther.Header.Set("Idempotency-Key", strings.Repeat("k", 64))
+		recOther := httptest.NewRecorder()
+		h.ServeHTTP(recOther, reqOther)
+		assert.Equal(t, "tenant=tenant-beta", recOther.Body.String())
+		assert.Equal(t, 2, calls)
+		assert.NotEqual(t, lockedKeys[0], lockedKeys[2])
+	})
 }

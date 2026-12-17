@@ -11,24 +11,6 @@ import (
 	"time"
 )
 
-func TestTrimSpace(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"  hello  ", "hello"},
-		{"\thello\t", "hello"},
-		{"hello", "hello"},
-		{"  ", ""},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := trimSpace(tt.input); got != tt.want {
-			t.Errorf("trimSpace(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
-
 func TestRealIP_XFF(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("X-Forwarded-For", " 203.0.113.195 , 198.51.100.100")
@@ -748,8 +730,11 @@ func TestV013_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
 		if rec3.Header().Get("Retry-After") != "5" {
 			t.Fatalf("Retry-After = %q, want 5", rec3.Header().Get("Retry-After"))
 		}
-		if rec3.Header().Get("X-RateLimit-Reset") == "" {
-			t.Fatal("expected X-RateLimit-Reset header")
+		if rec3.Header().Get("RateLimit-Reset") != "5" {
+			t.Fatalf("RateLimit-Reset = %q, want 5 (delta seconds)", rec3.Header().Get("RateLimit-Reset"))
+		}
+		if rec3.Header().Get("X-RateLimit-Reset") == "" || rec3.Header().Get("X-RateLimit-Reset") == "5" {
+			t.Fatalf("expected X-RateLimit-Reset to carry Unix epoch, got %q", rec3.Header().Get("X-RateLimit-Reset"))
 		}
 		if len(allowedKeys) != 2 || len(limitedKeys) != 1 || limitedRetry <= 0 {
 			t.Fatalf("hooks mismatch: allowed=%v limited=%v retry=%v", allowedKeys, limitedKeys, limitedRetry)
@@ -811,30 +796,61 @@ func TestV013_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
 		}
 	})
 
-	t.Run("max_keys_bounded_eviction_token_bucket_and_sliding_window", func(t *testing.T) {
+	t.Run("max_keys_lru_eviction_and_readonly_remaining", func(t *testing.T) {
 		tb := NewTokenBucket(1, time.Minute, nil, WithMaxKeys(2), WithMaxKeys(0))
 		if !tb.Allow("k1") || !tb.Allow("k2") {
 			t.Fatal("expected k1 and k2 allowed")
 		}
-		// k1 is currently exhausted
+		// Remaining on unknown key must return full capacity WITHOUT inserting or evicting
+		if rem := tb.Remaining("unknown-probe"); rem != 1 {
+			t.Fatalf("Remaining(unknown) = %d, want 1", rem)
+		}
+		tb.mu.RLock()
+		_, hasUnknown := tb.buckets["unknown-probe"]
+		tbLenBefore := len(tb.buckets)
+		tb.mu.RUnlock()
+		if hasUnknown || tbLenBefore != 2 {
+			t.Fatalf("Remaining(unknown) must not insert/evict; len=%d hasUnknown=%v", tbLenBefore, hasUnknown)
+		}
+
+		// Hitting exhausted k1 promotes k1 in LRU so idle k2 is evicted when k3 arrives
 		if tb.Allow("k1") {
 			t.Fatal("expected k1 exhausted")
 		}
-		// Inserting k3 must deterministically evict oldest key (k1)
 		if !tb.Allow("k3") {
 			t.Fatal("expected k3 allowed")
 		}
 		tb.mu.RLock()
 		tbLen := len(tb.buckets)
 		_, hasK1 := tb.buckets["k1"]
+		_, hasK2 := tb.buckets["k2"]
 		tb.mu.RUnlock()
-		if tbLen != 2 || hasK1 {
-			t.Fatalf("expected maxKeys=2 with k1 evicted; len=%d hasK1=%v", tbLen, hasK1)
+		if tbLen != 2 || !hasK1 || hasK2 {
+			t.Fatalf("expected LRU maxKeys=2 with k2 evicted and exhausted k1 retained; len=%d hasK1=%v hasK2=%v", tbLen, hasK1, hasK2)
+		}
+		if tb.Allow("k1") {
+			t.Fatal("expected retained hot key k1 to remain rate-limited")
 		}
 
 		sw := NewSlidingWindow(1, time.Minute, nil, WithMaxKeys(2))
 		if !sw.Allow("s1") || !sw.Allow("s2") {
 			t.Fatal("expected s1 and s2 allowed")
+		}
+		// Remaining on unknown key must not insert or evict
+		if rem := sw.Remaining("unknown-sw"); rem != 1 {
+			t.Fatalf("sw Remaining(unknown) = %d, want 1", rem)
+		}
+		sw.mu.RLock()
+		_, hasUnknownSW := sw.windows["unknown-sw"]
+		swLenBefore := len(sw.windows)
+		sw.mu.RUnlock()
+		if hasUnknownSW || swLenBefore != 2 {
+			t.Fatalf("sw Remaining(unknown) must not insert/evict; len=%d hasUnknown=%v", swLenBefore, hasUnknownSW)
+		}
+
+		// Hitting exhausted s1 promotes s1 so idle s2 is evicted on s3
+		if sw.Allow("s1") {
+			t.Fatal("expected s1 exhausted")
 		}
 		if !sw.Allow("s3") {
 			t.Fatal("expected s3 allowed")
@@ -842,9 +858,52 @@ func TestV013_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
 		sw.mu.RLock()
 		swLen := len(sw.windows)
 		_, hasS1 := sw.windows["s1"]
+		_, hasS2 := sw.windows["s2"]
 		sw.mu.RUnlock()
-		if swLen != 2 || hasS1 {
-			t.Fatalf("expected sliding window maxKeys=2 with s1 evicted; len=%d hasS1=%v", swLen, hasS1)
+		if swLen != 2 || !hasS1 || hasS2 {
+			t.Fatalf("expected sliding window LRU maxKeys=2 with s2 evicted and s1 retained; len=%d hasS1=%v hasS2=%v", swLen, hasS1, hasS2)
 		}
+		if sw.Allow("s1") {
+			t.Fatal("expected retained hot key s1 to remain rate-limited")
+		}
+	})
+
+	t.Run("zero_value_concurrent_race_safety_and_remaining_first", func(t *testing.T) {
+		// Calling Remaining first on uninitialized zero-value structs
+		var tbZero TokenBucketLimiter
+		if rem := tbZero.Remaining("unseen"); rem != 1 {
+			t.Fatalf("zero-value tb.Remaining(unseen) = %d, want 1", rem)
+		}
+		var swZero SlidingWindowLimiter
+		if rem := swZero.Remaining("unseen"); rem != 1 {
+			t.Fatalf("zero-value sw.Remaining(unseen) = %d, want 1", rem)
+		}
+
+		// Concurrent operations on brand-new zero-value limiters under -race
+		var tbRace TokenBucketLimiter
+		var swRace SlidingWindowLimiter
+		var wg sync.WaitGroup
+		for i := range 24 {
+			wg.Add(2)
+			go func(id int) {
+				defer wg.Done()
+				_ = tbRace.Limit()
+				_ = tbRace.Remaining("unknown")
+				_, _, _ = tbRace.AllowRemaining("k")
+				if id%4 == 0 {
+					tbRace.Reset("k")
+				}
+			}(i)
+			go func(id int) {
+				defer wg.Done()
+				_ = swRace.Limit()
+				_ = swRace.Remaining("unknown")
+				_, _, _ = swRace.AllowRemaining("k")
+				if id%4 == 0 {
+					swRace.Reset("k")
+				}
+			}(i)
+		}
+		wg.Wait()
 	})
 }

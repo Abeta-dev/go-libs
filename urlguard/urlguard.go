@@ -179,6 +179,7 @@ func WithAllowedSchemes(schemes ...string) Option {
 		}
 		if len(set) > 0 {
 			c.allowedSchemes = set
+			c.allowHTTP = false
 		}
 	}
 }
@@ -407,11 +408,17 @@ func SafeDialFunc(dialFn DialFunc, opts ...Option) DialFunc {
 
 		var lastErr error
 		for _, ip := range ips {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			conn, dialErr := dialFn(ctx, network, net.JoinHostPort(ip.String(), port))
 			if dialErr == nil {
 				return conn, nil
 			}
 			lastErr = dialErr
+			if ctx.Err() != nil {
+				break
+			}
 		}
 		return nil, lastErr
 	}
@@ -460,7 +467,7 @@ func resolveAndValidateAddrs(ctx context.Context, r Resolver, network, host stri
 }
 
 func validateHostAndPort(host, port string, cfg config) (string, error) {
-	if host == "" || strings.Contains(host, "%") {
+	if host == "" || strings.Contains(host, "%") || hasControlChars(host) {
 		return "", ErrInvalidURL
 	}
 	if err := validatePort(port); err != nil {

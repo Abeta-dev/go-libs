@@ -4,6 +4,7 @@ package ratelimit_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -101,13 +102,15 @@ func TestMiddleware_WithFakeClock_RateLimitResetHeader(t *testing.T) {
 		t.Fatalf("expected 429, got %d", rec2.Code)
 	}
 
-	resetHeader := rec2.Header().Get("RateLimit-Reset")
-	expectedReset := start.Add(time.Minute).Unix()
-	if resetHeader != "1767225660" && resetHeader != string(rune(expectedReset)) {
-		// Just ensure it parsed and is close to expected
-		if resetHeader == "" {
-			t.Fatal("expected non-empty RateLimit-Reset header")
-		}
+	if got := rec2.Header().Get("RateLimit-Reset"); got != "60" {
+		t.Fatalf("RateLimit-Reset = %q, want 60 (IETF delta seconds)", got)
+	}
+	if got := rec2.Header().Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After = %q, want 60", got)
+	}
+	wantUnix := strconv.FormatInt(start.Add(time.Minute).Unix(), 10)
+	if got := rec2.Header().Get("X-RateLimit-Reset"); got != wantUnix {
+		t.Fatalf("X-RateLimit-Reset = %q, want %q (Unix epoch)", got, wantUnix)
 	}
 
 	// Advance clock by 60s
