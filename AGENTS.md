@@ -74,3 +74,8 @@ go test -race ./...
 - **Version Parity Gate**: All `@v` version references in `README.md`, `CONTRIBUTING.md`, and `docs/**/*.md` must match the latest release tag (`@v0.12.0`).
 - **Toolchain Gate**: Requires `Go 1.26.0` (`go.mod` directive `go 1.26.0`).
 - **Mandatory End-to-End PR Protocol (Every PR)**: For every PR, run full code/security review + `golangci-lint run ./...`, run `/impeccable` (`impeccable detect --json docs/index.html` = `[]`) on `docs/index.html`, synchronize all relative `.md` docs, `llms.txt` / `docs/llms.txt`, `docs/CODEGRAPH.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `skills/*/SKILL.md`, and bump `vX.Y.Z` when shipping new features/fixes/dependency updates; after merge, cut/verify the GitHub Release & Go proxy (when bumped), sync companion repos & GitHub repo About metadata, and rebuild local `graphify-out/` knowledge graphs cleanly with zero local-path leaks.
+
+### Ruthless PR Review & Go 1.26 Addon Skills
+
+- **Core Ruthless PR Review Harness**: [`skills/abeta-ruthless-pr-review/SKILL.md`](skills/abeta-ruthless-pr-review/SKILL.md) — zero-leniency self-PR & external-PR audit across Architecture/Flow, SOLID, DRY, Cohesion, Footprint, Performance, Security, and Truth Gates.
+- **Go 1.26 Stack Addon**: [`skills/abeta-review-addon-go/SKILL.md`](skills/abeta-review-addon-go/SKILL.md) — zero-alloc hot paths, context-cancelable locks, Depth-0 leaf isolation, `omitzero`, `100.0%` coverage, and strict `.golangci.yml` enforcement.
