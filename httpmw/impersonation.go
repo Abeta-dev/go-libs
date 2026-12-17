@@ -77,8 +77,6 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 				return
 			}
 
-			r = r.WithContext(impersonation.WithSession(r.Context(), session))
-
 			decision := impersonation.EvaluateRequest(
 				r.Method,
 				impersonation.RequestRawPath(r.URL),
@@ -105,7 +103,7 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(impersonation.WithSession(r.Context(), session)))
 		})
 	}
 }

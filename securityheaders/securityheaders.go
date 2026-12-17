@@ -166,7 +166,7 @@ func WithPermissionsPolicy(policy string) Option {
 // Cache-Control and Pragma headers.
 func WithCacheControl(value string) Option {
 	return func(c *Config) {
-		c.CacheControl = value
+		c.CacheControl = strings.TrimSpace(value)
 		c.cacheControlSet = true
 	}
 }
@@ -208,7 +208,7 @@ func applyConfigDefaults(cfg *Config) {
 	if cfg.ServerName == "" {
 		cfg.ServerName = DefaultConfig.ServerName
 	}
-	if cfg.HSTSMaxAge == 0 {
+	if cfg.HSTSMaxAge <= 0 {
 		cfg.HSTSMaxAge = DefaultConfig.HSTSMaxAge
 	}
 	if cfg.CSP == "" {
@@ -267,7 +267,12 @@ func isHTTPSRequest(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	proto := r.Header.Get("X-Forwarded-Proto")
-	first, _, _ := strings.Cut(proto, ",")
-	return strings.EqualFold(strings.TrimSpace(first), "https")
+	for _, hdr := range r.Header.Values("X-Forwarded-Proto") {
+		for part := range strings.SplitSeq(hdr, ",") {
+			if tok := strings.TrimSpace(part); tok != "" {
+				return strings.EqualFold(tok, "https")
+			}
+		}
+	}
+	return false
 }

@@ -273,16 +273,20 @@ func (c *TypedCache[T]) sweepSampledExpired(now int64) {
 			if ok {
 				stripe := c.getStripe(keyStr)
 				stripe.Lock()
+				evicted := false
 				if v2, ok2 := c.data.Load(k); ok2 {
 					if item2, ok3 := v2.(Item[T]); ok3 && item2.Expiration > 0 && item2.Expiration <= now {
 						if _, loaded := c.data.LoadAndDelete(k); loaded {
 							c.size.Add(-1)
 							c.metrics.Evictions.Inc()
-							c.removeKeyTags(keyStr)
+							evicted = true
 						}
 					}
 				}
 				stripe.Unlock()
+				if evicted {
+					c.removeKeyTags(keyStr)
+				}
 			}
 		}
 		return true

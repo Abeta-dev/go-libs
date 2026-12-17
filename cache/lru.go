@@ -70,8 +70,8 @@ func (c *lruBackend[T]) Get(key string) (T, bool) {
 
 // Set stores an item in the cache, evicting the least recently used item if capacity is reached.
 func (c *lruBackend[T]) Set(key string, value T, ttl ...time.Duration) {
+	var evictedKey string
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	var exp int64
 	if len(ttl) > 0 && ttl[0] > 0 {
@@ -82,11 +82,12 @@ func (c *lruBackend[T]) Set(key string, value T, ttl ...time.Duration) {
 		node.value = value
 		node.expiration = exp
 		c.moveToFront(node)
+		c.mu.Unlock()
 		return
 	}
 
 	if len(c.items) >= c.capacity {
-		c.evictOldest()
+		evictedKey = c.evictOldest()
 	}
 
 	newNode := &lruNode[T]{
@@ -96,6 +97,11 @@ func (c *lruBackend[T]) Set(key string, value T, ttl ...time.Duration) {
 	}
 	c.addToFront(newNode)
 	c.items[key] = newNode
+	c.mu.Unlock()
+
+	if evictedKey != "" && c.onEvict != nil {
+		c.onEvict(evictedKey)
+	}
 }
 
 // GetOrFetch retrieves an item or executes fetchFn under singleflight stampede protection.
@@ -176,15 +182,13 @@ func (c *lruBackend[T]) moveToFront(node *lruNode[T]) {
 	c.addToFront(node)
 }
 
-func (c *lruBackend[T]) evictOldest() {
+func (c *lruBackend[T]) evictOldest() string {
 	if c.tail == nil {
-		return
+		return ""
 	}
 	oldest := c.tail
 	c.removeNode(oldest)
 	delete(c.items, oldest.key)
 	c.metrics.Evictions.Inc()
-	if c.onEvict != nil {
-		c.onEvict(oldest.key)
-	}
+	return oldest.key
 }

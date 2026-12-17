@@ -103,6 +103,7 @@ type MetricsTracker struct {
 	durationBuckets [len(defaultDurationBuckets) + 1]atomic.Uint64
 	durationSumNs   atomic.Int64
 	statusCounts    sync.Map // map[int]*atomic.Uint64
+	routeMu         sync.Mutex
 	routeCounts     sync.Map // map[string]*atomic.Uint64
 	routeKeysCount  atomic.Int64
 }
@@ -173,10 +174,17 @@ func quantileFromCounts(counts [len(defaultDurationBuckets) + 1]uint64, q float6
 	return defaultDurationBuckets[len(defaultDurationBuckets)-1]
 }
 
+func sampleUint64(s metrics.Sample) uint64 {
+	if s.Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return s.Value.Uint64()
+}
+
 func readHeapAllocBytes() uint64 {
 	samples := [1]metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	metrics.Read(samples[:])
-	return samples[0].Value.Uint64()
+	return sampleUint64(samples[0])
 }
 
 // Quantile estimates the q-th latency quantile in seconds using Prometheus-style
@@ -265,13 +273,16 @@ func (t *MetricsTracker) recordRoute(r *http.Request) {
 		existing.(*atomic.Uint64).Add(1)
 		return
 	}
+	t.routeMu.Lock()
+	key := route
 	if t.routeKeysCount.Load() >= maxTrackedRoutes {
-		route = overflowRouteLabel
+		key = overflowRouteLabel
 	}
-	counterAny, loaded := t.routeCounts.LoadOrStore(route, &atomic.Uint64{})
-	if !loaded && route != overflowRouteLabel {
+	counterAny, loaded := t.routeCounts.LoadOrStore(key, &atomic.Uint64{})
+	if !loaded && key != overflowRouteLabel {
 		t.routeKeysCount.Add(1)
 	}
+	t.routeMu.Unlock()
 	counterAny.(*atomic.Uint64).Add(1)
 }
 
@@ -309,11 +320,17 @@ func REDMetrics(tracker ...*MetricsTracker) Middleware {
 			t.ActiveRequests.Add(1)
 
 			sw := &statusResponseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+			panicked := true
 			defer func() {
-				t.FinishRequest(r, sw.statusCode, time.Since(start))
+				status := sw.statusCode
+				if panicked && !sw.headerWritten {
+					status = http.StatusInternalServerError
+				}
+				t.FinishRequest(r, status, time.Since(start))
 			}()
 
 			next.ServeHTTP(sw, r)
+			panicked = false
 		})
 	}
 }
@@ -332,8 +349,17 @@ func MetricsEndpoint(tracker ...*MetricsTracker) http.HandlerFunc {
 func (t *MetricsTracker) WriteMetricsResponse(w http.ResponseWriter, r *http.Request) {
 	uptime := int64(time.Since(processStartTime).Seconds())
 	svc := t.resolvedServiceName()
+	isHead := r != nil && r.Method == http.MethodHead
+	isJSON := r != nil && (strings.Contains(r.Header.Get("Accept"), "application/json") ||
+		(r.URL != nil && r.URL.Query().Get("format") == "json"))
 
-	if strings.Contains(r.Header.Get("Accept"), "application/json") || r.URL.Query().Get("format") == "json" {
+	w.Header().Set("Cache-Control", "no-store")
+	if isJSON {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		if isHead {
+			return
+		}
 		payload := map[string]any{
 			"service":               svc,
 			"uptime_seconds":        uptime,
@@ -349,14 +375,15 @@ func (t *MetricsTracker) WriteMetricsResponse(w http.ResponseWriter, r *http.Req
 			payload["go_goroutines"] = runtime.NumGoroutine()
 			payload["go_memstats_alloc_bytes"] = readHeapAllocBytes()
 		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(payload)
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
+	if isHead {
+		return
+	}
 	_, _ = w.Write([]byte(t.formatPrometheusMetrics(svc, uptime)))
 }
 

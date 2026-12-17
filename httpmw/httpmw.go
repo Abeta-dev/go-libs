@@ -129,7 +129,8 @@ func WithLoopbackOnlyStatus(code int) LoopbackOnlyOption {
 }
 
 // WithLoopbackOnlyAllowForwarded permits requests carrying proxy forwarding headers
-// (X-Forwarded-For, X-Real-IP, Forwarded) when r.RemoteAddr is loopback.
+// (X-Forwarded-For, X-Real-IP, Forwarded, X-Forwarded-Host, X-Forwarded-Proto)
+// when r.RemoteAddr is loopback.
 // Defaults to false (rejecting proxied traffic to prevent reverse-proxy bypass).
 func WithLoopbackOnlyAllowForwarded(allow bool) LoopbackOnlyOption {
 	return func(c *loopbackOnlyConfig) {
@@ -175,15 +176,38 @@ func LoopbackOnly(opts ...LoopbackOnlyOption) Middleware {
 	}
 }
 
+var proxyForwardedHeaders = [...]string{
+	"X-Forwarded-For",
+	"X-Real-IP",
+	"Forwarded",
+	"X-Forwarded-Host",
+	"X-Forwarded-Proto",
+}
+
 func hasProxyForwardedHeader(r *http.Request) bool {
-	return strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" ||
-		strings.TrimSpace(r.Header.Get("X-Real-IP")) != "" ||
-		strings.TrimSpace(r.Header.Get("Forwarded")) != ""
+	for _, name := range proxyForwardedHeaders {
+		for _, v := range r.Header.Values(name) {
+			if strings.TrimSpace(v) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CORS enforces Cross-Origin Resource Sharing using DefaultCORSConfig for allowedOrigins.
+// When allowedOrigins contains "*", AllowCredentials is automatically disabled
+// (matching ginmw.CORS) so uncredentialed wildcard access works safely without
+// reflecting arbitrary origins with credentials.
 func CORS(allowedOrigins ...string) Middleware {
-	return httputil.CORS(httputil.DefaultCORSConfig(allowedOrigins...))
+	cfg := httputil.DefaultCORSConfig(allowedOrigins...)
+	for _, o := range allowedOrigins {
+		if strings.TrimSpace(o) == "*" {
+			cfg.AllowCredentials = false
+			break
+		}
+	}
+	return httputil.CORS(cfg)
 }
 
 // CORSWithConfig enforces Cross-Origin Resource Sharing using an explicit CORSConfig.

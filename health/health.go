@@ -25,12 +25,13 @@ package health
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"net/http"
 	"runtime"
 	"runtime/metrics"
-	"sync"
 	"time"
 )
 
@@ -212,7 +213,31 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func invokeChecker(ctx context.Context, fn Checker) (err error) {
+	if fn == nil {
+		return errors.New("health: nil checker")
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("health: checker panicked: %v", rec)
+		}
+	}()
+	return fn(ctx)
+}
+
+func (s *Service) failResult(err error) CheckResult {
+	msg := err.Error()
+	if s.redactErrors {
+		msg = ""
+	}
+	return CheckResult{Status: "fail", Message: msg}
+}
+
 func (s *Service) runCheckers(ctx context.Context) (map[string]CheckResult, bool) {
+	if len(s.checkers) == 0 {
+		return map[string]CheckResult{}, true
+	}
+
 	type checkOutput struct {
 		name string
 		res  CheckResult
@@ -220,33 +245,33 @@ func (s *Service) runCheckers(ctx context.Context) (map[string]CheckResult, bool
 	}
 
 	resultsChan := make(chan checkOutput, len(s.checkers))
-	var wg sync.WaitGroup
-
 	for name, fn := range s.checkers {
-		wg.Add(1)
 		go func(checkName string, checkFn Checker) {
-			defer wg.Done()
-			if err := checkFn(ctx); err != nil {
-				msg := err.Error()
-				if s.redactErrors {
-					msg = ""
-				}
-				resultsChan <- checkOutput{name: checkName, res: CheckResult{Status: "fail", Message: msg}, pass: false}
+			if err := invokeChecker(ctx, checkFn); err != nil {
+				resultsChan <- checkOutput{name: checkName, res: s.failResult(err), pass: false}
 				return
 			}
 			resultsChan <- checkOutput{name: checkName, res: CheckResult{Status: "pass"}, pass: true}
 		}(name, fn)
 	}
 
-	wg.Wait()
-	close(resultsChan)
-
 	checks := make(map[string]CheckResult, len(s.checkers))
 	allPass := true
-	for out := range resultsChan {
-		checks[out.name] = out.res
-		if !out.pass {
-			allPass = false
+	for range len(s.checkers) {
+		select {
+		case out := <-resultsChan:
+			checks[out.name] = out.res
+			if !out.pass {
+				allPass = false
+			}
+		case <-ctx.Done():
+			for name := range s.checkers {
+				if _, done := checks[name]; !done {
+					checks[name] = s.failResult(ctx.Err())
+					allPass = false
+				}
+			}
+			return checks, allPass
 		}
 	}
 	return checks, allPass
@@ -287,6 +312,13 @@ func ReadinessHandler(w http.ResponseWriter, r *http.Request) {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+func sampleUint64(s metrics.Sample) uint64 {
+	if s.Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return s.Value.Uint64()
+}
+
 func getRuntimeInfo() *RuntimeInfo {
 	samples := [3]metrics.Sample{
 		{Name: "/memory/classes/heap/objects:bytes"},
@@ -294,15 +326,15 @@ func getRuntimeInfo() *RuntimeInfo {
 		{Name: "/gc/cycles/total:gc-cycles"},
 	}
 	metrics.Read(samples[:])
-	gcTotal := samples[2].Value.Uint64()
+	gcTotal := sampleUint64(samples[2])
 	// #nosec G115 -- clamped to math.MaxUint32 before conversion.
 	gcRuns := uint32(min(gcTotal, math.MaxUint32))
 	return &RuntimeInfo{
 		GoVersion:  runtime.Version(),
 		Goroutines: runtime.NumGoroutine(),
 		NumCPU:     runtime.NumCPU(),
-		AllocMB:    samples[0].Value.Uint64() / 1024 / 1024,
-		SysMB:      samples[1].Value.Uint64() / 1024 / 1024,
+		AllocMB:    sampleUint64(samples[0]) / 1024 / 1024,
+		SysMB:      sampleUint64(samples[1]) / 1024 / 1024,
 		GCRuns:     gcRuns,
 	}
 }

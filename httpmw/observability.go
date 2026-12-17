@@ -27,6 +27,10 @@ type statusResponseWriter struct {
 }
 
 func (w *statusResponseWriter) WriteHeader(code int) {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !w.headerWritten {
 		w.statusCode = code
 		w.headerWritten = true

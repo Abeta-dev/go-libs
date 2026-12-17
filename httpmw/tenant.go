@@ -16,6 +16,7 @@ import (
 const (
 	DefaultTenantHeader = "x-tenant-id"
 	DefaultTenantQuery  = "tenant_id"
+	maxTenantIDLength   = 128
 )
 
 type tenantConfig struct {
@@ -109,19 +110,36 @@ func TenantIDFromContext(ctx context.Context) string {
 }
 
 // CheckDuplicateTenantSources returns an error message if r carries more than one
-// tenant header or more than one tenant query parameter.
+// tenant header, more than one tenant query parameter, or conflicting header and
+// query tenant values.
 func CheckDuplicateTenantSources(r *http.Request, headerName, queryParam string) string {
-	if len(r.Header.Values(headerName)) > 1 {
+	headerVals := r.Header.Values(headerName)
+	if len(headerVals) > 1 {
 		return "multiple tenant headers are not allowed"
 	}
-	if r.URL != nil && len(r.URL.Query()[queryParam]) > 1 {
-		return "multiple tenant query parameters are not allowed"
+	var queryVals []string
+	if r.URL != nil && r.URL.RawQuery != "" {
+		queryVals = r.URL.Query()[queryParam]
+		if len(queryVals) > 1 {
+			return "multiple tenant query parameters are not allowed"
+		}
+	}
+	if len(headerVals) == 1 && len(queryVals) == 1 {
+		h := strings.TrimSpace(headerVals[0])
+		q := strings.TrimSpace(queryVals[0])
+		if h != "" && q != "" && h != q {
+			return "conflicting tenant header and query parameter"
+		}
 	}
 	return ""
 }
 
-// IsValidTenantID reports whether id contains no control or whitespace characters.
+// IsValidTenantID reports whether id is non-empty, at most 128 bytes, and
+// contains no control or whitespace characters.
 func IsValidTenantID(id string) bool {
+	if id == "" || len(id) > maxTenantIDLength {
+		return false
+	}
 	for _, r := range id {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
 			return false
@@ -163,6 +181,9 @@ func VerifyTenantMembership(
 		return "", true
 	}
 
+	if checker == nil {
+		return "missing tenant membership verifier", false
+	}
 	userID := principal.UserID
 	if userID == "" {
 		userID = principal.Subject
@@ -249,7 +270,7 @@ func resolveHTTPVerifier(
 func resolveHTTPTenant(r *http.Request, headerName, queryParam string, preferRequested bool) string {
 	headerVal := strings.TrimSpace(r.Header.Get(headerName))
 	var queryVal string
-	if r.URL != nil {
+	if r.URL != nil && r.URL.RawQuery != "" {
 		queryVal = strings.TrimSpace(r.URL.Query().Get(queryParam))
 	}
 	if preferRequested {

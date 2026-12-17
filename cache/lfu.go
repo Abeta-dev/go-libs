@@ -120,8 +120,8 @@ func (c *lfuBackend[T]) Get(key string) (T, bool) {
 
 // Set inserts or updates an item in the cache, evicting the least frequently used item if capacity is reached.
 func (c *lfuBackend[T]) Set(key string, value T, ttl ...time.Duration) {
+	var evictedKey string
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	var exp int64
 	if len(ttl) > 0 && ttl[0] > 0 {
@@ -132,11 +132,12 @@ func (c *lfuBackend[T]) Set(key string, value T, ttl ...time.Duration) {
 		node.value = value
 		node.expiration = exp
 		c.incrementFreq(node)
+		c.mu.Unlock()
 		return
 	}
 
 	if len(c.items) >= c.capacity {
-		c.evictMinFreq()
+		evictedKey = c.evictMinFreq()
 	}
 
 	newNode := &lfuNode[T]{
@@ -148,6 +149,11 @@ func (c *lfuBackend[T]) Set(key string, value T, ttl ...time.Duration) {
 	c.items[key] = newNode
 	c.getBucket(1).pushFront(newNode)
 	c.minFreq = 1
+	c.mu.Unlock()
+
+	if evictedKey != "" && c.onEvict != nil {
+		c.onEvict(evictedKey)
+	}
 }
 
 // GetOrFetch retrieves an item or executes fetchFn under singleflight stampede protection.
@@ -221,8 +227,11 @@ func (c *lfuBackend[T]) incrementFreq(node *lfuNode[T]) {
 	oldBucket := c.freqBuckets[node.freq]
 	if oldBucket != nil {
 		oldBucket.remove(node)
-		if node.freq == c.minFreq && oldBucket.len == 0 {
-			c.minFreq++
+		if oldBucket.len == 0 {
+			delete(c.freqBuckets, node.freq)
+			if node.freq == c.minFreq {
+				c.minFreq++
+			}
 		}
 	}
 	node.freq++
@@ -233,23 +242,23 @@ func (c *lfuBackend[T]) removeNode(node *lfuNode[T]) {
 	bucket := c.freqBuckets[node.freq]
 	if bucket != nil {
 		bucket.remove(node)
-		if node.freq == c.minFreq && bucket.len == 0 {
-			c.minFreq++
+		if bucket.len == 0 {
+			delete(c.freqBuckets, node.freq)
 		}
 	}
 }
 
-func (c *lfuBackend[T]) evictMinFreq() {
+func (c *lfuBackend[T]) evictMinFreq() string {
+	c.reconcileMinFreqLocked()
 	bucket := c.freqBuckets[c.minFreq]
 	if bucket == nil || bucket.len == 0 {
-		return
+		return ""
 	}
 	victim := bucket.popTail()
-	if victim != nil {
-		delete(c.items, victim.key)
-		c.metrics.Evictions.Inc()
-		if c.onEvict != nil {
-			c.onEvict(victim.key)
-		}
+	if bucket.len == 0 {
+		delete(c.freqBuckets, c.minFreq)
 	}
+	delete(c.items, victim.key)
+	c.metrics.Evictions.Inc()
+	return victim.key
 }

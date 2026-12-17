@@ -68,7 +68,9 @@ func WithTenantQuery(param string) TenantOption {
 func WithBypassRoles(roles ...string) TenantOption {
 	return func(o *tenantOptions) {
 		for _, r := range roles {
-			o.bypassRoles[strings.ToUpper(strings.TrimSpace(r))] = true
+			if normalized := strings.ToUpper(strings.TrimSpace(r)); normalized != "" {
+				o.bypassRoles[normalized] = true
+			}
 		}
 	}
 }
@@ -225,7 +227,7 @@ func ExtractTenantID(c *gin.Context, contextKey, headerName, queryParam string) 
 		}
 	}
 
-	if claims := GetClaims(c); claims != nil && claims.TenantID.String() != "00000000-0000-0000-0000-000000000000" && claims.TenantID.String() != "" {
+	if claims := GetClaims(c); claims != nil && claims.TenantID != uuid.Nil {
 		return claims.TenantID.String()
 	}
 

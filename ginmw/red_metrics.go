@@ -70,11 +70,17 @@ func REDMetrics(tracker ...*MetricsTracker) gin.HandlerFunc {
 		t.RequestsTotal.Add(1)
 		t.ActiveRequests.Add(1)
 
+		panicked := true
 		defer func() {
-			t.FinishRequest(c.Request, c.Writer.Status(), time.Since(start))
+			status := c.Writer.Status()
+			if panicked && !c.Writer.Written() {
+				status = http.StatusInternalServerError
+			}
+			t.FinishRequest(c.Request, status, time.Since(start))
 		}()
 
 		c.Next()
+		panicked = false
 	}
 }
 

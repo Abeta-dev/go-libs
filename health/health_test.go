@@ -163,4 +163,54 @@ func TestService_BuildInfoMetadataTimeoutRedactErrorsAndHead(t *testing.T) {
 		assert.Equal(t, http.StatusOK, recReady.Code)
 		assert.Equal(t, 0, recReady.Body.Len())
 	})
+
+	t.Run("nil_and_panicking_checkers_do_not_crash_process", func(t *testing.T) {
+		svc := health.New(
+			health.WithChecker("nil_chk", nil),
+			health.WithChecker("panic_chk", func(_ context.Context) error {
+				panic("unexpected driver panic")
+			}),
+			health.WithChecker("ok_chk", func(_ context.Context) error { return nil }),
+		)
+		rec := httptest.NewRecorder()
+		svc.Handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+
+		var resp health.Response
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+		assert.Equal(t, "degraded", resp.Status)
+		assert.Equal(t, "fail", resp.Checks["nil_chk"].Status)
+		assert.Equal(t, "fail", resp.Checks["panic_chk"].Status)
+		assert.Contains(t, resp.Checks["panic_chk"].Message, "panicked")
+		assert.Equal(t, "pass", resp.Checks["ok_chk"].Status)
+	})
+
+	t.Run("hung_checker_ignoring_context_respects_timeout_and_redacts", func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+
+		svc := health.New(
+			health.WithTimeout(25*time.Millisecond),
+			health.WithRedactErrors(true),
+			health.WithChecker("hung", func(_ context.Context) error {
+				<-release
+				return nil
+			}),
+			health.WithChecker("fast", func(_ context.Context) error { return nil }),
+		)
+
+		start := time.Now()
+		rec := httptest.NewRecorder()
+		svc.Handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		elapsed := time.Since(start)
+
+		assert.Less(t, elapsed, time.Second, "Handler must not block indefinitely on hung checker")
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+
+		var resp health.Response
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+		assert.Equal(t, "fail", resp.Checks["hung"].Status)
+		assert.Empty(t, resp.Checks["hung"].Message)
+		assert.Equal(t, "pass", resp.Checks["fast"].Status)
+	})
 }

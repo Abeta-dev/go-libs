@@ -206,5 +206,23 @@ func TestNew_FrameOptionsCOOPHSTSOnlyOverHTTPSAndDisableXSS(t *testing.T) {
 		recNil := httptest.NewRecorder()
 		h.ServeHTTP(recNil, nil)
 		assert.Empty(t, recNil.Header().Get("Strict-Transport-Security"))
+
+		// Multi-header X-Forwarded-Proto with empty leading header still detects https
+		reqMulti := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqMulti.Header.Add("X-Forwarded-Proto", "   ")
+		reqMulti.Header.Add("X-Forwarded-Proto", "https")
+		recMulti := httptest.NewRecorder()
+		h.ServeHTTP(recMulti, reqMulti)
+		assert.Contains(t, recMulti.Header().Get("Strict-Transport-Security"), "max-age=63072000")
+
+		// Negative HSTSMaxAge falls back to default & whitespace CacheControl omits header
+		mwNeg := securityheaders.New(
+			securityheaders.WithHSTSMaxAge(-5),
+			securityheaders.WithCacheControl("   "),
+		)
+		recNeg := roundTrip(mwNeg)
+		assert.Contains(t, recNeg.Header().Get("Strict-Transport-Security"), "max-age=63072000")
+		assert.Empty(t, recNeg.Header().Get("Cache-Control"))
+		assert.Empty(t, recNeg.Header().Get("Pragma"))
 	})
 }

@@ -206,5 +206,26 @@ func TestRequireTenant_MembershipVerificationAndSwitchedTenants(t *testing.T) {
 		r.ServeHTTP(wCtrl, reqCtrl)
 		assert.Equal(t, http.StatusBadRequest, wCtrl.Code)
 		assert.Contains(t, wCtrl.Body.String(), "INVALID_TENANT")
+
+		// Conflicting header and query parameter -> 400
+		reqConflict := httptest.NewRequest(http.MethodGet, "/res?tenant_id=t-query", nil)
+		reqConflict.Header.Set("x-tenant-id", "t-header")
+		wConflict := httptest.NewRecorder()
+		r.ServeHTTP(wConflict, reqConflict)
+		assert.Equal(t, http.StatusBadRequest, wConflict.Code)
+		assert.Contains(t, wConflict.Body.String(), "INVALID_TENANT")
+
+		// Blank bypass role must NOT allow empty-role principals to bypass tenant enforcement
+		rBlank := gin.New()
+		rBlank.Use(ginmw.RequireTenant(
+			ginmw.WithBypassRoles("", "  "),
+			ginmw.WithPrincipalExtractor(func(_ *gin.Context) tenantguard.Principal {
+				return tenantguard.Principal{UserID: "u1", Roles: []string{""}}
+			}),
+		))
+		rBlank.GET("/res", func(c *gin.Context) { c.Status(http.StatusOK) })
+		wBlank := httptest.NewRecorder()
+		rBlank.ServeHTTP(wBlank, httptest.NewRequest(http.MethodGet, "/res", nil))
+		assert.Equal(t, http.StatusBadRequest, wBlank.Code)
 	})
 }

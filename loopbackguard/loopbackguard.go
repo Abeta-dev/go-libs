@@ -48,7 +48,7 @@ func ValidateLoopbackAddr(addr string) error {
 		if err != nil {
 			// Accept bare IPv6 loopback literal "::1" without brackets/port.
 			if ip, parseErr := netip.ParseAddr(trimmed); parseErr == nil {
-				if ip.IsLoopback() {
+				if ip.Unmap().IsLoopback() {
 					return nil
 				}
 				return fmt.Errorf("%w: %s", ErrNonLoopbackAddress, trimmed)
@@ -69,7 +69,7 @@ func ValidateLoopbackAddr(addr string) error {
 		return nil
 	}
 	ip, err := netip.ParseAddr(host)
-	if err != nil || !ip.IsLoopback() {
+	if err != nil || !ip.Unmap().IsLoopback() {
 		return fmt.Errorf("%w: %s", ErrNonLoopbackAddress, host)
 	}
 	return nil
@@ -345,8 +345,9 @@ func writeForbidden(w http.ResponseWriter, code, msg string) {
 	_, _ = w.Write([]byte(`{"error":"` + msg + `","code":"` + code + `"}`))
 }
 
-// IsLoopbackRemoteAddr reports whether remoteAddr (either "ip:port" or a bare IP
-// literal such as "127.0.0.1" or "::1") parses to a loopback IP address.
+// IsLoopbackRemoteAddr reports whether remoteAddr (either "ip:port", bracketed
+// "[ip]", or a bare IP literal such as "127.0.0.1", "::1", or IPv4-mapped IPv6
+// "::ffff:127.0.0.1") parses to a loopback IP address.
 func IsLoopbackRemoteAddr(remoteAddr string) bool {
 	return isLoopbackPeer(remoteAddr)
 }
@@ -355,9 +356,11 @@ func isLoopbackPeer(remoteAddr string) bool {
 	host := strings.TrimSpace(remoteAddr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback()
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 func extractHostname(hostHeader string) (string, bool) {
@@ -391,7 +394,7 @@ func (g *Guard) isAllowedHost(hostHeader string) bool {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback()
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 func (g *Guard) isAllowedOrigin(r *http.Request) bool {

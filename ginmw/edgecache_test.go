@@ -3,6 +3,7 @@
 package ginmw_test
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -109,5 +110,91 @@ func TestEdgeCacheWithConfig(t *testing.T) {
 	r.ServeHTTP(recBlank, httptest.NewRequest(http.MethodGet, "/blank-vary", nil))
 	if got := recBlank.Header().Get("Vary"); got != "" {
 		t.Fatalf("expected empty Vary for blank entries, got %q", got)
+	}
+}
+
+func TestEdgeCache_SafetyGuardsAndWriterPaths(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.GET("/err500", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.JSON(http.StatusInternalServerError, gin.H{"err": "boom"})
+	})
+	r.GET("/cookie", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.SetCookie("sid", "secret", 3600, "/", "", true, true)
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+	r.POST("/mutate", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.String(http.StatusOK, "created")
+	})
+	r.GET("/status-only", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.Status(http.StatusNotModified)
+	})
+	r.GET("/write-now", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+		c.Writer.WriteHeaderNow()
+	})
+	r.GET("/write-string", ginmw.EdgeCache(60), func(c *gin.Context) {
+		_, _ = c.Writer.WriteString("hello")
+		_, _ = c.Writer.WriteString(" world")
+	})
+	r.GET("/noop", ginmw.EdgeCache(math.MaxInt), func(_ *gin.Context) {})
+
+	// 500 error clamped to no-store
+	rec500 := httptest.NewRecorder()
+	r.ServeHTTP(rec500, httptest.NewRequest(http.MethodGet, "/err500", nil))
+	if got := rec500.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("500 Cache-Control = %q, want no-store", got)
+	}
+
+	// Set-Cookie clamped to no-store
+	recCookie := httptest.NewRecorder()
+	r.ServeHTTP(recCookie, httptest.NewRequest(http.MethodGet, "/cookie", nil))
+	if got := recCookie.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Set-Cookie Cache-Control = %q, want no-store", got)
+	}
+
+	// Authorization request clamped to no-store
+	reqAuth := httptest.NewRequest(http.MethodGet, "/write-string", nil)
+	reqAuth.Header.Set("Authorization", "Bearer tok")
+	recAuth := httptest.NewRecorder()
+	r.ServeHTTP(recAuth, reqAuth)
+	if got := recAuth.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Authorization Cache-Control = %q, want no-store", got)
+	}
+
+	// POST request clamped to no-store
+	recPost := httptest.NewRecorder()
+	r.ServeHTTP(recPost, httptest.NewRequest(http.MethodPost, "/mutate", nil))
+	if got := recPost.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("POST Cache-Control = %q, want no-store", got)
+	}
+
+	// 304 Not Modified remains cacheable
+	rec304 := httptest.NewRecorder()
+	r.ServeHTTP(rec304, httptest.NewRequest(http.MethodGet, "/status-only", nil))
+	if got := rec304.Header().Get("Cache-Control"); got != "public, s-maxage=60, stale-while-revalidate=120" {
+		t.Fatalf("304 Cache-Control = %q", got)
+	}
+
+	// WriteHeaderNow path
+	recNow := httptest.NewRecorder()
+	r.ServeHTTP(recNow, httptest.NewRequest(http.MethodGet, "/write-now", nil))
+	if got := recNow.Header().Get("Cache-Control"); got != "public, s-maxage=60, stale-while-revalidate=120" {
+		t.Fatalf("WriteHeaderNow Cache-Control = %q", got)
+	}
+
+	// WriteString path (without Authorization)
+	recStr := httptest.NewRecorder()
+	r.ServeHTTP(recStr, httptest.NewRequest(http.MethodGet, "/write-string", nil))
+	if got := recStr.Header().Get("Cache-Control"); got != "public, s-maxage=60, stale-while-revalidate=120" {
+		t.Fatalf("WriteString Cache-Control = %q", got)
+	}
+
+	// math.MaxInt overflow clamped safely & empty handler post-Next path
+	recMax := httptest.NewRecorder()
+	r.ServeHTTP(recMax, httptest.NewRequest(http.MethodGet, "/noop", nil))
+	if got := recMax.Header().Get("Cache-Control"); got == "" || got == "no-store" {
+		t.Fatalf("MaxInt Cache-Control unexpected: %q", got)
 	}
 }

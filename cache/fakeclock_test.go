@@ -172,3 +172,43 @@ func TestTypedCache_BackgroundEvictionSweeper_AllPolicies(t *testing.T) {
 		})
 	}
 }
+
+func TestLFU_StaleMinFreqAfterExpiryStillEnforcesCapacity(t *testing.T) {
+	t.Parallel()
+
+	fc := clock.NewFake()
+	c := cache.NewTypedCache[string](
+		cache.WithCapacity[string](2),
+		cache.WithEvictionPolicy[string](cache.EvictionLFU),
+		cache.WithClock[string](fc),
+	)
+	defer c.Close()
+
+	c.Set("short", "v1", time.Second)
+	c.Set("hot", "v2")
+	for range 5 {
+		_, _ = c.Get("hot")
+	}
+
+	// Expire "short" via Get -> removes freq=1 bucket while "hot" is at freq=6.
+	fc.Add(2 * time.Second)
+	if _, ok := c.Get("short"); ok {
+		t.Fatal("expected short to be expired")
+	}
+
+	c.Set("warm", "v3")
+	for range 3 {
+		_, _ = c.Get("warm")
+	}
+	// Now capacity is full ({hot:6, warm:4}). Adding "new" must evict "warm" and preserve capacity 2.
+	c.Set("new", "v4")
+	if c.Len() != 2 {
+		t.Fatalf("expected Len()==2 after LFU eviction, got %d", c.Len())
+	}
+	if _, ok := c.Get("warm"); ok {
+		t.Fatal("expected warm (freq=4) to be evicted in favor of hot (freq=6)")
+	}
+	if v, ok := c.Get("hot"); !ok || v != "v2" {
+		t.Fatalf("expected hot to remain, got %q (ok=%v)", v, ok)
+	}
+}

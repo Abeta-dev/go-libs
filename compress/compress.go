@@ -264,9 +264,13 @@ func Middleware(cfg ...Config) func(http.Handler) http.Handler {
 				gzipPool:       gzipPool,
 				brotliPool:     brotliPool,
 			}
-			defer cw.finish()
+			panicked := true
+			defer func() {
+				cw.finish(panicked)
+			}()
 
 			next.ServeHTTP(cw, r)
+			panicked = false
 		})
 	}
 }
@@ -384,6 +388,10 @@ type compressResponseWriter struct {
 }
 
 func (cw *compressResponseWriter) WriteHeader(code int) {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		cw.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !cw.headerWritten {
 		cw.statusCode = code
 		cw.headerWritten = true
@@ -489,7 +497,14 @@ func (cw *compressResponseWriter) releaseWriter() {
 	cw.gzipPool.Put(cw.zw)
 }
 
-func (cw *compressResponseWriter) finish() {
+func (cw *compressResponseWriter) finish(aborted bool) {
+	if aborted {
+		if cw.zw != nil {
+			cw.releaseWriter()
+			cw.zw = nil
+		}
+		return
+	}
 	if !cw.decided {
 		_ = cw.start()
 	}

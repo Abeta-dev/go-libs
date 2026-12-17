@@ -195,3 +195,18 @@ func TestCache_InternalBranches(t *testing.T) {
 		t.Fatal("expected context cancel error during LRU GetOrFetch")
 	}
 }
+
+func TestLFU_FreqBucketsNoMemoryLeak(t *testing.T) {
+	b := newLFUBackend[int](2, Metrics{}, nil)
+	b.Set("hot", 1)
+	for range 200 {
+		_, _ = b.Get("hot")
+	}
+	if got := len(b.freqBuckets); got != 1 {
+		t.Fatalf("expected exactly 1 active freqBucket after 200 hits, leaked %d buckets", got)
+	}
+	b.Delete("hot")
+	if got := len(b.freqBuckets); got != 0 {
+		t.Fatalf("expected 0 freqBuckets after Delete, got %d", got)
+	}
+}
