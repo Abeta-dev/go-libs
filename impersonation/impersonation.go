@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -26,6 +27,10 @@ const (
 	HeaderActive = "X-Impersonation-Active"
 	// HeaderMode is the response header reporting the effective impersonation mode.
 	HeaderMode = "X-Impersonation-Mode"
+	// ErrorCodeBlocked is the structured error code returned when a policy denies an impersonated request.
+	ErrorCodeBlocked = "IMPERSONATION_BLOCKED"
+	// ErrorCodeExpired is the structured error code returned when an impersonation session has expired.
+	ErrorCodeExpired = "IMPERSONATION_EXPIRED"
 )
 
 var (
@@ -107,6 +112,48 @@ func DefaultPolicy() Policy {
 		},
 		AllowedReadMethods: []string{"GET", "HEAD", "OPTIONS"},
 	}
+}
+
+// ResolvePolicy returns a defensively cloned Policy where nil BlockedPathPrefixes
+// or AllowedReadMethods slices inherit DefaultPolicy() defaults. Pass an explicit
+// non-nil empty slice to opt out of default blocked prefixes.
+func ResolvePolicy(p Policy) Policy {
+	defaults := DefaultPolicy()
+	blocked := defaults.BlockedPathPrefixes
+	if p.BlockedPathPrefixes != nil {
+		blocked = slices.Clone(p.BlockedPathPrefixes)
+	}
+	readMethods := defaults.AllowedReadMethods
+	if p.AllowedReadMethods != nil {
+		readMethods = slices.Clone(p.AllowedReadMethods)
+	}
+	return Policy{
+		AllowFullMode:       p.AllowFullMode,
+		BlockedPathPrefixes: blocked,
+		AllowedReadMethods:  readMethods,
+	}
+}
+
+// ModeHeader returns the canonical X-Impersonation-Mode header value for mode
+// under allowFullMode, or "invalid" if mode is unrecognized.
+func ModeHeader(mode Mode, allowFullMode bool) string {
+	effective, err := EffectiveMode(mode, allowFullMode)
+	if err != nil {
+		return "invalid"
+	}
+	return string(effective)
+}
+
+// RequestRawPath extracts the raw, unnormalized path from u for traversal-safe
+// evaluation, preferring u.RawPath over u.Path and defaulting to "/" when u is nil.
+func RequestRawPath(u *url.URL) string {
+	if u == nil {
+		return "/"
+	}
+	if u.RawPath != "" {
+		return u.RawPath
+	}
+	return u.Path
 }
 
 // EffectiveMode resolves mode under allowFullMode. An empty mode defaults to
@@ -237,12 +284,26 @@ func hasDotDotSegment(p string) bool {
 }
 
 func hasResidualEncodedTraversal(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.Contains(lower, "%25") ||
-		strings.Contains(lower, "%2e") ||
-		strings.Contains(lower, "%2f") ||
-		strings.Contains(lower, "%5c") ||
-		strings.Contains(lower, "%00")
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		a := lowerASCII(s[i+1])
+		b := lowerASCII(s[i+2])
+		if (a == '2' && (b == '5' || b == 'e' || b == 'f')) ||
+			(a == '5' && b == 'c') ||
+			(a == '0' && b == '0') {
+			return true
+		}
+	}
+	return false
+}
+
+func lowerASCII(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
 }
 
 func isPathBlocked(normalizedPath string, prefixes []string) bool {

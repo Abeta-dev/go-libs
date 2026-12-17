@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — `go-libs` (`github.com/abeta-dev/go-libs`)
 
-`go-libs` is a single-module Go Bill of Materials (`v0.12.0`, `Go 1.26.0`, **55 focused packages**, **1126 exported AST symbols**, **100.0% statement coverage**, zero business domain logic).
+`go-libs` is a single-module Go Bill of Materials (`v0.12.0`, `Go 1.26.0`, **55 focused packages**, **1131 exported AST symbols**, **100.0% statement coverage**, zero business domain logic).
 
 ## Mandatory 6-Step Grounding Order
 
@@ -9,7 +9,7 @@ Before generating, modifying, or reviewing any file in this repository, read in 
 1. **`AGENTS.md`** — Domain subskills, 5 Module Code-Owner Agents, leaf-import boundaries, and verification gates.
 2. **`docs/ARCHITECTURE.md`** (and `docs/adr/`) — 4-tier dependency hierarchy and DAG layering rules.
 3. **`docs/FLOWS.md`** — Inbound HTTP/Gin/stdlib `httpmw` pipeline order (CORS, timeouts, tenantguard, SLI metrics), caching/singleflight, SSE relay/`Hub` & precompressed delivery, loopback CSRF, outbound SSRF `urlguard`, AEAD/HKDF field encryption (`cryptoutil`, `fieldcrypto`), HMAC auth, delta-sync, layered config (`configlayer`), safe Markdown (`markdownutil`), reverse proxy, outbound `httpclient` resilience, and DB/SQLite lifecycles.
-4. **`docs/CODEGRAPH.md`** (and narrowest matching `skills/<domain>/SKILL.md`) — AST dependency DAG, `1126` exported `file:line` symbol coordinates, and idiomatic domain patterns.
+4. **`docs/CODEGRAPH.md`** (and narrowest matching `skills/<domain>/SKILL.md`) — AST dependency DAG, `1131` exported `file:line` symbol coordinates, and idiomatic domain patterns.
 5. **`llms.txt`** — Complete 55-package catalog, exported API summary, and ecosystem references.
 6. **Target Source Files** — Read raw `.go` / `.yml` / `.md` files only to verify exact signatures, edge cases, and tests before editing.
 

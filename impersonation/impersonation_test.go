@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"testing"
 	"time"
 
@@ -67,6 +68,37 @@ func TestDefaultPolicy(t *testing.T) {
 	p2 := impersonation.DefaultPolicy()
 	if p2.BlockedPathPrefixes[0] != "/auth/password" {
 		t.Fatalf("DefaultPolicy returned shared slice: %v", p2.BlockedPathPrefixes)
+	}
+
+	resolved := impersonation.ResolvePolicy(impersonation.Policy{AllowFullMode: true})
+	if !resolved.AllowFullMode || len(resolved.BlockedPathPrefixes) != 4 || len(resolved.AllowedReadMethods) != 3 {
+		t.Fatalf("ResolvePolicy partial defaults mismatch: %+v", resolved)
+	}
+	customBlocked := []string{"/custom"}
+	customMethods := []string{"GET"}
+	resolvedCustom := impersonation.ResolvePolicy(impersonation.Policy{
+		BlockedPathPrefixes: customBlocked,
+		AllowedReadMethods:  customMethods,
+	})
+	customBlocked[0] = "/mutated"
+	if resolvedCustom.BlockedPathPrefixes[0] != "/custom" || len(resolvedCustom.AllowedReadMethods) != 1 {
+		t.Fatalf("ResolvePolicy clone mismatch: %+v", resolvedCustom)
+	}
+
+	if got := impersonation.ModeHeader(impersonation.ModeFull, true); got != "full" {
+		t.Fatalf("ModeHeader(full,true) = %q", got)
+	}
+	if got := impersonation.ModeHeader(impersonation.Mode("bogus"), true); got != "invalid" {
+		t.Fatalf("ModeHeader(bogus,true) = %q", got)
+	}
+	if got := impersonation.RequestRawPath(nil); got != "/" {
+		t.Fatalf("RequestRawPath(nil) = %q", got)
+	}
+	if got := impersonation.RequestRawPath(&url.URL{Path: "/a/b", RawPath: "/a/%2e%2e/b"}); got != "/a/%2e%2e/b" {
+		t.Fatalf("RequestRawPath(RawPath) = %q", got)
+	}
+	if got := impersonation.RequestRawPath(&url.URL{Path: "/a/b"}); got != "/a/b" {
+		t.Fatalf("RequestRawPath(Path) = %q", got)
 	}
 }
 
@@ -144,10 +176,13 @@ func TestNormalizePath(t *testing.T) {
 		"/api/..%2fauth/password",
 		"/api/%2e./auth/password",
 		"/api/%252e%252e/auth/password",
+		"/api/%252E%252E/auth/password",
 		"/api/%25252e%25252e/auth/password",
 		"/api/%252fauth/password",
+		"/api/%252Fauth/password",
 		"/api/%25252fauth/password",
 		"/api/%255cauth/password",
+		"/api/%255Cauth/password",
 		"/api/%25255cauth/password",
 		"/api/%2500/auth",
 		"/api/%252500/auth",

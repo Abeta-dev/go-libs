@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.12.0`) |
 | **Indexed Go Packages** | `55` (`42` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1126` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1131` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -43,7 +43,7 @@ This deterministic AST index maps every production package, internal/external de
 | `httpmw` | 2 | 0 | `bodylimit`, `compress`, `etag`, `httputil`, `impersonation`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | _stdlib only_ | 51 |
 | `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `idempotency` | 3 | 1 | `db` | `github.com/jackc/pgx/v5` | 43 |
-| `impersonation` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 19 |
+| `impersonation` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
 | `logger` | 1 | 2 | `clock` | _stdlib only_ | 45 |
 | `loopbackguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 26 |
@@ -243,11 +243,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `WithLockTTL` (`idempotency/memory.go:33`), `WithResponseTTL` (`idempotency/memory.go:41`), `WithMaxEntries` (`idempotency/memory.go:49`), `NewMemoryStore` (`idempotency/memory.go:56`), `*MemoryStore.Lock` (`idempotency/memory.go:67`), `*MemoryStore.Save` (`idempotency/memory.go:121`), `*MemoryStore.Unlock` (`idempotency/memory.go:149`), `*MemoryStore.Delete` (`idempotency/memory.go:166`), `*MemoryStore.Len` (`idempotency/memory.go:179`), `*MemoryStore.EvictExpired` (`idempotency/memory.go:187`), `WithHeaderName` (`idempotency/middleware.go:26`), `WithEnforceHeader` (`idempotency/middleware.go:36`), `WithIgnoredMethods` (`idempotency/middleware.go:43`), `WithStatusCodeMatcher` (`idempotency/middleware.go:53`), `*responseRecorder.WriteHeader` (`idempotency/middleware.go:67`), `*responseRecorder.Write` (`idempotency/middleware.go:72`), `Middleware` (`idempotency/middleware.go:78`), `WithPGLockTTL` (`idempotency/postgres.go:58`), `WithPGResponseTTL` (`idempotency/postgres.go:67`), `WithPGTableName` (`idempotency/postgres.go:76`), `NewPGStore` (`idempotency/postgres.go:83`), `*PGStore.Lock` (`idempotency/postgres.go:110`), `*PGStore.Save` (`idempotency/postgres.go:226`), `*PGStore.Unlock` (`idempotency/postgres.go:252`), `*PGStore.Delete` (`idempotency/postgres.go:267`)
 - **Constants / Vars**: `DefaultHeaderName` (`idempotency/middleware.go:12`), `DefaultTableName` (`idempotency/postgres.go:19`), `DefaultLockTTL` (`idempotency/postgres.go:21`), `DefaultResponseTTL` (`idempotency/postgres.go:23`), `IdempotencySchemaDDL` (`idempotency/postgres.go:27`), `ErrAlreadyInProgress` (`idempotency/store.go:12`), `StatusInProgress` (`idempotency/store.go:26`), `StatusCompleted` (`idempotency/store.go:27`)
 
-### `impersonation` (19 symbols)
+### `impersonation` (24 symbols)
 
-- **Types / Interfaces / Structs**: `Mode` (`impersonation/impersonation.go:16`), `Session` (`impersonation/impersonation.go:52`), `Policy` (`impersonation/impersonation.go:65`), `Decision` (`impersonation/impersonation.go:72`)
-- **Functions / Methods**: `WithSession` (`impersonation/impersonation.go:80`), `SessionFromContext` (`impersonation/impersonation.go:88`), `DefaultPolicy` (`impersonation/impersonation.go:99`), `EffectiveMode` (`impersonation/impersonation.go:115`), `NormalizePath` (`impersonation/impersonation.go:133`), `EvaluateRequest` (`impersonation/impersonation.go:162`)
-- **Constants / Vars**: `ModeReadOnly` (`impersonation/impersonation.go:20`), `ModeFull` (`impersonation/impersonation.go:23`), `HeaderActive` (`impersonation/impersonation.go:26`), `HeaderMode` (`impersonation/impersonation.go:28`), `ErrMutationBlocked` (`impersonation/impersonation.go:34`), `ErrPathBlocked` (`impersonation/impersonation.go:37`), `ErrSessionExpired` (`impersonation/impersonation.go:40`), `ErrInvalidMode` (`impersonation/impersonation.go:43`), `ErrPathTraversal` (`impersonation/impersonation.go:46`)
+- **Types / Interfaces / Structs**: `Mode` (`impersonation/impersonation.go:17`), `Session` (`impersonation/impersonation.go:57`), `Policy` (`impersonation/impersonation.go:70`), `Decision` (`impersonation/impersonation.go:77`)
+- **Functions / Methods**: `WithSession` (`impersonation/impersonation.go:85`), `SessionFromContext` (`impersonation/impersonation.go:93`), `DefaultPolicy` (`impersonation/impersonation.go:104`), `ResolvePolicy` (`impersonation/impersonation.go:120`), `ModeHeader` (`impersonation/impersonation.go:139`), `RequestRawPath` (`impersonation/impersonation.go:149`), `EffectiveMode` (`impersonation/impersonation.go:162`), `NormalizePath` (`impersonation/impersonation.go:180`), `EvaluateRequest` (`impersonation/impersonation.go:209`)
+- **Constants / Vars**: `ModeReadOnly` (`impersonation/impersonation.go:21`), `ModeFull` (`impersonation/impersonation.go:24`), `HeaderActive` (`impersonation/impersonation.go:27`), `HeaderMode` (`impersonation/impersonation.go:29`), `ErrorCodeBlocked` (`impersonation/impersonation.go:31`), `ErrorCodeExpired` (`impersonation/impersonation.go:33`), `ErrMutationBlocked` (`impersonation/impersonation.go:39`), `ErrPathBlocked` (`impersonation/impersonation.go:42`), `ErrSessionExpired` (`impersonation/impersonation.go:45`), `ErrInvalidMode` (`impersonation/impersonation.go:48`), `ErrPathTraversal` (`impersonation/impersonation.go:51`)
 
 ### `jwks` (7 symbols)
 

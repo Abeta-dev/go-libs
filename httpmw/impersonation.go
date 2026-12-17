@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/abeta-dev/go-libs/impersonation"
@@ -51,7 +50,7 @@ type impersonationErrorDetail struct {
 // IMPERSONATION_EXPIRED on ErrSessionExpired or HTTP 403 IMPERSONATION_BLOCKED
 // on any other denial).
 func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
-	policy := resolveImpersonationPolicy(cfg.Policy)
+	policy := impersonation.ResolvePolicy(cfg.Policy)
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -77,7 +76,7 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 
 			decision := impersonation.EvaluateRequest(
 				r.Method,
-				requestRawPath(r),
+				impersonation.RequestRawPath(r.URL),
 				session,
 				policy,
 				nowFn(),
@@ -87,7 +86,7 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 			} else {
 				w.Header().Set(impersonation.HeaderActive, "true")
 			}
-			w.Header().Set(impersonation.HeaderMode, impersonationModeHeader(session.Mode, policy.AllowFullMode))
+			w.Header().Set(impersonation.HeaderMode, impersonation.ModeHeader(session.Mode, policy.AllowFullMode))
 
 			if !decision.Allowed {
 				if cfg.OnBlocked != nil {
@@ -102,47 +101,12 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 	}
 }
 
-func resolveImpersonationPolicy(p impersonation.Policy) impersonation.Policy {
-	defaults := impersonation.DefaultPolicy()
-	blocked := defaults.BlockedPathPrefixes
-	if p.BlockedPathPrefixes != nil {
-		blocked = slices.Clone(p.BlockedPathPrefixes)
-	}
-	readMethods := defaults.AllowedReadMethods
-	if p.AllowedReadMethods != nil {
-		readMethods = slices.Clone(p.AllowedReadMethods)
-	}
-	return impersonation.Policy{
-		AllowFullMode:       p.AllowFullMode,
-		BlockedPathPrefixes: blocked,
-		AllowedReadMethods:  readMethods,
-	}
-}
-
-func impersonationModeHeader(mode impersonation.Mode, allowFullMode bool) string {
-	effective, err := impersonation.EffectiveMode(mode, allowFullMode)
-	if err != nil {
-		return "invalid"
-	}
-	return string(effective)
-}
-
-func requestRawPath(r *http.Request) string {
-	if r.URL == nil {
-		return "/"
-	}
-	if r.URL.RawPath != "" {
-		return r.URL.RawPath
-	}
-	return r.URL.Path
-}
-
 func writeImpersonationDenied(w http.ResponseWriter, decision impersonation.Decision) {
 	status := http.StatusForbidden
-	code := "IMPERSONATION_BLOCKED"
+	code := impersonation.ErrorCodeBlocked
 	if errors.Is(decision.Err, impersonation.ErrSessionExpired) {
 		status = http.StatusUnauthorized
-		code = "IMPERSONATION_EXPIRED"
+		code = impersonation.ErrorCodeExpired
 	}
 	body, _ := json.Marshal(impersonationErrorEnvelope{
 		Error: impersonationErrorDetail{

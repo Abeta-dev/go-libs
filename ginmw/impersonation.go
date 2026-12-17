@@ -5,7 +5,6 @@ package ginmw
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/abeta-dev/go-libs/impersonation"
@@ -42,7 +41,7 @@ type ImpersonationGuardConfig struct {
 // IMPERSONATION_EXPIRED on ErrSessionExpired or HTTP 403 IMPERSONATION_BLOCKED
 // on any other denial).
 func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
-	policy := resolveImpersonationPolicy(cfg.Policy)
+	policy := impersonation.ResolvePolicy(cfg.Policy)
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -67,7 +66,7 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 
 		decision := impersonation.EvaluateRequest(
 			c.Request.Method,
-			requestRawPath(c.Request),
+			impersonation.RequestRawPath(c.Request.URL),
 			session,
 			policy,
 			nowFn(),
@@ -78,17 +77,17 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 		} else {
 			c.Header(impersonation.HeaderActive, "true")
 		}
-		c.Header(impersonation.HeaderMode, impersonationModeHeader(session.Mode, policy.AllowFullMode))
+		c.Header(impersonation.HeaderMode, impersonation.ModeHeader(session.Mode, policy.AllowFullMode))
 
 		if !decision.Allowed {
 			if cfg.OnBlocked != nil {
 				cfg.OnBlocked(c, session, decision)
 			}
 			status := http.StatusForbidden
-			code := "IMPERSONATION_BLOCKED"
+			code := impersonation.ErrorCodeBlocked
 			if isExpired {
 				status = http.StatusUnauthorized
-				code = "IMPERSONATION_EXPIRED"
+				code = impersonation.ErrorCodeExpired
 			}
 			c.AbortWithStatusJSON(status, gin.H{
 				"error": gin.H{
@@ -101,39 +100,4 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 
 		c.Next()
 	}
-}
-
-func resolveImpersonationPolicy(p impersonation.Policy) impersonation.Policy {
-	defaults := impersonation.DefaultPolicy()
-	blocked := defaults.BlockedPathPrefixes
-	if p.BlockedPathPrefixes != nil {
-		blocked = slices.Clone(p.BlockedPathPrefixes)
-	}
-	readMethods := defaults.AllowedReadMethods
-	if p.AllowedReadMethods != nil {
-		readMethods = slices.Clone(p.AllowedReadMethods)
-	}
-	return impersonation.Policy{
-		AllowFullMode:       p.AllowFullMode,
-		BlockedPathPrefixes: blocked,
-		AllowedReadMethods:  readMethods,
-	}
-}
-
-func impersonationModeHeader(mode impersonation.Mode, allowFullMode bool) string {
-	effective, err := impersonation.EffectiveMode(mode, allowFullMode)
-	if err != nil {
-		return "invalid"
-	}
-	return string(effective)
-}
-
-func requestRawPath(r *http.Request) string {
-	if r.URL == nil {
-		return "/"
-	}
-	if r.URL.RawPath != "" {
-		return r.URL.RawPath
-	}
-	return r.URL.Path
 }
