@@ -128,3 +128,42 @@ func ExampleScrubText() {
 	// Output:
 	// Contact [REDACTED_EMAIL] or [REDACTED_PHONE] [email phone]
 }
+
+func TestScrubTextWithOptions_PlaceholderAndContactLinks(t *testing.T) {
+	t.Parallel()
+
+	input := "Reach mailto:alice@example.com?subject=hi, call tel:+1-202-555-0199; chat https://wa.me/919876543210 or t.me/alice_handle!"
+	got, cats := piimask.ScrubTextWithOptions(
+		input,
+		piimask.WithRedactContactLinks(true),
+	)
+	want := "Reach [REDACTED_CONTACT_LINK], call [REDACTED_CONTACT_LINK]; chat [REDACTED_CONTACT_LINK] or [REDACTED_CONTACT_LINK]!"
+	if got != want {
+		t.Fatalf("contact links =\n  %q\nwant:\n  %q", got, want)
+	}
+	if !slices.Equal(cats, []string{"contact_link"}) {
+		t.Fatalf("categories = %v, want [contact_link]", cats)
+	}
+
+	// Custom placeholder overrides all scrubbed categories cleanly.
+	customIn := "Email alice@example.com, chat wa.me/919876543210, OTP is 482910."
+	gotCustom, catsCustom := piimask.ScrubTextWithOptions(
+		customIn,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithPlaceholder("[hidden]"),
+	)
+	wantCustom := "Email [hidden], chat [hidden], OTP is [hidden]."
+	if gotCustom != wantCustom {
+		t.Fatalf("custom placeholder = %q, want %q", gotCustom, wantCustom)
+	}
+	if !slices.Equal(catsCustom, []string{"contact_link", "email", "otp_or_secret"}) {
+		t.Fatalf("custom categories = %v", catsCustom)
+	}
+
+	// Clean text with contact link scrubbing enabled stays unchanged.
+	clean := "No links or contacts here."
+	gotClean, catsClean := piimask.ScrubTextWithOptions(clean, piimask.WithRedactContactLinks(true))
+	if gotClean != clean || len(catsClean) != 0 {
+		t.Fatalf("clean = (%q, %v)", gotClean, catsClean)
+	}
+}

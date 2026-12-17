@@ -243,6 +243,60 @@ func TestParse_Errors(t *testing.T) {
 	}
 }
 
+func TestParseWithOptions_LazyQuotesAndTruncateOnRowLimit(t *testing.T) {
+	t.Parallel()
+
+	// Bare quote inside unquoted field fails without LazyQuotes and succeeds with WithLazyQuotes(true).
+	lazyCSV := "id,title\n1,Acme 12\" Widget\n2,Beta\n3,Gamma\n"
+	if _, err := csvimport.ParseWithOptions(strings.NewReader(lazyCSV), nil); err == nil {
+		t.Fatal("expected error for bare quote without LazyQuotes")
+	}
+
+	res, err := csvimport.ParseWithOptions(
+		strings.NewReader(lazyCSV),
+		nil,
+		nil,
+		csvimport.WithMaxBytes(1<<20),
+		csvimport.WithMaxBytes(0),
+		csvimport.WithMaxColumns(10),
+		csvimport.WithMaxColumns(0),
+		csvimport.WithMaxRows(2),
+		csvimport.WithMaxRows(0),
+		csvimport.WithSkipBlankRows(true),
+		csvimport.WithComma(','),
+		csvimport.WithComma(0),
+		csvimport.WithLazyQuotes(true),
+		csvimport.WithTruncateOnRowLimit(true),
+	)
+	if err != nil {
+		t.Fatalf("ParseWithOptions unexpected error: %v", err)
+	}
+	if !res.Truncated {
+		t.Fatal("expected Result.Truncated == true")
+	}
+	if len(res.Rows) != 2 {
+		t.Fatalf("len(Rows) = %d, want 2", len(res.Rows))
+	}
+	if res.Rows[0].Values["title"] != `Acme 12" Widget` || res.Rows[1].Values["title"] != "Beta" {
+		t.Fatalf("unexpected rows: %+v", res.Rows)
+	}
+
+	// Exact row count followed by blank line must NOT set Truncated.
+	exactCSV := "id\n1\n2\n   \n"
+	resExact, err := csvimport.ParseWithOptions(
+		strings.NewReader(exactCSV),
+		nil,
+		csvimport.WithMaxRows(2),
+		csvimport.WithTruncateOnRowLimit(true),
+	)
+	if err != nil {
+		t.Fatalf("ParseWithOptions(exact) unexpected error: %v", err)
+	}
+	if resExact.Truncated || len(resExact.Rows) != 2 || resExact.SkippedBlankRows != 1 {
+		t.Fatalf("unexpected exact result: %+v", resExact)
+	}
+}
+
 func ExampleParse() {
 	raw := "\xEF\xBB\xBFFirst-Name,E-Mail\nAlice,alice@example.com\n"
 	specs := []csvimport.ColumnSpec{

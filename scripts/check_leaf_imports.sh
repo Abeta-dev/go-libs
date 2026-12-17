@@ -5,11 +5,11 @@ set -euo pipefail
 # Leaf Package Import Isolation & Minimal Footprint Gate
 #
 # Guarantees that:
-#   1. Gate 1 (Depth-0 Pure Internal Leaf DAG Isolation): All 42 pure leaf
+#   1. Gate 1 (Depth-0 Pure Internal Leaf DAG Isolation): All 50 pure leaf
 #      packages have zero internal github.com/abeta-dev/go-libs/* production
 #      imports, preventing circular or accidental intra-repo coupling.
 #   2. Gate 2 (Minimal-Footprint Isolated go.mod Sandbox Gate): Importing any
-#      of the 49 lightweight minimal-footprint packages in isolation does NOT
+#      of the 57 lightweight minimal-footprint packages in isolation does NOT
 #      drag heavy third-party dependencies (gin, pgx, opentelemetry) into a
 #      consumer's go.sum or compiled binary.
 # ==============================================================================
@@ -21,7 +21,9 @@ cd "${ROOT_DIR}"
 PURE_LEAF_PACKAGES=(
   "apperror"
   "async"
+  "batcher"
   "bodylimit"
+  "buildinfo"
   "clock"
   "compress"
   "configlayer"
@@ -31,23 +33,28 @@ PURE_LEAF_PACKAGES=(
   "etag"
   "featureflag"
   "fieldcrypto"
+  "fileguard"
   "fsm"
   "geoutil"
   "health"
   "hmacauth"
   "httputil"
+  "idgen"
   "impersonation"
   "jwks"
   "loopbackguard"
   "maputil"
   "markdownutil"
   "metrics"
+  "oauthstate"
   "pagination"
   "piimask"
   "rbac"
   "recovery"
   "requestid"
   "retry"
+  "revocation"
+  "runtimesettings"
   "securityheaders"
   "shutdown"
   "sliceutil"
@@ -58,6 +65,7 @@ PURE_LEAF_PACKAGES=(
   "telemetry"
   "tenantguard"
   "timeutil"
+  "tokenmgr"
   "urlguard"
   "uuidutil"
   "validation"
@@ -66,7 +74,9 @@ PURE_LEAF_PACKAGES=(
 LEAF_PACKAGES=(
   "apperror"
   "async"
+  "batcher"
   "bodylimit"
+  "buildinfo"
   "cache"
   "circuitbreaker"
   "clock"
@@ -79,12 +89,14 @@ LEAF_PACKAGES=(
   "etag"
   "featureflag"
   "fieldcrypto"
+  "fileguard"
   "fsm"
   "geoutil"
   "health"
   "hmacauth"
   "httpmw"
   "httputil"
+  "idgen"
   "impersonation"
   "jwks"
   "logger"
@@ -92,6 +104,7 @@ LEAF_PACKAGES=(
   "maputil"
   "markdownutil"
   "metrics"
+  "oauthstate"
   "pagination"
   "piimask"
   "ratelimit"
@@ -100,6 +113,8 @@ LEAF_PACKAGES=(
   "requestid"
   "retry"
   "reverseproxy"
+  "revocation"
+  "runtimesettings"
   "securityheaders"
   "shutdown"
   "sliceutil"
@@ -109,6 +124,7 @@ LEAF_PACKAGES=(
   "stringutil"
   "tenantguard"
   "timeutil"
+  "tokenmgr"
   "urlguard"
   "uuidutil"
   "validation"

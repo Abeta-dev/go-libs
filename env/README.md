@@ -16,10 +16,13 @@ The `env` package provides zero-dependency typed environment variable retrieval 
 
 - `String(key, defaultVal string) string`
 - `Int(key string, defaultVal int) int`
+- `Float64(key string, defaultVal float64) float64` (rejects `NaN`/`Inf` and falls back to `defaultVal`)
 - `Bool(key string, defaultVal bool) bool` (accepts `1`, `t`, `true`, `TRUE`, `0`, `f`, `false`, `FALSE`)
 - `Duration(key string, defaultVal time.Duration) time.Duration` (accepts standard Go duration strings like `5s`, `10m`)
+- `Slice(key, sep string, defaultVal []string) []string` (splits, trims, drops empty items, clones `defaultVal` on fallback)
 - `MustString(key string) string` (panics if unset or empty)
 - `MustInt(key string) int` (panics if unset or not an integer)
+- `LoadDotEnv(path string) error` / `LoadDotEnvOverload(path string) error` / `ParseDotEnv(r io.Reader) (map[string]string, error)` (zero-dependency `.env` loader supporting comments, `export `, single/double quotes, and non-overwriting default semantics)
 
 ## Alternatives Evaluated
 

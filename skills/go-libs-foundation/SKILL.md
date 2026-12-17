@@ -1,20 +1,23 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities, deterministic feature flags, RFC 8693 impersonation safety guards, WGS84 geospatial/geofencing, bounded CSV ingestion, FSRS v4.5 spaced repetition, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & free-text/map PII scrubbing, strict ISO date & fiscal-year helpers, and domain error handling using github.com/abeta-dev/go-libs@v0.14.0 (apperror, configlayer, csvimport, deltasync, env, featureflag, geoutil, impersonation, markdownutil, piimask, sliceutil, spacedrep, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, evaluating tenant feature flags with deterministic SHA-256 rollout bucketing, enforcing read-only RFC 8693 impersonation policies, computing Haversine distances/geofences/ETAs, ingesting bounded CSVs, scheduling FSRS v4.5 spaced repetition, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing PII/secrets/maps, or manipulating slices, maps, strings, dates/calendar/business days/fiscal years, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, process build metadata, cryptographic prefixed IDs, singleflight TTL-cached clamped runtime settings, deterministic feature flags, RFC 8693 impersonation safety guards, WGS84 geospatial/geofencing, bounded CSV ingestion, FSRS v4.5 spaced repetition, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & free-text/contact-link/map PII scrubbing, strict ISO date & fiscal-year helpers, and domain error handling using github.com/abeta-dev/go-libs@v0.15.0 (apperror, buildinfo, configlayer, csvimport, deltasync, env, featureflag, geoutil, idgen, impersonation, markdownutil, piimask, runtimesettings, sliceutil, spacedrep, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, loading runtime settings or .env files, generating prefixed IDs, reading build VCS metadata, evaluating tenant feature flags, enforcing read-only RFC 8693 impersonation policies, computing Haversine distances/geofences/ETAs, ingesting bounded CSVs, scheduling FSRS v4.5 spaced repetition, resolving layered config rules, sanitizing Markdown links, merging multi-device deltas, scrubbing PII/secrets/maps, or manipulating slices, maps, strings, dates/calendar/business days/fiscal years, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
-# `go-libs-foundation` Subskill (`@v0.14.0` · `100.0%` coverage)
+# `go-libs-foundation` Subskill (`@v0.15.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
+- `github.com/abeta-dev/go-libs/buildinfo`
 - `github.com/abeta-dev/go-libs/configlayer`
 - `github.com/abeta-dev/go-libs/csvimport`
 - `github.com/abeta-dev/go-libs/deltasync`
 - `github.com/abeta-dev/go-libs/env`
 - `github.com/abeta-dev/go-libs/featureflag`
 - `github.com/abeta-dev/go-libs/geoutil`
+- `github.com/abeta-dev/go-libs/idgen`
 - `github.com/abeta-dev/go-libs/impersonation`
 - `github.com/abeta-dev/go-libs/markdownutil`
+- `github.com/abeta-dev/go-libs/runtimesettings`
 - `github.com/abeta-dev/go-libs/sliceutil`
 - `github.com/abeta-dev/go-libs/spacedrep`
 - `github.com/abeta-dev/go-libs/maputil`
@@ -40,7 +43,7 @@ Inspect error codes using `apperror.Is(err, apperror.CodeNotFound)` and `apperro
 
 ## 2. Typed Environment Configuration (`env`)
 
-Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`, `env.MustInt("WORKERS")`, `env.String("PORT", "8080")`, `env.Int("MAX_CONNS", 25)`, `env.Bool("DEBUG", false)`, and `env.Duration("TIMEOUT", 5*time.Second)`.
+Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`, `env.MustInt("WORKERS")`, `env.String("PORT", "8080")`, `env.Int("MAX_CONNS", 25)`, `env.Float64("SAMPLE_RATE", 0.5)`, `env.Bool("DEBUG", false)`, `env.Duration("TIMEOUT", 5*time.Second)`, `env.Slice("ORIGINS", ",", nil)`, and zero-dependency `.env` loading via `env.LoadDotEnv(".env")` / `env.LoadDotEnvOverload` / `env.ParseDotEnv`.
 
 ## 3. Generic Slice & Map Operations (`sliceutil`, `maputil`)
 
@@ -50,9 +53,12 @@ Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`,
 
 ## 4. String Masking, Time & UUIDv4/UUIDv7 Helpers (`stringutil`, `timeutil`, `uuidutil`)
 
-- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`, configurable free-text PII scrubbing via `piimask.ScrubText(text, opts...)` (`WithRedactEmails`, `WithRedactPhones`, `WithRedactNumericIDs`, `WithRedactTaxIDs`, `WithRedactSecrets`), and recursive non-mutating map/slice redaction via `piimask.ScrubMap(m, sensitiveKeys...)`.
+- **`piimask`**: Rune-safe DPDP/GDPR consent & audit masking via `piimask.MaskPersonName(name)`, `piimask.MaskIdentifier(id, keepLast)`, deterministic salted SHA-256 IP digests via `piimask.HashClientIP(ip, salt)`, OTP/Bearer/API-key scrubbing via `piimask.ScrubOTPsAndSecrets(text)`, configurable free-text & contact-link PII scrubbing via `piimask.ScrubText` / `piimask.ScrubTextWithOptions` (`WithRedactEmails`, `WithRedactPhones`, `WithRedactNumericIDs`, `WithRedactTaxIDs`, `WithRedactSecrets`, `WithRedactContactLinks`, `WithPlaceholder`), and recursive non-mutating map/slice redaction via `piimask.ScrubMap(m, sensitiveKeys...)`.
 - **`geoutil`**: WGS84 spherical geometry via `geoutil.Point`, `geoutil.HaversineMeters(a, b)`, `geoutil.BearingDegrees(a, b)`, circular geofencing (`geoutil.CircularGeofence`, `geoutil.EvaluateCircular`), boundary-safe polygonal containment (`geoutil.PointInPolygon`), and travel ETA estimation (`geoutil.EstimateETAMinutes`).
-- **`csvimport`**: Memory-bounded CSV ingestion via `csvimport.Parse(r, specs, csvimport.DefaultOptions())` with UTF-8 BOM stripping, `csvimport.NormalizeHeader`, `ColumnSpec` alias mapping, ragged-row safety, blank-row skipping, and 1-based line numbers.
+- **`csvimport`**: Memory-bounded CSV ingestion via `csvimport.Parse` or `csvimport.ParseWithOptions(r, specs, csvimport.WithLazyQuotes(true), csvimport.WithTruncateOnRowLimit(true))` with UTF-8 BOM stripping, `csvimport.NormalizeHeader`, `ColumnSpec` alias mapping, `Result.Truncated`, ragged-row safety, blank-row skipping, and 1-based line numbers.
+- **`runtimesettings`**: Singleflight TTL-cached runtime settings via `runtimesettings.New(source, runtimesettings.WithTTL(30*time.Second), runtimesettings.WithClock(fn))` backed by `Source`/`MapSource`/`FuncSource`, fail-safe last-known-good fallback on reload errors, and clamped typed accessors (`Int`, `Float64`, `Duration`, `Bool`, `String`).
+- **`idgen`**: Cryptographically random prefixed public IDs via `idgen.New("usr", idgen.WithAlphabet(idgen.AlphabetBase62), idgen.WithEntropyBytes(16))`, `idgen.MustNew`, `idgen.Validate`, `idgen.Split`, and reusable `idgen.NewGenerator`.
+- **`buildinfo`**: Process build & VCS metadata via `buildinfo.Merge(buildinfo.Current(), overrides)` with `ShortCommit()`, `AppVersion()`, `Map()`, and `AnyMap()` ready for `health.WithMetadata`.
 - **`spacedrep`**: Deterministic pure-math FSRS v4.5 spaced-repetition scheduling via `spacedrep.Retrievability(elapsedDays, stability)` and `spacedrep.Next(card, rating, now, spacedrep.DefaultConfig())`.
 - **`deltasync`**: Generic bidirectional Last-Write-Wins delta synchronization via `deltasync.MergeLWW(local, incoming, deviceID, sinceCursorMs, allowedTypes)` and tombstone compaction via `deltasync.PruneTombstones(records, olderThanMs)`.
 - **`configlayer`**: Generic typed layered configuration resolver via `configlayer.ResolveInt`, `configlayer.ResolveBool`, and `configlayer.ResolveString` with `PolicyLastWins`, `PolicyMostRestrictiveMin`, `PolicyMostRestrictiveMax`, `PolicyMostRestrictiveAND`, `PolicyMostRestrictiveOR`, string `Allowed` enforcement, and hard `[Min, Max]` bounds clamping.

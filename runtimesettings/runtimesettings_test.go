@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: MIT
+
+package runtimesettings_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/abeta-dev/go-libs/runtimesettings"
+)
+
+func TestMapSourceAndTypedClampedAccessors(t *testing.T) {
+	t.Parallel()
+
+	if _, err := runtimesettings.New(nil); !errors.Is(err, runtimesettings.ErrNilSource) {
+		t.Fatalf("New(nil) err = %v, want ErrNilSource", err)
+	}
+
+	ms := runtimesettings.NewMapSource(map[string]string{
+		"max_batch":   "500",
+		"low_int":     "-10",
+		"bad_int":     "abc",
+		"sample_rate": "0.75",
+		"high_float":  "2.5",
+		"nan_float":   "NaN",
+		"inf_float":   "+Inf",
+		"timeout":     "45s",
+		"bad_dur":     "nope",
+		"enabled":     "true",
+		"bad_bool":    "maybe",
+		"region":      "  ap-south-1  ",
+		"blank":       "   ",
+	})
+
+	ctx := context.Background()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := ms.Load(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("MapSource.Load(canceled) = %v", err)
+	}
+
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	store, err := runtimesettings.New(
+		ms,
+		nil,
+		runtimesettings.WithTTL(30*time.Second),
+		runtimesettings.WithClock(func() time.Time { return now }),
+		runtimesettings.WithInitial(map[string]string{"seed": "ok"}),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Int clamping (including reversed bounds, missing, and invalid).
+	if got := store.Int("max_batch", 50, 1, 200); got != 200 {
+		t.Fatalf("Int(clamped high) = %d, want 200", got)
+	}
+	if got := store.Int("low_int", 50, 10, 100); got != 10 {
+		t.Fatalf("Int(clamped low) = %d, want 10", got)
+	}
+	if got := store.Int("bad_int", 75, 100, 10); got != 75 {
+		t.Fatalf("Int(invalid reversed bounds) = %d, want 75", got)
+	}
+	if got := store.Int("missing", 5, 10, 100); got != 10 {
+		t.Fatalf("Int(missing def clamped) = %d, want 10", got)
+	}
+
+	// Float64 clamping & NaN/Inf safety.
+	if got := store.Float64("sample_rate", 0.5, 0.0, 1.0); got != 0.75 {
+		t.Fatalf("Float64(valid) = %v, want 0.75", got)
+	}
+	if got := store.Float64("high_float", 0.5, 0.0, 1.0); got != 1.0 {
+		t.Fatalf("Float64(clamped high) = %v, want 1.0", got)
+	}
+	if got := store.Float64("nan_float", 0.25, 0.0, 1.0); got != 0.25 {
+		t.Fatalf("Float64(NaN) = %v, want 0.25", got)
+	}
+	if got := store.Float64("inf_float", 0.25, 0.0, 1.0); got != 0.25 {
+		t.Fatalf("Float64(Inf) = %v, want 0.25", got)
+	}
+	if got := store.Float64("missing", 0.25, 0.0, 1.0); got != 0.25 {
+		t.Fatalf("Float64(missing) = %v, want 0.25", got)
+	}
+
+	// Duration clamping.
+	if got := store.Duration("timeout", 5*time.Second, time.Second, 30*time.Second); got != 30*time.Second {
+		t.Fatalf("Duration(clamped) = %v, want 30s", got)
+	}
+	if got := store.Duration("bad_dur", 5*time.Second, time.Second, 30*time.Second); got != 5*time.Second {
+		t.Fatalf("Duration(invalid) = %v, want 5s", got)
+	}
+	if got := store.Duration("missing", 5*time.Second, time.Second, 30*time.Second); got != 5*time.Second {
+		t.Fatalf("Duration(missing) = %v, want 5s", got)
+	}
+
+	// Bool & String.
+	if !store.Bool("enabled", false) {
+		t.Fatal("Bool(enabled) = false")
+	}
+	if !store.Bool("bad_bool", true) {
+		t.Fatal("Bool(bad_bool) should return def=true")
+	}
+	if store.Bool("missing", false) {
+		t.Fatal("Bool(missing) should return def=false")
+	}
+	if got := store.String("region", "us-east-1"); got != "ap-south-1" {
+		t.Fatalf("String(region) = %q", got)
+	}
+	if got := store.String("blank", "fallback"); got != "fallback" {
+		t.Fatalf("String(blank) = %q", got)
+	}
+
+	// MapSource mutators + TTL refresh + Invalidate + Snapshot clone safety.
+	ms.Set("region", "eu-west-1")
+	ms.Delete("low_int")
+	// Still cached before TTL.
+	if got := store.String("region", ""); got != "ap-south-1" {
+		t.Fatalf("expected cached region before TTL, got %q", got)
+	}
+	store.Invalidate()
+	if got := store.String("region", ""); got != "eu-west-1" {
+		t.Fatalf("expected refreshed region after Invalidate, got %q", got)
+	}
+
+	ms.Replace(map[string]string{"region": "us-west-2"})
+	now = now.Add(30 * time.Second)
+	snap := store.Snapshot()
+	if snap["region"] != "us-west-2" {
+		t.Fatalf("Snapshot after TTL = %+v", snap)
+	}
+	snap["region"] = "mutated"
+	if store.String("region", "") != "us-west-2" {
+		t.Fatal("mutating Snapshot affected Store internals")
+	}
+}
+
+func TestStore_SingleflightFallbackAndCancellation(t *testing.T) {
+	t.Parallel()
+
+	var loadCalls atomic.Int32
+	var shouldFail atomic.Bool
+	var onErrCount atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	src := runtimesettings.FuncSource(func(ctx context.Context) (map[string]string, error) {
+		n := loadCalls.Add(1)
+		if shouldFail.Load() {
+			return nil, errors.New("db offline")
+		}
+		if n == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return map[string]string{"workers": fmt.Sprintf("%d", n*10)}, nil
+	})
+
+	store, err := runtimesettings.New(
+		src,
+		runtimesettings.WithTTL(0),
+		runtimesettings.WithOnError(func(error) { onErrCount.Add(1) }),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Already canceled context returns immediately.
+	c0, cancel0 := context.WithCancel(context.Background())
+	cancel0()
+	if err := store.Refresh(c0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Refresh(canceled) = %v", err)
+	}
+
+	// Concurrent singleflight: waiter 1 cancels while waiter 2 completes.
+	c1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	var wg sync.WaitGroup
+	var err1, err2 error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		err1 = store.Refresh(c1)
+	}()
+	<-started
+	go func() {
+		defer wg.Done()
+		err2 = store.Refresh(context.Background())
+	}()
+	time.Sleep(15 * time.Millisecond)
+	cancel1()
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if !errors.Is(err1, context.Canceled) || err2 != nil {
+		t.Fatalf("singleflight errs = (%v, %v)", err1, err2)
+	}
+	if loadCalls.Load() != 1 {
+		t.Fatalf("expected 1 coalesced Load call, got %d", loadCalls.Load())
+	}
+
+	// Fail-safe last-known-good fallback when subsequent reload fails.
+	shouldFail.Store(true)
+	if got := store.Int("workers", 1, 1, 100); got != 10 {
+		t.Fatalf("fallback Int = %d, want last-known-good 10", got)
+	}
+	if onErrCount.Load() == 0 {
+		t.Fatal("expected onError callback on failed reload")
+	}
+
+	// Single waiter canceling cancels loadCtx.
+	soloStarted := make(chan struct{})
+	soloCanceled := make(chan struct{})
+	store2, _ := runtimesettings.New(runtimesettings.FuncSource(func(ctx context.Context) (map[string]string, error) {
+		close(soloStarted)
+		<-ctx.Done()
+		close(soloCanceled)
+		return nil, ctx.Err()
+	}))
+	cSolo, cancelSolo := context.WithCancel(context.Background())
+	go func() {
+		<-soloStarted
+		cancelSolo()
+	}()
+	if err := store2.Refresh(cSolo); !errors.Is(err, context.Canceled) {
+		t.Fatalf("solo Refresh err = %v", err)
+	}
+	<-soloCanceled
+}
+
+func ExampleStore() {
+	src := runtimesettings.NewMapSource(map[string]string{
+		"max_concurrency": "250",
+	})
+	store, _ := runtimesettings.New(src)
+	fmt.Println(store.Int("max_concurrency", 10, 1, 64))
+	// Output:
+	// 64
+}

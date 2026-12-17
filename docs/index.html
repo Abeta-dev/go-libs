@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>go-libs · Production-Hardened Go Microservice Foundations</title>
-  <meta name="description" content="56 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
+  <meta name="description" content="64 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
   <meta name="theme-color" content="#0b0f19">
 
   <!-- Open Graph -->
   <meta property="og:title" content="go-libs · Production-Hardened Go Microservice Foundations">
-  <meta property="og:description" content="56 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
+  <meta property="og:description" content="64 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://abeta-dev.github.io/go-libs/">
 
@@ -1047,11 +1047,11 @@
           <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
         </svg>
         <span>go-libs</span>
-        <span class="brand-badge">v0.14.0</span>
+        <span class="brand-badge">v0.15.0</span>
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (56)</a></li>
+        <li><a href="#packages">Packages (64)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,16 +1080,16 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 56 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 64 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
-        <span>Release v0.14.0 · Go 1.26.0+ · Single-Module BOM</span>
+        <span>Release v0.15.0 · Go 1.26.0+ · Single-Module BOM</span>
       </div>
 
       <div class="install-row">
         <div class="install-box">
           <span class="install-prompt">$</span>
-          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.14.0</code>
+          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.15.0</code>
           <button type="button" class="copy-btn" onclick="copyInstall(this)">Copy</button>
         </div>
       </div>
@@ -1118,7 +1118,7 @@
       <!-- Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-val">56</div>
+          <div class="stat-val">64</div>
           <div class="stat-lbl">Hardened Packages</div>
         </div>
         <div class="stat-card">
@@ -1213,10 +1213,12 @@
           <p class="tier-desc">State machines, generic caches, worker pools, bounded concurrency, and graceful shutdown orchestrators.</p>
           <div class="tier-pkgs">
             <span class="pkg-chip">async</span>
+            <span class="pkg-chip">batcher</span>
             <span class="pkg-chip">cache</span>
             <span class="pkg-chip">circuitbreaker</span>
             <span class="pkg-chip">fsm</span>
             <span class="pkg-chip">retry</span>
+            <span class="pkg-chip">tokenmgr</span>
             <span class="pkg-chip">workerpool</span>
             <span class="pkg-chip">shutdown</span>
           </div>
@@ -1228,16 +1230,22 @@
             <h3 class="tier-title"><span class="tier-dot" style="background: var(--accent);" aria-hidden="true"></span>Layer 1: Low-Level Foundation &amp; Primitives</h3>
             <span class="tier-pill">Zero Internal/External Deps</span>
           </div>
-          <p class="tier-desc">Leaf utilities, mockable clocks, generic slice/map utilities, UUID v4/v7 helpers, and contextual slog logger.</p>
+          <p class="tier-desc">Leaf utilities, mockable clocks, security primitives, generic slice/map utilities, UUID v4/v7 helpers, and contextual slog logger.</p>
           <div class="tier-pkgs">
             <span class="pkg-chip">clock</span>
             <span class="pkg-chip">metrics</span>
             <span class="pkg-chip">apperror</span>
+            <span class="pkg-chip">buildinfo</span>
             <span class="pkg-chip">configlayer</span>
             <span class="pkg-chip">csvimport</span>
             <span class="pkg-chip">featureflag</span>
+            <span class="pkg-chip">fileguard</span>
             <span class="pkg-chip">geoutil</span>
+            <span class="pkg-chip">idgen</span>
             <span class="pkg-chip">impersonation</span>
+            <span class="pkg-chip">oauthstate</span>
+            <span class="pkg-chip">revocation</span>
+            <span class="pkg-chip">runtimesettings</span>
             <span class="pkg-chip">sliceutil</span>
             <span class="pkg-chip">spacedrep</span>
             <span class="pkg-chip">maputil</span>
@@ -1273,10 +1281,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (56 Packages) -->
+    <!-- Interactive Package Directory (64 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (56 Packages)</h2>
+        <h2>Package Directory (64 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1285,14 +1293,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (56)</button>
-            <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (9)</button>
-            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (19)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (64)</button>
+            <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (11)</button>
+            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (22)</button>
             <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (18)</button>
-            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (8)</button>
+            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (11)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 56 of 56 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 64 of 64 packages</div>
         </div>
       </div>
 
@@ -1681,7 +1689,7 @@ func main() {
         <a href="https://github.com/abeta-dev/go-libs/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
       </div>
       <div class="footer-ecosystem" aria-label="Abeta Go Ecosystem">
-        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.14.0</a>
+        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.15.0</a>
         <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.7.1</a>
         <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.9.3</a>
         <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability v0.5.1</a>
@@ -1755,11 +1763,25 @@ func main() {
         exports: ["Go", "GoCtx", "Parallel", "ParallelLimit"]
       },
       {
+        name: "batcher",
+        category: "resilience",
+        coverage: "100.0%",
+        desc: "Zero-dependency generic bounded async event batcher with O(1) ring buffer, overflow policies (Block, DropNewest, DropOldest), panic isolation, and graceful shutdown drain.",
+        exports: ["Batcher", "New", "FlushFunc", "OverflowPolicy", "Block", "DropNewest", "DropOldest", "Enqueue", "Flush", "Close"]
+      },
+      {
         name: "bodylimit",
         category: "http",
         coverage: "100.0%",
         desc: "Hardened HTTP request body size enforcement preventing denial-of-service and memory exhaustion.",
         exports: ["New", "MB", "KB", "String"]
+      },
+      {
+        name: "buildinfo",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency process build & VCS metadata extraction from runtime/debug.ReadBuildInfo, linker-flag override merging, and flat map adapters for health and metrics.",
+        exports: ["Info", "Current", "Merge", "ShortCommit", "AppVersion", "Map", "AnyMap"]
       },
       {
         name: "cache",
@@ -1800,15 +1822,15 @@ func main() {
         name: "cryptoutil",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Fail-closed AES-256-GCM AEAD field cipher + HKDF keyring, constant-time HMAC-SHA256 hex, OWASP bcrypt hashing (cost 12), and CSPRNG password generation.",
-        exports: ["Keyring", "NewKeyring", "DeriveKeyHKDF", "FieldCipher", "NewFieldCipher", "SignHMACSHA256Hex", "VerifyHMACSHA256Hex", "HashPassword"]
+        desc: "Fail-closed AES-256-GCM AEAD field cipher + HKDF keyring, constant-time HMAC-SHA256 hex/Base64, compact expiring signed JSON tokens (SignedTokenCodec), OWASP bcrypt hashing (cost 12), and CSPRNG password generation.",
+        exports: ["Keyring", "NewKeyring", "DeriveKeyHKDF", "FieldCipher", "SignHMACSHA256Hex", "SignHMACSHA256Base64", "SignedTokenCodec", "NewSignedTokenCodec", "HashPassword"]
       },
       {
         name: "csvimport",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency memory-bounded CSV ingestion with UTF-8 BOM stripping, header normalization, column alias resolution, ragged-row safety, and 1-based line tracking.",
-        exports: ["NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse"]
+        desc: "Zero-dependency memory-bounded CSV ingestion with UTF-8 BOM stripping, header normalization, column alias resolution, WithLazyQuotes, WithTruncateOnRowLimit, ragged-row safety, and 1-based line tracking.",
+        exports: ["NormalizeHeader", "ColumnSpec", "Options", "Option", "WithLazyQuotes", "WithTruncateOnRowLimit", "Row", "Result", "Parse", "ParseWithOptions"]
       },
       {
         name: "db",
@@ -1828,8 +1850,8 @@ func main() {
         name: "env",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency, type-safe OS environment variable parsers with fallback defaults.",
-        exports: ["String", "Int", "Bool", "Duration", "MustString", "MustInt"]
+        desc: "Zero-dependency, type-safe OS environment variable parsers (Float64, Slice) with fallback defaults and zero-dependency .env file loader.",
+        exports: ["String", "Int", "Float64", "Bool", "Duration", "Slice", "MustString", "MustInt", "ParseDotEnv", "LoadDotEnv", "LoadDotEnvOverload"]
       },
       {
         name: "etag",
@@ -1851,6 +1873,13 @@ func main() {
         coverage: "100.0%",
         desc: "Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, wire-compatibility encoding/KDF/normalizer/passthrough options, constant-time blind indexing, and legacy-key fallback.",
         exports: ["Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "Encrypt", "Decrypt", "BlindIndex", "VerifyBlindIndex"]
+      },
+      {
+        name: "fileguard",
+        category: "security",
+        coverage: "100.0%",
+        desc: "Zero-dependency deep upload content verifier sniffing magic bytes, blocking active SVG/HTML/XML masquerades, enforcing ZIP/OOXML zip-bomb & ZipSlip caps, and rejecting VBA/OLE/ActiveX/executable macros.",
+        exports: ["Verify", "New", "Verifier", "Result", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs"]
       },
       {
         name: "fsm",
@@ -1923,6 +1952,13 @@ func main() {
         exports: ["New", "Store", "DBTX", "Option", "WithLockTTL", "WithResponseTTL", "WithTableName", "WithNowFunc", "SchemaDDL"]
       },
       {
+        name: "idgen",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency cryptographically random prefixed public identifier generator with Base62, Base32, Base64URL, and Hex alphabet strategies.",
+        exports: ["New", "MustNew", "Validate", "Split", "Generator", "NewGenerator", "AlphabetBase62", "WithEntropyBytes", "WithSeparator"]
+      },
+      {
         name: "impersonation",
         category: "primitives",
         coverage: "100.0%",
@@ -1972,6 +2008,13 @@ func main() {
         exports: ["Counter", "Gauge", "Histogram", "NoopCounter", "NoopGauge", "NoopHistogram"]
       },
       {
+        name: "oauthstate",
+        category: "security",
+        coverage: "100.0%",
+        desc: "Zero-dependency OAuth 2.0 / OIDC CSRF state generator, RFC 7636 S256 PKCE helpers, AES-256-GCM AAD-bound expiring sealed tokens, and permanent-vs-transient error classifier.",
+        exports: ["PKCEPair", "GeneratePKCE", "VerifyPKCE", "GenerateState", "Sealer", "NewSealer", "ClassifyOAuthError", "IsPermanentOAuthError"]
+      },
+      {
         name: "pagination",
         category: "http",
         coverage: "100.0%",
@@ -1982,8 +2025,8 @@ func main() {
         name: "piimask",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/Bearer/API-key scrubbing, configurable free-text ScrubText, and recursive ScrubMap redaction for DPDP/GDPR logs.",
-        exports: ["MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubOption", "ScrubMap"]
+        desc: "Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/Bearer/API-key scrubbing, configurable free-text & contact-link scrubbing (ScrubTextWithOptions), and recursive ScrubMap redaction for DPDP/GDPR logs.",
+        exports: ["MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"]
       },
       {
         name: "ratelimit",
@@ -2033,6 +2076,20 @@ func main() {
         coverage: "100.0%",
         desc: "Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing.",
         exports: ["Route", "Config", "Proxy", "New", "CircuitStates"]
+      },
+      {
+        name: "revocation",
+        category: "security",
+        coverage: "100.0%",
+        desc: "Zero-dependency fail-closed positive+negative LRU cached JTI and subject revocation checker backed by a pluggable Backend adapter and thread-safe MemoryBackend.",
+        exports: ["Backend", "MemoryBackend", "NewMemoryBackend", "Checker", "NewChecker", "WithPositiveTTL", "WithNegativeTTL", "WithMaxEntries", "WithFailOpen", "IsTokenRevoked", "IsSubjectRevokedBefore"]
+      },
+      {
+        name: "runtimesettings",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source adapters, fail-safe last-known-good fallback, and clamped typed accessors (Int, Float64, Duration, Bool, String).",
+        exports: ["Source", "FuncSource", "MapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String"]
       },
       {
         name: "securityheaders",
@@ -2103,6 +2160,13 @@ func main() {
         coverage: "100.0%",
         desc: "Business calendar operations, DateOnly, strict ParseISODate, DST-safe CalendarDaysBetween, parametric FiscalYearRange, weekend skipping, and timezone formatting.",
         exports: ["DateOnly", "ParseISODate", "CalendarDaysBetween", "FiscalYearRange", "AddBusinessDays", "BusinessDays", "BusinessDaysBetween"]
+      },
+      {
+        name: "tokenmgr",
+        category: "resilience",
+        coverage: "100.0%",
+        desc: "Zero-dependency generic per-key CAS anti-stampede proactive token refresh manager with context-cancelable singleflight waits and bounded LRU eviction.",
+        exports: ["Manager", "New", "Token", "RefreshFunc", "WithRefreshBefore", "WithMaxKeys", "WithClock", "Get", "Invalidate", "InvalidateIf"]
       },
       {
         name: "urlguard",

@@ -10,13 +10,15 @@ import (
 )
 
 const (
-	redactedEmail = "[REDACTED_EMAIL]"
-	redactedPhone = "[REDACTED_PHONE]"
-	redactedID    = "[REDACTED_ID]"
-	redactedTaxID = "[REDACTED_TAX_ID]"
+	redactedContactLink = "[REDACTED_CONTACT_LINK]"
+	redactedEmail       = "[REDACTED_EMAIL]"
+	redactedPhone       = "[REDACTED_PHONE]"
+	redactedID          = "[REDACTED_ID]"
+	redactedTaxID       = "[REDACTED_TAX_ID]"
 )
 
 var (
+	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:[+\d().\-]{5,}|(?:https?://)?(?:www\.)?(?:wa\.me|api\.whatsapp\.com/send|t\.me|telegram\.me)/[^\s<>()\[\]"']*)`)
 	reEmail       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	reTaxID       = regexp.MustCompile(`\b[A-Z]{5}\d{4}[A-Z]\b`)
 	rePhoneE164   = regexp.MustCompile(`\+[1-9](?:\d{0,2}[ \t\-]?\(\d{2,4}\)(?:[ \t\-]?\d){5,10}|(?:[ \t\-]?\d){7,14})\b`)
@@ -25,11 +27,13 @@ var (
 )
 
 type scrubConfig struct {
-	redactEmails     bool
-	redactPhones     bool
-	redactNumericIDs bool
-	redactTaxIDs     bool
-	redactSecrets    bool
+	redactEmails       bool
+	redactPhones       bool
+	redactNumericIDs   bool
+	redactTaxIDs       bool
+	redactSecrets      bool
+	redactContactLinks bool
+	placeholder        string
 }
 
 // ScrubOption configures which PII categories ScrubText redacts.
@@ -74,11 +78,36 @@ func WithRedactSecrets(enabled bool) ScrubOption {
 	}
 }
 
+// WithRedactContactLinks enables or disables redaction of direct contact links
+// (mailto:, tel:, wa.me/, api.whatsapp.com/send, t.me/, telegram.me/).
+// Disabled by default for backwards compatibility with existing ScrubText callers.
+func WithRedactContactLinks(enabled bool) ScrubOption {
+	return func(c *scrubConfig) {
+		c.redactContactLinks = enabled
+	}
+}
+
+// WithPlaceholder overrides the default category placeholders ([REDACTED_EMAIL],
+// [REDACTED_PHONE], etc.) with a custom replacement string across all scrubbed
+// categories. An empty string restores the default per-category placeholders.
+func WithPlaceholder(placeholder string) ScrubOption {
+	return func(c *scrubConfig) {
+		c.placeholder = placeholder
+	}
+}
+
+// ScrubTextWithOptions redacts sensitive PII categories from free-form text
+// using opts. It is equivalent to ScrubText(text, opts...).
+func ScrubTextWithOptions(text string, opts ...ScrubOption) (scrubbed string, categories []string) {
+	return ScrubText(text, opts...)
+}
+
 // ScrubText redacts sensitive PII categories from free-form text and returns the
 // scrubbed string alongside a deterministic, sorted, deduplicated slice of
-// redacted category names ("email", "numeric_id", "otp_or_secret", "phone",
-// "tax_id"). By default all five categories are enabled; pass ScrubOption
-// values to toggle individual categories.
+// redacted category names ("contact_link", "email", "numeric_id", "otp_or_secret",
+// "phone", "tax_id"). By default email, phone, numeric_id, tax_id, and secret
+// categories are enabled; pass ScrubOption values to toggle categories (including
+// WithRedactContactLinks) or override replacement text (WithPlaceholder).
 func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []string) {
 	if text == "" {
 		return "", nil
@@ -87,38 +116,79 @@ func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []
 	cfg := applyScrubOptions(opts)
 	out := text
 
-	var hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool
+	var hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool
 
+	if cfg.redactContactLinks {
+		out, hasContactLink = replaceContactLinks(out, resolvePlaceholder(cfg.placeholder, redactedContactLink))
+	}
 	if cfg.redactSecrets {
 		var n int
-		out, n = ScrubOTPsAndSecrets(out)
+		out, n = scrubOTPsAndSecretsWithPlaceholders(
+			out,
+			resolvePlaceholder(cfg.placeholder, redactedOTP),
+			resolvePlaceholder(cfg.placeholder, redactedToken),
+			resolvePlaceholder(cfg.placeholder, redactedKey),
+		)
 		hasSecret = n > 0
 	}
 	if cfg.redactEmails {
 		var n int
-		out, n = replaceWhole(out, reEmail, redactedEmail)
+		out, n = replaceWhole(out, reEmail, resolvePlaceholder(cfg.placeholder, redactedEmail))
 		hasEmail = n > 0
 	}
 	if cfg.redactTaxIDs {
 		var n int
-		out, n = replaceWhole(out, reTaxID, redactedTaxID)
+		out, n = replaceWhole(out, reTaxID, resolvePlaceholder(cfg.placeholder, redactedTaxID))
 		hasTaxID = n > 0
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneE164, redactedPhone, allowE164Boundary)
+		out, changed = replaceIfAllowed(out, rePhoneE164, resolvePlaceholder(cfg.placeholder, redactedPhone), allowE164Boundary)
 		hasPhone = hasPhone || changed
 	}
 	if cfg.redactNumericIDs {
-		out, hasNumericID = replaceIfAllowed(out, reNumericID12, redactedID, allowNumericIDBoundary)
+		out, hasNumericID = replaceIfAllowed(out, reNumericID12, resolvePlaceholder(cfg.placeholder, redactedID), allowNumericIDBoundary)
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneLocal, redactedPhone, allowLocalPhoneBoundary)
+		out, changed = replaceIfAllowed(out, rePhoneLocal, resolvePlaceholder(cfg.placeholder, redactedPhone), allowLocalPhoneBoundary)
 		hasPhone = hasPhone || changed
 	}
 
-	return out, collectRedactedCategories(hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID)
+	return out, collectRedactedCategories(hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID)
+}
+
+func resolvePlaceholder(custom, fallback string) string {
+	if custom != "" {
+		return custom
+	}
+	return fallback
+}
+
+func replaceContactLinks(text, repl string) (string, bool) {
+	locs := reContactLink.FindAllStringIndex(text, -1)
+	if len(locs) == 0 {
+		return text, false
+	}
+
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, loc := range locs {
+		start, end := loc[0], loc[1]
+		for end > start && isTrailingLinkPunct(text[end-1]) {
+			end--
+		}
+		b.WriteString(text[last:start])
+		b.WriteString(repl)
+		last = end
+	}
+	b.WriteString(text[last:])
+	return b.String(), true
+}
+
+func isTrailingLinkPunct(c byte) bool {
+	return c == '.' || c == ',' || c == ';' || c == '!' || c == '?' || c == ':'
 }
 
 func applyScrubOptions(opts []ScrubOption) scrubConfig {
@@ -137,8 +207,11 @@ func applyScrubOptions(opts []ScrubOption) scrubConfig {
 	return cfg
 }
 
-func collectRedactedCategories(hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool) []string {
+func collectRedactedCategories(hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool) []string {
 	var cats []string
+	if hasContactLink {
+		cats = append(cats, "contact_link")
+	}
 	if hasEmail {
 		cats = append(cats, "email")
 	}

@@ -14,13 +14,16 @@
 #    Foundational, zero-dependency, type-safe generics and utility packages.
 # ------------------------------------------------------------------------------
 /apperror/          @umesh0492
+/buildinfo/         @umesh0492
 /configlayer/       @umesh0492
 /csvimport/         @umesh0492
 /deltasync/         @umesh0492
 /env/               @umesh0492
 /featureflag/       @umesh0492
 /geoutil/           @umesh0492
+/idgen/             @umesh0492
 /impersonation/     @umesh0492
+/runtimesettings/   @umesh0492
 /sliceutil/         @umesh0492
 /spacedrep/         @umesh0492
 /maputil/           @umesh0492
@@ -35,6 +38,7 @@
 #    Resilience, concurrency, state machines, rate limiting, caching & metrics.
 # ------------------------------------------------------------------------------
 /retry/             @umesh0492
+/batcher/           @umesh0492
 /circuitbreaker/    @umesh0492
 /ratelimit/         @umesh0492
 /workerpool/        @umesh0492
@@ -44,6 +48,7 @@
 /fsm/               @umesh0492
 /clock/             @umesh0492
 /metrics/           @umesh0492
+/tokenmgr/          @umesh0492
 
 # ------------------------------------------------------------------------------
 # 3. @go-libs-http-gin-agent (skills/go-libs-http-gin/SKILL.md)
@@ -82,6 +87,9 @@
 /jwks/              @umesh0492
 /cryptoutil/        @umesh0492
 /fieldcrypto/       @umesh0492
+/fileguard/         @umesh0492
+/oauthstate/        @umesh0492
+/revocation/        @umesh0492
 /telemetry/         @umesh0492
 /logger/            @umesh0492
 
