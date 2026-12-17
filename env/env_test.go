@@ -130,7 +130,8 @@ func TestParseAndLoadDotEnv(t *testing.T) {
 		"EMPTY=\n" +
 		"export EXPORTED_KEY=exp_val\n" +
 		"export\tTAB_EXPORT='single # literal' # trailing comment\n" +
-		"DOUBLE=\"line1\\nline2\\r\\t\\\"quoted\\\"\\\\end\" # comment\n"
+		"DOUBLE=\"line1\\nline2\\r\\t\\\"quoted\\\"\\\\\\$end\" # comment\n" +
+		"REGEX=\"^\\d+\\s+C:\\foo\"\n"
 
 	parsed, err := env.ParseDotEnv(strings.NewReader(raw))
 	require.NoError(t, err)
@@ -140,26 +141,44 @@ func TestParseAndLoadDotEnv(t *testing.T) {
 		"EMPTY":        "",
 		"EXPORTED_KEY": "exp_val",
 		"TAB_EXPORT":   "single # literal",
-		"DOUBLE":       "line1\nline2\r\t\"quoted\"\\end",
+		"DOUBLE":       "line1\nline2\r\t\"quoted\"\\$end",
+		"REGEX":        `^\d+\s+C:\foo`,
 	}, parsed)
 
-	// Malformed lines and reader errors.
+	// Nil reader fails closed instead of panicking.
+	_, err = env.ParseDotEnv(nil)
+	assert.True(t, errors.Is(err, env.ErrInvalidDotEnvLine))
+
+	// Malformed lines, NUL bytes, and reader errors (errors must never echo raw secret content).
 	badInputs := []string{
 		"NO_EQUALS_SIGN\n",
 		"=missing_key\n",
 		"1BADKEY=val\n",
+		"SECRET_TOKEN_SHOULD_NOT_LEAK-KEY=val\n",
 		"BAD-KEY=val\n",
 		"S='unterminated\n",
 		"S='ok' junk\n",
 		"D=\"unterminated\n",
 		"D=\"ok\" junk\n",
+		"NUL_VAL=abc\x00def\n",
 	}
 	for _, bad := range badInputs {
 		_, err := env.ParseDotEnv(strings.NewReader(bad))
 		assert.True(t, errors.Is(err, env.ErrInvalidDotEnvLine), "input=%q err=%v", bad, err)
+		assert.NotContains(t, err.Error(), "SECRET_TOKEN_SHOULD_NOT_LEAK")
 	}
 	_, err = env.ParseDotEnv(badEnvReader{})
 	assert.Error(t, err)
+
+	// Total size limit enforced cleanly (exact boundary passes, +1 byte fails with ErrDotEnvTooLarge).
+	env.SetMaxDotEnvBytesForTest(7)
+	defer env.ResetMaxDotEnvBytesForTest()
+	exactParsed, err := env.ParseDotEnv(strings.NewReader("A=12345"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"A": "12345"}, exactParsed)
+	_, err = env.ParseDotEnv(strings.NewReader("A=123456"))
+	assert.True(t, errors.Is(err, env.ErrDotEnvTooLarge), "err=%v", err)
+	env.ResetMaxDotEnvBytesForTest()
 
 	// LoadDotEnv respects existing process env; LoadDotEnvOverload overwrites.
 	dir := t.TempDir()

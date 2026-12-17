@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"strconv"
@@ -18,8 +19,14 @@ import (
 	"time"
 )
 
-// DefaultTTL is the default cache lifetime before a Store triggers a reload.
-const DefaultTTL = 30 * time.Second
+const (
+	// DefaultTTL is the default cache lifetime before a Store triggers a reload.
+	DefaultTTL = 30 * time.Second
+	// DefaultLoadTimeout is the default timeout applied to automatic background refreshes.
+	DefaultLoadTimeout = 10 * time.Second
+	// DefaultErrorBackoff is the default maximum failure cooldown for automatic reloads when TTL > 0.
+	DefaultErrorBackoff = 5 * time.Second
+)
 
 // ErrNilSource is returned by New when source is nil.
 var ErrNilSource = errors.New("runtimesettings: source must not be nil")
@@ -85,10 +92,13 @@ func (m *MapSource) Replace(values map[string]string) {
 }
 
 type config struct {
-	ttl     time.Duration
-	nowFn   func() time.Time
-	onError func(error)
-	initial map[string]string
+	ttl             time.Duration
+	loadTimeout     time.Duration
+	errorBackoff    time.Duration
+	errorBackoffSet bool
+	nowFn           func() time.Time
+	onError         func(error)
+	initial         map[string]string
 }
 
 // Option configures a Store created by New.
@@ -100,6 +110,28 @@ func WithTTL(ttl time.Duration) Option {
 	return func(c *config) {
 		if ttl >= 0 {
 			c.ttl = ttl
+		}
+	}
+}
+
+// WithLoadTimeout sets the context timeout applied to automatic reloads triggered
+// by read accessors. Non-positive durations are ignored.
+func WithLoadTimeout(d time.Duration) Option {
+	return func(c *config) {
+		if d > 0 {
+			c.loadTimeout = d
+		}
+	}
+}
+
+// WithErrorBackoff sets the cooldown after a failed reload during which read
+// accessors serve the last-known-good snapshot without hammering the Source.
+// Negative durations are ignored; zero disables backoff.
+func WithErrorBackoff(d time.Duration) Option {
+	return func(c *config) {
+		if d >= 0 {
+			c.errorBackoff = d
+			c.errorBackoffSet = true
 		}
 	}
 }
@@ -132,26 +164,31 @@ func WithInitial(values map[string]string) Option {
 }
 
 type reloadFlight struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	err     error
+	done        chan struct{}
+	cancel      context.CancelFunc
+	waiters     int
+	invalidated bool
+	err         error
 }
 
 // Store provides TTL-cached, singleflight-reloaded, fail-safe runtime settings
 // with typed and clamped accessors.
 type Store struct {
-	source  Source
-	ttl     time.Duration
-	nowFn   func() time.Time
-	onError func(error)
+	source       Source
+	ttl          time.Duration
+	loadTimeout  time.Duration
+	errorBackoff time.Duration
+	nowFn        func() time.Time
+	onError      func(error)
 
-	mu        sync.Mutex
-	values    map[string]string
-	loadedAt  time.Time
-	hasLoaded bool
-	stale     bool
-	flight    *reloadFlight
+	mu         sync.Mutex
+	values     map[string]string
+	loadedAt   time.Time
+	hasLoaded  bool
+	stale      bool
+	lastFailAt time.Time
+	hasFailed  bool
+	flight     *reloadFlight
 }
 
 // New creates a Store backed by source.
@@ -160,22 +197,29 @@ func New(source Source, opts ...Option) (*Store, error) {
 		return nil, ErrNilSource
 	}
 	cfg := config{
-		ttl:   DefaultTTL,
-		nowFn: time.Now,
+		ttl:         DefaultTTL,
+		loadTimeout: DefaultLoadTimeout,
+		nowFn:       time.Now,
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
+	backoff := cfg.errorBackoff
+	if !cfg.errorBackoffSet && cfg.ttl > 0 {
+		backoff = min(cfg.ttl, DefaultErrorBackoff)
+	}
 	seed := make(map[string]string, len(cfg.initial))
 	maps.Copy(seed, cfg.initial)
 	return &Store{
-		source:  source,
-		ttl:     cfg.ttl,
-		nowFn:   cfg.nowFn,
-		onError: cfg.onError,
-		values:  seed,
+		source:       source,
+		ttl:          cfg.ttl,
+		loadTimeout:  cfg.loadTimeout,
+		errorBackoff: backoff,
+		nowFn:        cfg.nowFn,
+		onError:      cfg.onError,
+		values:       seed,
 	}, nil
 }
 
@@ -210,16 +254,22 @@ func (s *Store) Refresh(ctx context.Context) error {
 func (s *Store) runReload(loadCtx context.Context, flight *reloadFlight) {
 	defer flight.cancel()
 
-	loaded, err := s.source.Load(loadCtx)
+	loaded, err := s.invokeLoad(loadCtx)
 
 	s.mu.Lock()
-	if err == nil {
-		cp := make(map[string]string, len(loaded))
-		maps.Copy(cp, loaded)
-		s.values = cp
-		s.loadedAt = s.nowFn()
-		s.hasLoaded = true
-		s.stale = false
+	if !flight.invalidated {
+		if err == nil {
+			cp := make(map[string]string, len(loaded))
+			maps.Copy(cp, loaded)
+			s.values = cp
+			s.loadedAt = s.nowFn()
+			s.hasLoaded = true
+			s.stale = false
+			s.hasFailed = false
+		} else {
+			s.lastFailAt = s.nowFn()
+			s.hasFailed = true
+		}
 	}
 	flight.err = err
 	if s.flight == flight {
@@ -233,6 +283,16 @@ func (s *Store) runReload(loadCtx context.Context, flight *reloadFlight) {
 	}
 }
 
+func (s *Store) invokeLoad(ctx context.Context) (loaded map[string]string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			loaded = nil
+			err = fmt.Errorf("runtimesettings: source load panic: %v", r)
+		}
+	}()
+	return s.source.Load(ctx)
+}
+
 func (s *Store) awaitReload(ctx context.Context, flight *reloadFlight) error {
 	select {
 	case <-flight.done:
@@ -241,18 +301,28 @@ func (s *Store) awaitReload(ctx context.Context, flight *reloadFlight) error {
 		s.mu.Lock()
 		flight.waiters--
 		if flight.waiters == 0 {
+			flight.invalidated = true
 			flight.cancel()
+			if s.flight == flight {
+				s.flight = nil
+			}
 		}
 		s.mu.Unlock()
 		return ctx.Err()
 	}
 }
 
-// Invalidate marks the current snapshot stale so the next lookup triggers a
-// reload while retaining the last-known-good values as a fallback on error.
+// Invalidate marks the current snapshot stale and invalidates any in-flight
+// reload so the next lookup triggers a fresh load while retaining the
+// last-known-good values as a fallback on error.
 func (s *Store) Invalidate() {
 	s.mu.Lock()
 	s.stale = true
+	s.hasFailed = false
+	if s.flight != nil {
+		s.flight.invalidated = true
+		s.flight = nil
+	}
 	s.mu.Unlock()
 }
 
@@ -348,9 +418,12 @@ func (s *Store) ensureFresh() {
 	now := s.nowFn()
 	s.mu.Lock()
 	fresh := s.hasLoaded && !s.stale && s.ttl > 0 && now.Sub(s.loadedAt) < s.ttl
+	backingOff := !fresh && s.hasFailed && s.errorBackoff > 0 && now.Sub(s.lastFailAt) < s.errorBackoff
 	s.mu.Unlock()
-	if !fresh {
-		_ = s.Refresh(context.Background())
+	if !fresh && !backingOff {
+		ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
+		defer cancel()
+		_ = s.Refresh(ctx)
 	}
 }
 

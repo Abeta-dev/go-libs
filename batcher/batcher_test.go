@@ -406,6 +406,131 @@ func TestBatcher_BlockPolicyWakesOnSpace(t *testing.T) {
 	}
 }
 
+func TestBatcher_ClosePreservesErrOnTimeoutPanicOnErrorAndMultiBatchDrain(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tickCh := make(chan time.Time, 2)
+	drainStarted := make(chan struct{})
+	drainRelease := make(chan struct{})
+	drainBoom := errors.New("final drain failed")
+
+	// 1. Close timeout must NOT lose closeErr for subsequent Close calls,
+	//    onError panic must be isolated, and queued Flush unblocks with ErrClosed on Close.
+	b, err := batcher.New[int](
+		func(_ context.Context, items []int) error {
+			if items[0] == 1 {
+				close(drainStarted)
+				<-drainRelease
+				return nil
+			}
+			if items[0] == 2 {
+				return drainBoom
+			}
+			return nil
+		},
+		batcher.WithFlushSize(10),
+		batcher.WithMaxBuffer(10),
+		batcher.WithOnError(func(error) { panic("observer panic") }),
+		batcher.WithTicker(func(time.Duration) (<-chan time.Time, func()) { return tickCh, func() {} }),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	_ = b.Enqueue(ctx, 1)
+	// Trigger worker into busy flush so a concurrent Flush blocks in select and wakes on <-b.closing.
+	tickCh <- time.Now()
+	<-drainStarted
+
+	flushErrCh := make(chan error, 1)
+	go func() {
+		flushErrCh <- b.Flush(ctx)
+	}()
+	time.Sleep(15 * time.Millisecond)
+
+	// Enqueue item 2 to be drained by Close (which returns drainBoom and panics in onError).
+	_ = b.Enqueue(ctx, 2)
+
+	shortCtx, cancel := context.WithTimeout(ctx, 15*time.Millisecond)
+	defer cancel()
+	if err := b.Close(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first Close timeout err = %v, want DeadlineExceeded", err)
+	}
+	if err := <-flushErrCh; !errors.Is(err, batcher.ErrClosed) {
+		t.Fatalf("blocked Flush on Close err = %v, want ErrClosed", err)
+	}
+
+	// Release worker and verify subsequent Close observes the real drain error.
+	close(drainRelease)
+	if err := b.Close(ctx); !errors.Is(err, drainBoom) {
+		t.Fatalf("second Close err = %v, want drainBoom", err)
+	}
+
+	// 2. Multi-batch size re-signaling (moreReady=true -> signalSize) + nil onError flush error path.
+	gate := make(chan struct{})
+	firstEntered := make(chan struct{})
+	allThreeFlushed := make(chan struct{})
+	var flushed atomic.Int32
+	b2, _ := batcher.New[int](
+		func(_ context.Context, items []int) error {
+			total := flushed.Add(int32(len(items)))
+			if total == 1 {
+				close(firstEntered)
+				<-gate
+			}
+			if total == 3 {
+				close(allThreeFlushed)
+				return drainBoom // exercises nil onError path
+			}
+			return nil
+		},
+		batcher.WithFlushSize(1),
+		batcher.WithMaxBuffer(4),
+		batcher.WithTicker(func(time.Duration) (<-chan time.Time, func()) { return tickCh, func() {} }),
+	)
+	_ = b2.Enqueue(ctx, 1)
+	<-firstEntered
+	// Buffer 2 more items while worker is busy -> popBatch for item 2 returns moreReady=true and re-signals sizeSig.
+	_ = b2.Enqueue(ctx, 2)
+	_ = b2.Enqueue(ctx, 3)
+	close(gate)
+	<-allThreeFlushed
+	if err := b2.Close(ctx); err != nil {
+		t.Fatalf("b2.Close: %v", err)
+	}
+
+	// 3. Coalesced sizeSig after Flush already emptied buffer exercises empty popBatch path.
+	gate3 := make(chan struct{})
+	entered3 := make(chan struct{})
+	b3, _ := batcher.New[int](
+		func(_ context.Context, items []int) error {
+			if items[0] == 10 {
+				close(entered3)
+				<-gate3
+			}
+			return nil
+		},
+		batcher.WithFlushSize(2),
+		batcher.WithMaxBuffer(4),
+		batcher.WithTicker(func(time.Duration) (<-chan time.Time, func()) { return tickCh, func() {} }),
+	)
+	_ = b3.Enqueue(ctx, 10)
+	tickCh <- time.Now()
+	<-entered3
+	// Fill 2 items (signals sizeSig while worker is busy in tick flush), then immediately call Flush
+	// which competes with sizeSig; after gate3 opens both drain cleanly.
+	_ = b3.Enqueue(ctx, 11)
+	_ = b3.Enqueue(ctx, 12)
+	close(gate3)
+	if err := b3.Flush(ctx); err != nil {
+		t.Fatalf("b3.Flush: %v", err)
+	}
+	if err := b3.Close(ctx); err != nil {
+		t.Fatalf("b3.Close: %v", err)
+	}
+}
+
 func ExampleBatcher() {
 	var total atomic.Int64
 	b, _ := batcher.New[int](func(_ context.Context, items []int) error {

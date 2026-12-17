@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:[+\d().\-]{5,}|(?:https?://)?(?:www\.)?(?:wa\.me|api\.whatsapp\.com/send|t\.me|telegram\.me)/[^\s<>()\[\]"']*)`)
+	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:(?:%2[bB]|\+)?(?:[\d().\-]|%20|[ \t]+[\d(]){4,}|(?:https?://)?(?:www\.)?(?:wa\.me|api\.whatsapp\.com/send|web\.whatsapp\.com/send|t\.me|telegram\.me)/[^\s<>()\[\]"']*)`)
 	reEmail       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	reTaxID       = regexp.MustCompile(`\b[A-Z]{5}\d{4}[A-Z]\b`)
 	rePhoneE164   = regexp.MustCompile(`\+[1-9](?:\d{0,2}[ \t\-]?\(\d{2,4}\)(?:[ \t\-]?\d){5,10}|(?:[ \t\-]?\d){7,14})\b`)
@@ -115,47 +115,63 @@ func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []
 
 	cfg := applyScrubOptions(opts)
 	out := text
+	sentinel := ""
+	if cfg.placeholder != "" {
+		sentinel = makeScrubSentinel(text)
+	}
 
 	var hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool
 
 	if cfg.redactContactLinks {
-		out, hasContactLink = replaceContactLinks(out, resolvePlaceholder(cfg.placeholder, redactedContactLink))
+		out, hasContactLink = replaceContactLinks(out, resolvePlaceholder(sentinel, redactedContactLink))
 	}
 	if cfg.redactSecrets {
 		var n int
 		out, n = scrubOTPsAndSecretsWithPlaceholders(
 			out,
-			resolvePlaceholder(cfg.placeholder, redactedOTP),
-			resolvePlaceholder(cfg.placeholder, redactedToken),
-			resolvePlaceholder(cfg.placeholder, redactedKey),
+			resolvePlaceholder(sentinel, redactedOTP),
+			resolvePlaceholder(sentinel, redactedToken),
+			resolvePlaceholder(sentinel, redactedKey),
 		)
 		hasSecret = n > 0
 	}
 	if cfg.redactEmails {
 		var n int
-		out, n = replaceWhole(out, reEmail, resolvePlaceholder(cfg.placeholder, redactedEmail))
+		out, n = replaceWhole(out, reEmail, resolvePlaceholder(sentinel, redactedEmail))
 		hasEmail = n > 0
 	}
 	if cfg.redactTaxIDs {
 		var n int
-		out, n = replaceWhole(out, reTaxID, resolvePlaceholder(cfg.placeholder, redactedTaxID))
+		out, n = replaceWhole(out, reTaxID, resolvePlaceholder(sentinel, redactedTaxID))
 		hasTaxID = n > 0
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneE164, resolvePlaceholder(cfg.placeholder, redactedPhone), allowE164Boundary)
+		out, changed = replaceIfAllowed(out, rePhoneE164, resolvePlaceholder(sentinel, redactedPhone), allowE164Boundary)
 		hasPhone = hasPhone || changed
 	}
 	if cfg.redactNumericIDs {
-		out, hasNumericID = replaceIfAllowed(out, reNumericID12, resolvePlaceholder(cfg.placeholder, redactedID), allowNumericIDBoundary)
+		out, hasNumericID = replaceIfAllowed(out, reNumericID12, resolvePlaceholder(sentinel, redactedID), allowNumericIDBoundary)
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneLocal, resolvePlaceholder(cfg.placeholder, redactedPhone), allowLocalPhoneBoundary)
+		out, changed = replaceIfAllowed(out, rePhoneLocal, resolvePlaceholder(sentinel, redactedPhone), allowLocalPhoneBoundary)
 		hasPhone = hasPhone || changed
 	}
 
-	return out, collectRedactedCategories(hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID)
+	cats := collectRedactedCategories(hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID)
+	if sentinel != "" && len(cats) > 0 {
+		out = strings.ReplaceAll(out, sentinel, cfg.placeholder)
+	}
+	return out, cats
+}
+
+func makeScrubSentinel(text string) string {
+	s := "\uE000\uE001"
+	for strings.Contains(text, s) {
+		s += "\uE001"
+	}
+	return s
 }
 
 func resolvePlaceholder(custom, fallback string) string {
@@ -174,17 +190,53 @@ func replaceContactLinks(text, repl string) (string, bool) {
 	var b strings.Builder
 	b.Grow(len(text))
 	last := 0
+	changed := false
 	for _, loc := range locs {
 		start, end := loc[0], loc[1]
+		if !allowContactLinkBoundary(text, start) {
+			continue
+		}
 		for end > start && isTrailingLinkPunct(text[end-1]) {
 			end--
+		}
+		if !isValidContactLinkMatch(text[start:end]) {
+			continue
 		}
 		b.WriteString(text[last:start])
 		b.WriteString(repl)
 		last = end
+		changed = true
+	}
+	if !changed {
+		return text, false
 	}
 	b.WriteString(text[last:])
 	return b.String(), true
+}
+
+func allowContactLinkBoundary(text string, start int) bool {
+	if start == 0 {
+		return true
+	}
+	prev := text[start-1]
+	return prev != '-' && prev != '.' && prev != '/'
+}
+
+func isValidContactLinkMatch(match string) bool {
+	lower := strings.ToLower(match)
+	if strings.HasPrefix(lower, "tel:") {
+		digits := 0
+		for i := len("tel:"); i < len(lower); i++ {
+			if isASCIIDigit(lower[i]) {
+				digits++
+			}
+		}
+		return digits >= 5
+	}
+	if strings.HasPrefix(lower, "mailto:") {
+		return len(lower) > len("mailto:")
+	}
+	return strings.Contains(lower, "/")
 }
 
 func isTrailingLinkPunct(c byte) bool {

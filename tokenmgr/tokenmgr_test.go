@@ -250,6 +250,102 @@ func TestManager_SingleflightCancelAndCASInvalidation(t *testing.T) {
 	}
 }
 
+func TestManager_PanicRecoveryZeroValOnInvalidExpiryShortTTLAndDetachedCancel(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	// 1. Panic in refresh is recovered cleanly and does not wedge subsequent calls.
+	var panicOnce atomic.Bool
+	mgrPanic, _ := tokenmgr.New[string, string](func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+		if panicOnce.CompareAndSwap(false, true) {
+			panic("idp boom")
+		}
+		return tokenmgr.Token[string]{Value: "recovered", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	})
+	if val, err := mgrPanic.Get(ctx, "p"); err == nil || val != "" {
+		t.Fatalf("panic Get = (%q, %v), want empty val + error", val, err)
+	}
+	if val, err := mgrPanic.Get(ctx, "p"); err != nil || val != "recovered" {
+		t.Fatalf("post-panic Get = (%q, %v), want recovered", val, err)
+	}
+
+	// 2. ErrInvalidExpiry must return zero value (never leak expired credential).
+	mgrExp, _ := tokenmgr.New[string, string](func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+		return tokenmgr.Token[string]{Value: "expired-secret", ExpiresAt: time.Now().Add(-time.Second)}, nil
+	})
+	if val, err := mgrExp.Get(ctx, "k"); !errors.Is(err, tokenmgr.ErrInvalidExpiry) || val != "" {
+		t.Fatalf("expired Get = (%q, %v), want (\"\", ErrInvalidExpiry)", val, err)
+	}
+
+	// 3. Short-lived token with TTL <= refreshBefore caches cleanly instead of infinite refresh loop.
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	var shortCalls atomic.Int32
+	mgrShort, _ := tokenmgr.New[string, string](
+		func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+			n := shortCalls.Add(1)
+			return tokenmgr.Token[string]{
+				Value:     fmt.Sprintf("short-%d", n),
+				ExpiresAt: clockFn().Add(2 * time.Minute),
+			}, nil
+		},
+		tokenmgr.WithRefreshBefore(5*time.Minute), // > 2m TTL
+		tokenmgr.WithClock(clockFn),
+	)
+	v1, err := mgrShort.Get(ctx, "k")
+	if err != nil || v1 != "short-1" {
+		t.Fatalf("short #1 = (%q, %v)", v1, err)
+	}
+	v2, err := mgrShort.Get(ctx, "k")
+	if err != nil || v2 != "short-1" || shortCalls.Load() != 1 {
+		t.Fatalf("short #2 should hit cache: (%q, %v, calls=%d)", v2, err, shortCalls.Load())
+	}
+	mu.Lock()
+	now = now.Add(time.Minute) // half of 2m TTL -> triggers proactive refresh
+	mu.Unlock()
+	v3, err := mgrShort.Get(ctx, "k")
+	if err != nil || v3 != "short-2" || shortCalls.Load() != 2 {
+		t.Fatalf("short #3 after half-life = (%q, %v, calls=%d)", v3, err, shortCalls.Load())
+	}
+
+	// 4. Detached canceled singleflight does NOT poison next live caller.
+	firstEntered := make(chan struct{})
+	firstUnblock := make(chan struct{})
+	var callNum atomic.Int32
+	mgrDetach, _ := tokenmgr.New[string, string](func(c context.Context, _ string) (tokenmgr.Token[string], error) {
+		n := callNum.Add(1)
+		if n == 1 {
+			close(firstEntered)
+			<-firstUnblock // ignores ctx cancel briefly so flight is still running when caller 2 arrives
+			return tokenmgr.Token[string]{}, c.Err()
+		}
+		return tokenmgr.Token[string]{Value: "live-ok", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	})
+	c1, cancel1 := context.WithCancel(ctx)
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := mgrDetach.Get(c1, "k")
+		done1 <- err
+	}()
+	<-firstEntered
+	cancel1()
+	if err := <-done1; !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller 1 err = %v, want context.Canceled", err)
+	}
+	// While call #1 is still blocked on firstUnblock, live caller #2 must start fresh and succeed.
+	got, err := mgrDetach.Get(ctx, "k")
+	close(firstUnblock)
+	if err != nil || got != "live-ok" {
+		t.Fatalf("live caller #2 = (%q, %v), want (live-ok, nil)", got, err)
+	}
+}
+
 func ExampleManager() {
 	mgr, _ := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
 		return tokenmgr.Token[string]{

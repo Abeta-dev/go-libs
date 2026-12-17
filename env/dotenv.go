@@ -7,16 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 )
 
 const maxDotEnvLineBytes = 1 << 20
 
-// ErrInvalidDotEnvLine is returned when a .env file contains malformed syntax.
-var ErrInvalidDotEnvLine = errors.New("env: invalid dotenv syntax")
+var (
+	// ErrInvalidDotEnvLine is returned when a .env file contains malformed syntax.
+	ErrInvalidDotEnvLine = errors.New("env: invalid dotenv syntax")
+	// ErrDotEnvTooLarge is returned when a .env stream exceeds the maximum permitted byte size.
+	ErrDotEnvTooLarge = errors.New("env: dotenv input exceeds maximum size")
 
-var osSetenv = os.Setenv
+	osSetenv            = os.Setenv
+	maxDotEnvTotalBytes = int64(16 << 20)
+)
 
 // LoadDotEnv parses a .env file at path and sets each variable in the current
 // process environment without overwriting variables that are already defined.
@@ -42,24 +49,52 @@ func loadDotEnvFile(path string, overload bool) error {
 	if err != nil {
 		return err
 	}
-	for k, v := range pairs {
+	for _, k := range slices.Sorted(maps.Keys(pairs)) {
 		if !overload {
 			if _, exists := os.LookupEnv(k); exists {
 				continue
 			}
 		}
-		if err := osSetenv(k, v); err != nil {
+		if err := osSetenv(k, pairs[k]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+type boundedDotEnvReader struct {
+	r         io.Reader
+	remaining int64
+}
+
+func (b *boundedDotEnvReader) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		var probe [1]byte
+		n, err := b.r.Read(probe[:])
+		if n > 0 {
+			return 0, ErrDotEnvTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.r.Read(p)
+	b.remaining -= int64(n)
+	return n, err
+}
+
 // ParseDotEnv parses KEY=VALUE entries from r supporting blank lines, # comments,
 // optional "export " prefixes, single-quoted literals, double-quoted escaped
 // strings, and unquoted values with trailing inline comments.
 func ParseDotEnv(r io.Reader) (map[string]string, error) {
-	scanner := bufio.NewScanner(r)
+	if r == nil {
+		return nil, fmt.Errorf("%w: nil reader", ErrInvalidDotEnvLine)
+	}
+	scanner := bufio.NewScanner(&boundedDotEnvReader{
+		r:         r,
+		remaining: maxDotEnvTotalBytes,
+	})
 	scanner.Buffer(make([]byte, 0, 4096), maxDotEnvLineBytes)
 
 	out := make(map[string]string)
@@ -96,11 +131,14 @@ func parseDotEnvLine(line string, lineNo int) (key, val string, err error) {
 	}
 	key = strings.TrimSpace(rawKey)
 	if !isValidEnvKey(key) {
-		return "", "", fmt.Errorf("%w at line %d: invalid key %q", ErrInvalidDotEnvLine, lineNo, key)
+		return "", "", fmt.Errorf("%w at line %d: invalid key name", ErrInvalidDotEnvLine, lineNo)
 	}
 	val, err = parseDotEnvValue(strings.TrimSpace(rawVal), lineNo)
 	if err != nil {
 		return "", "", err
+	}
+	if strings.IndexByte(val, 0) >= 0 {
+		return "", "", fmt.Errorf("%w at line %d: value contains NUL byte", ErrInvalidDotEnvLine, lineNo)
 	}
 	return key, val, nil
 }
@@ -160,7 +198,12 @@ func parseDoubleQuoted(rest string, lineNo int) (string, error) {
 		}
 		if c == '\\' && i+1 < len(rest) {
 			i++
-			b.WriteByte(unescapeDoubleQuoteChar(rest[i]))
+			if unescaped, ok := unescapeDoubleQuoteChar(rest[i]); ok {
+				b.WriteByte(unescaped)
+			} else {
+				b.WriteByte('\\')
+				b.WriteByte(rest[i])
+			}
 			continue
 		}
 		b.WriteByte(c)
@@ -168,16 +211,18 @@ func parseDoubleQuoted(rest string, lineNo int) (string, error) {
 	return "", fmt.Errorf("%w at line %d: unterminated double quote", ErrInvalidDotEnvLine, lineNo)
 }
 
-func unescapeDoubleQuoteChar(c byte) byte {
+func unescapeDoubleQuoteChar(c byte) (byte, bool) {
 	switch c {
 	case 'n':
-		return '\n'
+		return '\n', true
 	case 'r':
-		return '\r'
+		return '\r', true
 	case 't':
-		return '\t'
+		return '\t', true
+	case '"', '\\', '$':
+		return c, true
 	default:
-		return c
+		return 0, false
 	}
 }
 

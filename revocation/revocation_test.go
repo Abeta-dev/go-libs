@@ -297,6 +297,104 @@ func TestChecker_FailClosedFailOpenMinimalBackendAndTokenNegativeBypass(t *testi
 	}
 }
 
+type raceBackend struct {
+	mu      sync.Mutex
+	revoked map[string]bool
+	entered chan struct{}
+	release chan struct{}
+	blocked atomic.Bool
+}
+
+func (b *raceBackend) IsRevoked(_ context.Context, kind revocation.Kind, key string) (bool, error) {
+	b.mu.Lock()
+	val := b.revoked[string(kind)+":"+key]
+	b.mu.Unlock()
+	if !val && b.blocked.CompareAndSwap(false, true) {
+		close(b.entered)
+		<-b.release
+	}
+	return val, nil
+}
+
+func (b *raceBackend) Revoke(_ context.Context, kind revocation.Kind, key string, _ time.Time) error {
+	b.mu.Lock()
+	if b.revoked == nil {
+		b.revoked = make(map[string]bool)
+	}
+	b.revoked[string(kind)+":"+key] = true
+	b.mu.Unlock()
+	return nil
+}
+
+func TestMemoryBackend_PruneMonotonicAndCheckerNegativeRace(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
+	mb := revocation.NewMemoryBackend(
+		revocation.WithMemoryClock(func() time.Time { return now }),
+		revocation.WithMemoryPruneThreshold(2),
+		revocation.WithMemoryPruneThreshold(0),
+	)
+	ctx := context.Background()
+
+	// Already-expired Revoke / RevokeSubjectAt do not retain entries.
+	_ = mb.Revoke(ctx, revocation.KindToken, "already-exp", now.Add(-time.Second))
+	_ = mb.RevokeSubjectAt(ctx, "already-exp-sub", now, now.Add(-time.Second))
+	if mb.Len() != 0 {
+		t.Fatalf("Len after already-expired writes = %d, want 0", mb.Len())
+	}
+
+	// Out-of-order RevokeSubjectAt never downgrades active revokedAt backwards.
+	newer := now.Add(-time.Minute)
+	older := now.Add(-5 * time.Minute)
+	_ = mb.RevokeSubjectAt(ctx, "usr-mono", newer, now.Add(time.Hour))
+	_ = mb.RevokeSubjectAt(ctx, "usr-mono", older, now.Add(time.Hour))
+	gotAt, rev, err := mb.SubjectRevokedAt(ctx, "usr-mono")
+	if err != nil || !rev || !gotAt.Equal(newer) {
+		t.Fatalf("monotonic SubjectRevokedAt = (%v, %v, %v), want %v", gotAt, rev, err, newer)
+	}
+
+	// Opportunistic write pruning & explicit PruneExpired prevent unbounded memory growth.
+	_ = mb.Revoke(ctx, revocation.KindToken, "t1", now.Add(time.Second))
+	now = now.Add(2 * time.Second)
+	// len(items) == 2 >= pruneThreshold(2) triggers opportunistic sweep of expired t1.
+	_ = mb.Revoke(ctx, revocation.KindToken, "t2", now.Add(time.Second))
+	if mb.Len() != 2 { // usr-mono + t2
+		t.Fatalf("Len after opportunistic prune = %d, want 2", mb.Len())
+	}
+	now = now.Add(2 * time.Second)
+	if pruned := mb.PruneExpired(); pruned != 1 {
+		t.Fatalf("PruneExpired() = %d, want 1", pruned)
+	}
+
+	// Checker TOCTOU race: concurrent RevokeToken must NOT be overwritten by stale negative lookup.
+	rb := &raceBackend{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	chk, err := revocation.NewChecker(rb, revocation.WithNegativeTTL(time.Minute), revocation.WithPositiveTTL(time.Minute))
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = chk.IsTokenRevoked(ctx, "race-jti")
+	}()
+	<-rb.entered
+	if err := chk.RevokeToken(ctx, "race-jti", time.Time{}); err != nil {
+		t.Fatalf("RevokeToken: %v", err)
+	}
+	close(rb.release)
+	<-done
+
+	revoked, err := chk.IsTokenRevoked(ctx, "race-jti")
+	if err != nil || !revoked {
+		t.Fatalf("post-race IsTokenRevoked = (%v, %v), want (true, nil)", revoked, err)
+	}
+}
+
 func ExampleChecker() {
 	backend := revocation.NewMemoryBackend()
 	checker, _ := revocation.NewChecker(backend)

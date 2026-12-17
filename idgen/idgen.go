@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/big"
 	"strings"
 )
 
@@ -31,6 +30,8 @@ const (
 
 	maxPrefixLen   = 32
 	minTokenLength = 8
+	maxTokenLength = MaxEntropyBytes * 2
+	maxBase62Width = 86
 	base62Chars    = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
@@ -43,12 +44,11 @@ var (
 	ErrInvalidSeparator = errors.New("idgen: separator must be a single printable non-alphanumeric ASCII character")
 	// ErrInvalidAlphabet is returned when an unknown Alphabet strategy is selected.
 	ErrInvalidAlphabet = errors.New("idgen: invalid alphabet")
+	// ErrNilGenerator is returned when New is invoked on a nil Generator.
+	ErrNilGenerator = errors.New("idgen: generator must not be nil")
 )
 
-var (
-	base32LowerNoPad = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
-	big62            = big.NewInt(62)
-)
+var base32LowerNoPad = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // Alphabet selects the token encoding strategy used by a Generator.
 type Alphabet int
@@ -149,10 +149,14 @@ func NewGenerator(opts ...Option) (*Generator, error) {
 
 // New generates a prefixed identifier of the form "<prefix><sep><token>".
 func (g *Generator) New(prefix string) (string, error) {
+	if g == nil {
+		return "", ErrNilGenerator
+	}
 	if !isValidPrefix(prefix) {
 		return "", ErrInvalidPrefix
 	}
-	raw := make([]byte, g.entropyBytes)
+	var rawBuf [MaxEntropyBytes]byte
+	raw := rawBuf[:g.entropyBytes]
 	if _, err := io.ReadFull(g.reader, raw); err != nil {
 		return "", fmt.Errorf("idgen: entropy read failed: %w", err)
 	}
@@ -171,13 +175,16 @@ func (g *Generator) MustNew(prefix string) string {
 
 // Split divides id into its prefix and token components using the Generator's separator.
 func (g *Generator) Split(id string) (prefix, token string, ok bool) {
+	if g == nil {
+		return "", "", false
+	}
 	return splitWithSeparator(id, g.separator)
 }
 
 // Validate reports whether id has expectedPrefix and a token conforming to the
 // Generator's configured separator, alphabet, and exact encoded length.
 func (g *Generator) Validate(id, expectedPrefix string) bool {
-	if !isValidPrefix(expectedPrefix) {
+	if g == nil || !isValidPrefix(expectedPrefix) {
 		return false
 	}
 	prefix, token, ok := splitWithSeparator(id, g.separator)
@@ -211,13 +218,13 @@ func Split(id string) (prefix, token string, ok bool) {
 }
 
 // Validate reports whether id uses the default separator ("_"), matches
-// expectedPrefix, and has a valid URL-safe token of at least 8 characters.
+// expectedPrefix, and has a valid URL-safe token between 8 and 128 characters.
 func Validate(id, expectedPrefix string) bool {
 	if !isValidPrefix(expectedPrefix) {
 		return false
 	}
 	prefix, token, ok := splitWithSeparator(id, DefaultSeparator)
-	if !ok || prefix != expectedPrefix || len(token) < minTokenLength {
+	if !ok || prefix != expectedPrefix || len(token) < minTokenLength || len(token) > maxTokenLength {
 		return false
 	}
 	return isValidTokenForAlphabet(token, AlphabetBase64URL)
@@ -296,17 +303,32 @@ func encodeToken(raw []byte, a Alphabet, width int) string {
 }
 
 func encodeBase62Padded(raw []byte, width int) string {
-	out := make([]byte, width)
-	for i := range out {
-		out[i] = '0'
+	var out [maxBase62Width]byte
+	buf := out[:width]
+	for i := range buf {
+		buf[i] = '0'
 	}
-	n := new(big.Int).SetBytes(raw)
-	rem := new(big.Int)
-	for pos := width - 1; pos >= 0 && n.Sign() > 0; pos-- {
-		n.QuoRem(n, big62, rem)
-		out[pos] = base62Chars[rem.Int64()]
+	var num [MaxEntropyBytes]byte
+	n := copy(num[:], raw)
+	start := 0
+	for start < n && num[start] == 0 {
+		start++
 	}
-	return string(out)
+	pos := width - 1
+	for start < n {
+		var rem uint32
+		for i := start; i < n; i++ {
+			acc := (rem << 8) | uint32(num[i])
+			num[i] = byte((acc / 62) & 0xff)
+			rem = acc % 62
+		}
+		buf[pos] = base62Chars[rem]
+		pos--
+		for start < n && num[start] == 0 {
+			start++
+		}
+	}
+	return string(buf)
 }
 
 func isValidTokenForAlphabet(token string, a Alphabet) bool {

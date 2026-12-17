@@ -247,9 +247,9 @@ func (b *Batcher[T]) Enqueue(ctx context.Context, item T) error {
 		}
 		if b.count < b.maxBuffer {
 			b.pushLocked(item)
+			b.enqueued.Add(1)
 			shouldSignal := b.count >= b.flushSize
 			b.mu.Unlock()
-			b.enqueued.Add(1)
 			if shouldSignal {
 				b.signalSize()
 			}
@@ -259,14 +259,14 @@ func (b *Batcher[T]) Enqueue(ctx context.Context, item T) error {
 		switch b.overflowPolicy {
 		case DropOldest:
 			b.dropOldestAndPushLocked(item)
-			b.mu.Unlock()
 			b.dropped.Add(1)
 			b.enqueued.Add(1)
+			b.mu.Unlock()
 			b.signalSize()
 			return nil
 		case DropNewest:
-			b.mu.Unlock()
 			b.dropped.Add(1)
+			b.mu.Unlock()
 			return ErrBufferFull
 		default:
 			if b.spaceCh == nil {
@@ -288,6 +288,9 @@ func (b *Batcher[T]) Enqueue(ctx context.Context, item T) error {
 
 // Flush synchronously flushes all currently buffered items, honoring ctx.
 func (b *Batcher[T]) Flush(ctx context.Context) error {
+	if b.isClosing() {
+		return ErrClosed
+	}
 	req := flushRequest{ctx: ctx, done: make(chan error, 1)}
 	select {
 	case <-b.closing:
@@ -317,16 +320,7 @@ func (b *Batcher[T]) Close(ctx context.Context) error {
 	b.mu.Unlock()
 
 	if !alreadyClosed {
-		req := flushRequest{ctx: ctx, done: make(chan error, 1)}
-		b.closeCh <- req
-		select {
-		case err := <-req.done:
-			b.mu.Lock()
-			b.closeErr = err
-			b.mu.Unlock()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		b.closeCh <- flushRequest{ctx: ctx}
 	}
 
 	select {
@@ -369,56 +363,69 @@ func (b *Batcher[T]) run() {
 
 	for {
 		select {
-		case <-b.sizeSig:
-			_ = b.drainReadyBatches()
-		case <-tickCh:
-			_ = b.drainBackgroundAll()
-		case req := <-b.manualFlushCh:
-			req.done <- b.drainAll(req.ctx)
 		case req := <-b.closeCh:
-			req.done <- b.drainAll(req.ctx)
+			b.finishClose(req.ctx)
+			return
+		default:
+		}
+
+		select {
+		case <-b.sizeSig:
+			_ = b.drainOneReadyBatch()
+		case <-tickCh:
+			_ = b.drainBackgroundSnapshot()
+		case req := <-b.manualFlushCh:
+			req.done <- b.drainSnapshot(req.ctx)
+		case req := <-b.closeCh:
+			b.finishClose(req.ctx)
 			return
 		}
 	}
 }
 
-func (b *Batcher[T]) drainReadyBatches() error {
+func (b *Batcher[T]) finishClose(ctx context.Context) {
+	err := b.drainSnapshot(ctx)
+	b.mu.Lock()
+	b.closeErr = err
+	b.mu.Unlock()
+}
+
+func (b *Batcher[T]) drainOneReadyBatch() error {
+	batch, moreReady := b.popBatch(b.flushSize, true)
+	if len(batch) == 0 {
+		return nil
+	}
+	err := b.flushBackground(batch)
+	if moreReady && !b.isClosing() {
+		b.signalSize()
+	}
+	return err
+}
+
+func (b *Batcher[T]) drainBackgroundSnapshot() error {
+	remaining := b.Len()
 	var firstErr error
-	for {
-		batch := b.popBatch(b.flushSize, true)
-		if len(batch) == 0 {
-			return firstErr
-		}
+	for remaining > 0 && !b.isClosing() {
+		batch, _ := b.popBatch(min(b.flushSize, remaining), false)
+		remaining -= len(batch)
 		if err := b.flushBackground(batch); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
+	return firstErr
 }
 
-func (b *Batcher[T]) drainBackgroundAll() error {
+func (b *Batcher[T]) drainSnapshot(ctx context.Context) error {
+	remaining := b.Len()
 	var firstErr error
-	for {
-		batch := b.popBatch(b.flushSize, false)
-		if len(batch) == 0 {
-			return firstErr
-		}
-		if err := b.flushBackground(batch); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-}
-
-func (b *Batcher[T]) drainAll(ctx context.Context) error {
-	var firstErr error
-	for {
-		batch := b.popBatch(b.flushSize, false)
-		if len(batch) == 0 {
-			return firstErr
-		}
+	for remaining > 0 {
+		batch, _ := b.popBatch(min(b.flushSize, remaining), false)
+		remaining -= len(batch)
 		if err := b.invokeFlush(ctx, batch); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
+	return firstErr
 }
 
 func (b *Batcher[T]) flushBackground(batch []T) error {
@@ -434,9 +441,7 @@ func (b *Batcher[T]) invokeFlush(ctx context.Context, batch []T) (err error) {
 		}
 		if err != nil {
 			b.flushErrors.Add(1)
-			if b.onError != nil {
-				b.onError(err)
-			}
+			b.notifyError(err)
 			return
 		}
 		b.flushed.Add(uint64(len(batch)))
@@ -445,6 +450,25 @@ func (b *Batcher[T]) invokeFlush(ctx context.Context, batch []T) (err error) {
 		b.mu.Unlock()
 	}()
 	return b.flush(ctx, batch)
+}
+
+func (b *Batcher[T]) notifyError(err error) {
+	if b.onError == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	b.onError(err)
+}
+
+func (b *Batcher[T]) isClosing() bool {
+	select {
+	case <-b.closing:
+		return true
+	default:
+		return false
+	}
 }
 
 func (b *Batcher[T]) pushLocked(item T) {
@@ -458,12 +482,12 @@ func (b *Batcher[T]) dropOldestAndPushLocked(item T) {
 	b.head = (b.head + 1) % b.maxBuffer
 }
 
-func (b *Batcher[T]) popBatch(limit int, onlyIfFull bool) []T {
+func (b *Batcher[T]) popBatch(limit int, onlyIfFull bool) ([]T, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	if b.count == 0 || (onlyIfFull && b.count < limit) {
-		return nil
+		return nil, false
 	}
 	n := min(b.count, limit)
 	out := make([]T, n)
@@ -475,7 +499,7 @@ func (b *Batcher[T]) popBatch(limit int, onlyIfFull bool) []T {
 	}
 	b.count -= n
 	b.notifySpaceLocked()
-	return out
+	return out, b.count >= b.flushSize
 }
 
 func (b *Batcher[T]) notifySpaceLocked() {

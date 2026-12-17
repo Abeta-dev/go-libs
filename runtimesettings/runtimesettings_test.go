@@ -237,6 +237,130 @@ func TestStore_SingleflightFallbackAndCancellation(t *testing.T) {
 	<-soloCanceled
 }
 
+func TestStore_InvalidateInflightPanicRecoveryBackoffAndDetachedCancel(t *testing.T) {
+	t.Parallel()
+
+	// 1. Invalidate() while a reload is in flight prevents stale snapshot overwrite.
+	invStarted := make(chan struct{})
+	invRelease := make(chan struct{})
+	var invCalls atomic.Int32
+	invStore, _ := runtimesettings.New(
+		runtimesettings.FuncSource(func(_ context.Context) (map[string]string, error) {
+			if invCalls.Add(1) == 1 {
+				close(invStarted)
+				<-invRelease
+				return map[string]string{"ver": "stale"}, nil
+			}
+			return map[string]string{"ver": "fresh"}, nil
+		}),
+		runtimesettings.WithTTL(time.Hour),
+		runtimesettings.WithLoadTimeout(5*time.Second),
+		runtimesettings.WithLoadTimeout(0),
+		runtimesettings.WithErrorBackoff(time.Second),
+		runtimesettings.WithErrorBackoff(-time.Second),
+	)
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		_ = invStore.Refresh(context.Background())
+	}()
+	<-invStarted
+	invStore.Invalidate()
+	close(invRelease)
+	<-done1
+
+	// Because Invalidate marked flight #1 stale, the next read must fetch "fresh".
+	if got := invStore.String("ver", ""); got != "fresh" {
+		t.Fatalf("post-invalidate String = %q, want fresh", got)
+	}
+
+	// 2. Panic in Source.Load is recovered cleanly and triggers onError.
+	var panicOnce atomic.Bool
+	var errObserved atomic.Int32
+	panicStore, _ := runtimesettings.New(
+		runtimesettings.FuncSource(func(_ context.Context) (map[string]string, error) {
+			if panicOnce.CompareAndSwap(false, true) {
+				panic("config store panic")
+			}
+			return map[string]string{"ok": "yes"}, nil
+		}),
+		runtimesettings.WithOnError(func(error) { errObserved.Add(1) }),
+	)
+	if err := panicStore.Refresh(context.Background()); err == nil {
+		t.Fatal("expected error from panicking Source.Load")
+	}
+	if errObserved.Load() != 1 {
+		t.Fatalf("onError count = %d, want 1", errObserved.Load())
+	}
+	if err := panicStore.Refresh(context.Background()); err != nil || panicStore.String("ok", "") != "yes" {
+		t.Fatalf("post-panic recovery failed: err=%v val=%q", err, panicStore.String("ok", ""))
+	}
+
+	// 3. Failure backoff prevents synchronous reload storm while serving last-known-good snapshot.
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 17, 13, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	var failCalls atomic.Int32
+	backoffStore, _ := runtimesettings.New(
+		runtimesettings.FuncSource(func(_ context.Context) (map[string]string, error) {
+			failCalls.Add(1)
+			return nil, errors.New("backend down")
+		}),
+		runtimesettings.WithTTL(30*time.Second),
+		runtimesettings.WithErrorBackoff(5*time.Second),
+		runtimesettings.WithClock(clockFn),
+		runtimesettings.WithInitial(map[string]string{"k": "seed"}),
+	)
+	if got := backoffStore.String("k", ""); got != "seed" {
+		t.Fatalf("first fallback = %q, want seed", got)
+	}
+	if got := backoffStore.String("k", ""); got != "seed" {
+		t.Fatalf("second fallback = %q, want seed", got)
+	}
+	if failCalls.Load() != 1 {
+		t.Fatalf("expected error backoff to suppress repeat Load, got %d calls", failCalls.Load())
+	}
+	mu.Lock()
+	now = now.Add(6 * time.Second)
+	mu.Unlock()
+	_ = backoffStore.String("k", "")
+	if failCalls.Load() != 2 {
+		t.Fatalf("expected reload after backoff window, got %d calls", failCalls.Load())
+	}
+
+	// 4. Detached canceled singleflight does NOT poison next live Refresh caller.
+	dStarted := make(chan struct{})
+	dRelease := make(chan struct{})
+	var dCalls atomic.Int32
+	detachStore, _ := runtimesettings.New(runtimesettings.FuncSource(func(ctx context.Context) (map[string]string, error) {
+		if dCalls.Add(1) == 1 {
+			close(dStarted)
+			<-dRelease
+			return nil, ctx.Err()
+		}
+		return map[string]string{"mode": "live"}, nil
+	}))
+	c1, cancel1 := context.WithCancel(context.Background())
+	err1Ch := make(chan error, 1)
+	go func() {
+		err1Ch <- detachStore.Refresh(c1)
+	}()
+	<-dStarted
+	cancel1()
+	if err := <-err1Ch; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Refresh err = %v", err)
+	}
+	err2 := detachStore.Refresh(context.Background())
+	close(dRelease)
+	if err2 != nil || detachStore.String("mode", "") != "live" {
+		t.Fatalf("post-detach live Refresh err=%v mode=%q", err2, detachStore.String("mode", ""))
+	}
+}
+
 func ExampleStore() {
 	src := runtimesettings.NewMapSource(map[string]string{
 		"max_concurrency": "250",

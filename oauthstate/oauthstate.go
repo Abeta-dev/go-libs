@@ -30,6 +30,10 @@ const (
 	DefaultPKCEVerifierBytes = 32
 	// DefaultStateBytes is the default entropy size for CSRF state tokens.
 	DefaultStateBytes = 32
+	// MinStateBytes is the minimum permitted CSRF state entropy size (128 bits).
+	MinStateBytes = 16
+	// MaxStateBytes is the maximum permitted CSRF state entropy size (512 bits).
+	MaxStateBytes = 64
 	// DefaultTTL is the default sealed token lifetime when WithTTL is not specified.
 	DefaultTTL = 10 * time.Minute
 
@@ -46,6 +50,8 @@ var (
 	ErrExpiredToken = errors.New("oauthstate: sealed token expired")
 	// ErrInvalidTTL is returned when a non-positive TTL is provided.
 	ErrInvalidTTL = errors.New("oauthstate: ttl must be positive")
+	// ErrInvalidStateSize is returned when a positive CSRF state byte size is outside [MinStateBytes, MaxStateBytes].
+	ErrInvalidStateSize = errors.New("oauthstate: state entropy size must be between 16 and 64 bytes")
 )
 
 var (
@@ -123,12 +129,15 @@ func GenerateState(numBytes int) (string, error) {
 }
 
 // GenerateStateFromReader generates a URL-safe CSRF state token drawing numBytes from r.
+// If numBytes <= 0, DefaultStateBytes (32) is used; otherwise numBytes must be in [MinStateBytes, MaxStateBytes].
 func GenerateStateFromReader(r io.Reader, numBytes int) (string, error) {
 	if r == nil {
 		r = randReader
 	}
 	if numBytes <= 0 {
 		numBytes = DefaultStateBytes
+	} else if numBytes < MinStateBytes || numBytes > MaxStateBytes {
+		return "", ErrInvalidStateSize
 	}
 	buf := make([]byte, numBytes)
 	if _, err := io.ReadFull(r, buf); err != nil {
@@ -261,9 +270,14 @@ func (s *Sealer) SealWithTTL(payload any, aad []byte, ttl time.Duration) (string
 		return "", ErrInvalidTTL
 	}
 	now := s.nowFn().UTC()
+	iatMs := now.UnixMilli()
+	expMs := now.Add(ttl).UnixMilli()
+	if expMs <= iatMs {
+		expMs = iatMs + 1
+	}
 	envBytes, err := json.Marshal(encodeEnvelope{
-		Iat: now.Unix(),
-		Exp: now.Add(ttl).Unix(),
+		Iat: iatMs,
+		Exp: expMs,
 		Pl:  payload,
 	})
 	if err != nil {
@@ -307,18 +321,29 @@ func (s *Sealer) Open(token string, aad []byte, dst any) error {
 	if err := json.Unmarshal(plain, &env); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
-	nowUnix := s.nowFn().UTC().Unix()
-	skewSec := int64(s.maxSkew / time.Second)
-	if env.Exp <= 0 || nowUnix > env.Exp+skewSec {
-		return ErrExpiredToken
-	}
-	if env.Iat > nowUnix+skewSec {
-		return ErrInvalidToken
+	defer clear(env.Pl)
+	if err := s.validateEnvelopeWindow(env.Iat, env.Exp); err != nil {
+		return err
 	}
 	if dst != nil {
 		if err := json.Unmarshal(env.Pl, dst); err != nil {
 			return fmt.Errorf("oauthstate: unmarshal payload failed: %w", err)
 		}
+	}
+	return nil
+}
+
+func (s *Sealer) validateEnvelopeWindow(iatMs, expMs int64) error {
+	if iatMs <= 0 || expMs < iatMs {
+		return ErrInvalidToken
+	}
+	nowMs := s.nowFn().UTC().UnixMilli()
+	skewMs := s.maxSkew.Milliseconds()
+	if nowMs > expMs && nowMs-skewMs > expMs {
+		return ErrExpiredToken
+	}
+	if iatMs-skewMs > nowMs {
+		return ErrInvalidToken
 	}
 	return nil
 }
@@ -371,7 +396,7 @@ func ClassifyOAuthError(statusCode int, oauthErrCode string) ErrorClass {
 		return ErrorClassTransient
 	}
 	switch {
-	case statusCode == 429 || statusCode == 408 || statusCode >= 500:
+	case statusCode == 429 || statusCode == 408 || (statusCode >= 500 && statusCode <= 599):
 		return ErrorClassTransient
 	case statusCode == 401 || statusCode == 403:
 		return ErrorClassPermanent

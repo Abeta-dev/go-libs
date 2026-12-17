@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,12 @@ func TestPKCEAndState(t *testing.T) {
 	}
 	if _, err := oauthstate.GenerateStateFromReader(errReader{}, 16); err == nil {
 		t.Fatal("expected error from failing state reader")
+	}
+	if _, err := oauthstate.GenerateState(1); !errors.Is(err, oauthstate.ErrInvalidStateSize) {
+		t.Fatalf("GenerateState(1) err = %v, want ErrInvalidStateSize", err)
+	}
+	if _, err := oauthstate.GenerateState(oauthstate.MaxStateBytes + 1); !errors.Is(err, oauthstate.ErrInvalidStateSize) {
+		t.Fatalf("GenerateState(65) err = %v, want ErrInvalidStateSize", err)
 	}
 }
 
@@ -147,13 +154,39 @@ func TestSealer_SealOpenExpiryAADAndErrors(t *testing.T) {
 		}
 	}
 
-	// Valid AEAD ciphertext containing invalid JSON envelope fails closed.
+	// Valid AEAD ciphertext containing invalid JSON or invalid iat/exp envelope fails closed.
 	block, _ := aes.NewCipher(testKey())
 	aead, _ := cipher.NewGCM(block)
 	nonce := make([]byte, aead.NonceSize())
-	rawBadJSON := aead.Seal(nonce, nonce, []byte("not-json"), aad)
-	if err := sealer.Open(base64.RawURLEncoding.EncodeToString(rawBadJSON), aad, &out); !errors.Is(err, oauthstate.ErrInvalidToken) {
-		t.Fatalf("invalid json envelope err = %v, want ErrInvalidToken", err)
+	for _, rawPlain := range []string{"not-json", `{"iat":0,"exp":100,"pl":{}}`, `{"iat":200,"exp":100,"pl":{}}`} {
+		sealed := aead.Seal(append([]byte(nil), nonce...), nonce, []byte(rawPlain), aad)
+		if err := sealer.Open(base64.RawURLEncoding.EncodeToString(sealed), aad, &out); !errors.Is(err, oauthstate.ErrInvalidToken) {
+			t.Fatalf("envelope %q err = %v, want ErrInvalidToken", rawPlain, err)
+		}
+	}
+
+	// Sub-millisecond TTL advances expMs past iatMs and extreme skew does not overflow.
+	subTok, err := sealer.SealWithTTL(in, aad, 500*time.Microsecond)
+	if err != nil {
+		t.Fatalf("SealWithTTL(500us): %v", err)
+	}
+	if err := sealer.Open(subTok, aad, &out); err != nil {
+		t.Fatalf("Open(subTok): %v", err)
+	}
+	skewSealer, err := oauthstate.NewSealer(
+		testKey(),
+		oauthstate.WithNowFunc(func() time.Time { return now }),
+		oauthstate.WithMaxClockSkew(time.Duration(math.MaxInt64)),
+	)
+	if err != nil {
+		t.Fatalf("NewSealer(MaxInt64 skew): %v", err)
+	}
+	skewTok, err := skewSealer.Seal(in, aad)
+	if err != nil {
+		t.Fatalf("skewSealer.Seal: %v", err)
+	}
+	if err := skewSealer.Open(skewTok, aad, &out); err != nil {
+		t.Fatalf("skewSealer.Open: %v", err)
 	}
 }
 
@@ -235,6 +268,7 @@ func TestClassifyOAuthError(t *testing.T) {
 		{401, "", oauthstate.ErrorClassPermanent, true},
 		{403, "", oauthstate.ErrorClassPermanent, true},
 		{400, "custom_other", oauthstate.ErrorClassUnknown, false},
+		{999, "", oauthstate.ErrorClassUnknown, false},
 	}
 
 	for _, tc := range cases {

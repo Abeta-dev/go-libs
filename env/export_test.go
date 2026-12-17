@@ -11,3 +11,11 @@ func SetOSSetenvForTest(fn func(key, value string) error) {
 func ResetOSSetenvForTest() {
 	osSetenv = os.Setenv
 }
+
+func SetMaxDotEnvBytesForTest(n int64) {
+	maxDotEnvTotalBytes = n
+}
+
+func ResetMaxDotEnvBytesForTest() {
+	maxDotEnvTotalBytes = 16 << 20
+}

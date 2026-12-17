@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +23,8 @@ var (
 	ErrExpiredSignedToken = errors.New("cryptoutil: signed token expired")
 	// ErrInvalidTokenTTL is returned when Sign is called with a non-positive TTL.
 	ErrInvalidTokenTTL = errors.New("cryptoutil: token ttl must be positive")
+	// ErrInvalidTokenPrefix is returned when WithTokenPrefix contains CR or LF characters.
+	ErrInvalidTokenPrefix = errors.New("cryptoutil: token prefix must not contain CR or LF")
 )
 
 // SignedTokenOption configures a SignedTokenCodec.
@@ -89,6 +92,9 @@ func NewSignedTokenCodec(secret []byte, opts ...SignedTokenOption) (*SignedToken
 			opt(codec)
 		}
 	}
+	if strings.ContainsAny(codec.prefix, "\r\n") {
+		return nil, ErrInvalidTokenPrefix
+	}
 	return codec, nil
 }
 
@@ -101,18 +107,22 @@ func (c *SignedTokenCodec) Sign(payload any, ttl time.Duration) (string, error) 
 		return "", ErrInvalidTokenTTL
 	}
 	now := c.nowFn().UTC()
+	iatMs := now.UnixMilli()
+	expMs := now.Add(ttl).UnixMilli()
+	if expMs <= iatMs {
+		expMs = iatMs + 1
+	}
 	raw, err := json.Marshal(signedTokenEncodeEnvelope{
-		Iat: now.Unix(),
-		Exp: now.Add(ttl).Unix(),
+		Iat: iatMs,
+		Exp: expMs,
 		Pl:  payload,
 	})
 	if err != nil {
 		return "", fmt.Errorf("cryptoutil: marshal signed token payload failed: %w", err)
 	}
 	body := base64.RawURLEncoding.EncodeToString(raw)
-	signingInput := c.prefix + body
-	sig := c.computeMAC(signingInput)
-	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+	sig := c.computeMAC(body)
+	return c.prefix + body + "." + base64.RawURLEncoding.EncodeToString(sig[:]), nil
 }
 
 // Verify checks the token prefix, constant-time HMAC-SHA256 signature, and
@@ -130,13 +140,16 @@ func (c *SignedTokenCodec) Verify(token string, dst any) error {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSignedToken, err)
 	}
+	if env.Iat <= 0 || env.Exp < env.Iat {
+		return ErrInvalidSignedToken
+	}
 
-	nowUnix := c.nowFn().UTC().Unix()
-	skewSec := int64(c.clockSkew / time.Second)
-	if env.Exp <= 0 || nowUnix > env.Exp+skewSec {
+	nowMs := c.nowFn().UTC().UnixMilli()
+	skewMs := c.clockSkew.Milliseconds()
+	if nowMs > env.Exp && nowMs-skewMs > env.Exp {
 		return ErrExpiredSignedToken
 	}
-	if env.Iat > nowUnix+skewSec {
+	if env.Iat-skewMs > nowMs {
 		return ErrInvalidSignedToken
 	}
 	if dst != nil {
@@ -163,7 +176,8 @@ func (c *SignedTokenCodec) verifyAndDecodeBody(token string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidSignedToken, err)
 	}
-	if !hmac.Equal(c.computeMAC(c.prefix+body), providedMAC) {
+	expectedMAC := c.computeMAC(body)
+	if !hmac.Equal(expectedMAC[:], providedMAC) {
 		return nil, ErrInvalidSignedToken
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(body)
@@ -173,8 +187,15 @@ func (c *SignedTokenCodec) verifyAndDecodeBody(token string) ([]byte, error) {
 	return raw, nil
 }
 
-func (c *SignedTokenCodec) computeMAC(signingInput string) []byte {
+func (c *SignedTokenCodec) computeMAC(body string) [sha256.Size]byte {
 	mac := hmac.New(sha256.New, c.secret)
-	_, _ = mac.Write([]byte(signingInput))
-	return mac.Sum(nil)
+	var lenBuf [20]byte
+	_, _ = mac.Write(strconv.AppendInt(lenBuf[:0], int64(len(c.prefix)), 10))
+	_, _ = mac.Write([]byte{':'})
+	_, _ = mac.Write([]byte(c.prefix))
+	_, _ = mac.Write([]byte{'.'})
+	_, _ = mac.Write([]byte(body))
+	var sum [sha256.Size]byte
+	mac.Sum(sum[:0])
+	return sum
 }

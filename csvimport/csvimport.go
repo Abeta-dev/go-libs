@@ -313,7 +313,7 @@ func readHeaderRecord(reader *csv.Reader, maxColumns int) ([]string, error) {
 		if len(rec) > maxColumns {
 			return nil, fmt.Errorf("%w: limit is %d columns", ErrColumnLimitExceeded, maxColumns)
 		}
-		if len(rec) == 1 && strings.TrimSpace(rec[0]) == "" {
+		if isBlankRecord(rec) {
 			continue
 		}
 		return rec, nil

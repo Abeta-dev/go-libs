@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"path"
@@ -41,8 +42,6 @@ const (
 	mimePPTX  = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 	mimeText  = "text/plain"
 	mimeOctet = "application/octet-stream"
-
-	activeScanPrefixBytes = 4096
 )
 
 var (
@@ -103,7 +102,13 @@ var activeMarkupTokens = []string{
 	"<iframe",
 	"<object",
 	"<embed",
+	"<body",
+	"<img",
+	"<style",
+	"<math",
 	"javascript:",
+	"vbscript:",
+	"data:text/html",
 }
 
 var dangerousArchiveExts = []string{
@@ -175,10 +180,10 @@ func WithMaxUncompressedBytes(n int64) Option {
 }
 
 // WithMaxCompressionRatio sets the maximum uncompressed-to-compressed ratio permitted for archives.
-// Non-positive values are ignored.
+// Non-positive, NaN, or infinite values are ignored.
 func WithMaxCompressionRatio(ratio float64) Option {
 	return func(c *config) {
-		if ratio > 0 {
+		if !math.IsNaN(ratio) && !math.IsInf(ratio, 0) && ratio > 0 {
 			c.maxCompressionRatio = ratio
 		}
 	}
@@ -238,13 +243,18 @@ func Verify(data []byte, declaredMIME string, opts ...Option) (Result, error) {
 }
 
 // Verify inspects data and returns a Result if the payload passes all configured checks.
+// A nil Verifier behaves identically to New().
 func (v *Verifier) Verify(data []byte, declaredMIME string) (Result, error) {
+	cfg := defaultConfig()
+	if v != nil {
+		cfg = v.cfg
+	}
 	if len(data) == 0 {
 		return Result{}, ErrEmptyPayload
 	}
 	size := int64(len(data))
-	if size > v.cfg.maxPayloadBytes {
-		return Result{}, fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, size, v.cfg.maxPayloadBytes)
+	if size > cfg.maxPayloadBytes {
+		return Result{}, fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, size, cfg.maxPayloadBytes)
 	}
 
 	declared := normalizeMIME(declaredMIME)
@@ -264,7 +274,7 @@ func (v *Verifier) Verify(data []byte, declaredMIME string) (Result, error) {
 	}
 
 	if detected == mimeZIP {
-		ooxmlMIME, entries, inflated, archErr := inspectArchive(data, v.cfg)
+		ooxmlMIME, entries, inflated, archErr := inspectArchive(data, cfg)
 		if archErr != nil {
 			return Result{}, archErr
 		}
@@ -275,13 +285,13 @@ func (v *Verifier) Verify(data []byte, declaredMIME string) (Result, error) {
 		}
 	}
 
-	if len(v.cfg.allowedMIMEs) > 0 {
-		if _, ok := v.cfg.allowedMIMEs[res.DetectedMIME]; !ok {
+	if len(cfg.allowedMIMEs) > 0 {
+		if _, ok := cfg.allowedMIMEs[res.DetectedMIME]; !ok {
 			return Result{}, fmt.Errorf("%w: %s", ErrUnsupportedType, res.DetectedMIME)
 		}
 	}
 
-	if v.cfg.requireDeclaredMatch && declared != "" && !mimeCompatible(declared, res.DetectedMIME) {
+	if cfg.requireDeclaredMatch && declared != "" && !mimeCompatible(declared, res.DetectedMIME) {
 		return Result{}, fmt.Errorf("%w: declared %q, detected %q", ErrMIMEMismatch, declared, res.DetectedMIME)
 	}
 
@@ -333,18 +343,45 @@ func matchBinaryMagic(data []byte) string {
 }
 
 func hasActiveMarkup(data []byte) bool {
-	head := data
-	if len(head) > activeScanPrefixBytes {
-		head = head[:activeScanPrefixBytes]
-	}
-	head = bytes.TrimPrefix(head, utf8BOM)
-	lower := strings.ToLower(strings.TrimSpace(string(head)))
+	body := bytes.TrimPrefix(data, utf8BOM)
 	for _, token := range activeMarkupTokens {
-		if strings.Contains(lower, token) {
+		if containsFoldASCII(body, token) {
 			return true
 		}
 	}
 	return false
+}
+
+func containsFoldASCII(haystack []byte, lowerNeedle string) bool {
+	nLen := len(lowerNeedle)
+	if len(haystack) < nLen {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(haystack) - nLen
+	for i := 0; i <= limit; i++ {
+		if asciiLower(haystack[i]) != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < nLen; j++ {
+			if asciiLower(haystack[i+j]) != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func asciiLower(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
 }
 
 func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, totalUncompressed int64, err error) {
@@ -358,6 +395,9 @@ func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, tot
 
 	var hasContentTypes, hasWord, hasXL, hasPPT bool
 	for _, f := range zr.File {
+		if f.Mode()&fs.ModeSymlink != 0 {
+			return "", 0, 0, fmt.Errorf("%w: symlink entry %q", ErrPathTraversal, f.Name)
+		}
 		if isUnsafeArchivePath(f.Name) {
 			return "", 0, 0, fmt.Errorf("%w: %q", ErrPathTraversal, f.Name)
 		}
@@ -400,9 +440,20 @@ func readArchiveEntryBounded(f *zip.File, remaining int64) (int64, error) {
 	}
 	defer func() { _ = rc.Close() }()
 
-	n, err := io.Copy(io.Discard, io.LimitReader(rc, remaining+1))
+	return copyBoundedEntry(rc, f.Name, remaining)
+}
+
+func copyBoundedEntry(rc io.Reader, name string, remaining int64) (int64, error) {
+	limit := remaining
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	n, err := io.Copy(io.Discard, io.LimitReader(rc, limit))
 	if err != nil {
-		return 0, fmt.Errorf("%w: corrupt archive entry %q: %w", ErrUnsafeContent, f.Name, err)
+		return 0, fmt.Errorf("%w: corrupt archive entry %q: %w", ErrUnsafeContent, name, err)
+	}
+	if n > remaining {
+		return 0, fmt.Errorf("%w: entry %q exceeds uncompressed byte budget", ErrZipBomb, name)
 	}
 	return n, nil
 }
@@ -444,13 +495,14 @@ func isUnsafeArchivePath(name string) bool {
 
 func isDangerousArchiveEntry(name string) bool {
 	lower := strings.ToLower(path.Clean(name))
-	if strings.Contains(lower, "vbaproject.bin") ||
+	if strings.Contains(lower, "vbaproject") ||
 		strings.Contains(lower, "vbadata.xml") ||
 		strings.HasPrefix(lower, "activex/") ||
 		strings.Contains(lower, "/activex/") ||
 		strings.Contains(lower, "/embeddings/") ||
 		strings.HasPrefix(lower, "embeddings/") ||
 		strings.Contains(lower, "xl/macrosheets/") ||
+		strings.Contains(lower, "xl/dialogsheets/") ||
 		strings.Contains(lower, "oleobject") {
 		return true
 	}

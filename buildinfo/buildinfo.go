@@ -7,7 +7,6 @@
 package buildinfo
 
 import (
-	"maps"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -77,12 +76,8 @@ func Merge(base, overrides Info) Info {
 	}
 	if len(base.Extra) > 0 || len(overrides.Extra) > 0 {
 		merged := make(map[string]string, len(base.Extra)+len(overrides.Extra))
-		maps.Copy(merged, base.Extra)
-		for k, v := range overrides.Extra {
-			if tk := strings.TrimSpace(k); tk != "" {
-				merged[tk] = v
-			}
-		}
+		copyTrimmedExtra(merged, base.Extra)
+		copyTrimmedExtra(merged, overrides.Extra)
 		if len(merged) > 0 {
 			out.Extra = merged
 		}
@@ -90,11 +85,20 @@ func Merge(base, overrides Info) Info {
 	return out
 }
 
-// ShortCommit returns up to the first 7 characters of the trimmed Commit hash.
+func copyTrimmedExtra(dst, src map[string]string) {
+	for k, v := range src {
+		if tk := strings.TrimSpace(k); tk != "" {
+			dst[tk] = v
+		}
+	}
+}
+
+// ShortCommit returns up to the first 7 Unicode runes of the trimmed Commit hash.
 func (i Info) ShortCommit() string {
 	c := strings.TrimSpace(i.Commit)
-	if len(c) > shortCommitLen {
-		return c[:shortCommitLen]
+	runes := []rune(c)
+	if len(runes) > shortCommitLen {
+		return string(runes[:shortCommitLen])
 	}
 	return c
 }
@@ -116,8 +120,10 @@ func (i Info) AppVersion() string {
 func (i Info) Map() map[string]string {
 	out := make(map[string]string, len(i.Extra)+6)
 	for k, v := range i.Extra {
-		if tk := strings.TrimSpace(k); tk != "" && strings.TrimSpace(v) != "" {
-			out[tk] = v
+		tk := strings.TrimSpace(k)
+		tv := strings.TrimSpace(v)
+		if tk != "" && tv != "" {
+			out[tk] = tv
 		}
 	}
 	if v := strings.TrimSpace(i.Version); v != "" {

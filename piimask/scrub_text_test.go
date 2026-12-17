@@ -166,4 +166,30 @@ func TestScrubTextWithOptions_PlaceholderAndContactLinks(t *testing.T) {
 	if gotClean != clean || len(catsClean) != 0 {
 		t.Fatalf("clean = (%q, %v)", gotClean, catsClean)
 	}
+
+	// Custom placeholder resembling PII must NOT be re-scanned or fabricate extra categories,
+	// even if input already contains the internal sentinel prefix.
+	piiLikePlaceholder := "redacted@invalid.local"
+	sentinelCollisionIn := "\uE000\uE001 Call tel:+91 98765 43210 or tel:%2B919876543210"
+	gotPh, catsPh := piimask.ScrubTextWithOptions(
+		sentinelCollisionIn,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithRedactPhones(false),
+		piimask.WithPlaceholder(piiLikePlaceholder),
+	)
+	wantPh := "\uE000\uE001 Call redacted@invalid.local or redacted@invalid.local"
+	if gotPh != wantPh || !slices.Equal(catsPh, []string{"contact_link"}) {
+		t.Fatalf("sentinel/tel = (%q, %v), want (%q, [contact_link])", gotPh, catsPh, wantPh)
+	}
+
+	// Contact link at index 0 is redacted, while hyphenated domains (not-t.me) and degenerate tel:..... are preserved.
+	atStart, catsStart := piimask.ScrubTextWithOptions("t.me/alice_handle", piimask.WithRedactContactLinks(true))
+	if atStart != "[REDACTED_CONTACT_LINK]" || !slices.Equal(catsStart, []string{"contact_link"}) {
+		t.Fatalf("atStart = (%q, %v)", atStart, catsStart)
+	}
+	nonLinks := "Visit https://not-t.me/foo and tel:..... and mailto:."
+	gotNon, catsNon := piimask.ScrubTextWithOptions(nonLinks, piimask.WithRedactContactLinks(true))
+	if gotNon != nonLinks || len(catsNon) != 0 {
+		t.Fatalf("nonLinks = (%q, %v), want unchanged with no categories", gotNon, catsNon)
+	}
 }

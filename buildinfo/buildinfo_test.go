@@ -121,6 +121,19 @@ func TestMergeShortCommitAppVersionAndMaps(t *testing.T) {
 	if am["version"] != "v2.0.0" || am["region"] != "ap-south-1" {
 		t.Fatalf("AnyMap() = %+v", am)
 	}
+
+	// Asymmetric whitespace keys in base.Extra and overrides.Extra merge deterministically without duplicates,
+	// Extra values are trimmed in Map(), and ShortCommit slices UTF-8 runes safely.
+	asym := buildinfo.Merge(
+		buildinfo.Info{Extra: map[string]string{" env ": "staging", "   ": "dropped"}},
+		buildinfo.Info{Commit: "éééééééé", Extra: map[string]string{"env": "  prod  "}},
+	)
+	if len(asym.Extra) != 1 || asym.Map()["env"] != "prod" {
+		t.Fatalf("asymmetric Merge/Map = (%+v, %+v)", asym.Extra, asym.Map())
+	}
+	if asym.ShortCommit() != "ééééééé" {
+		t.Fatalf("UTF-8 ShortCommit() = %q", asym.ShortCommit())
+	}
 }
 
 func ExampleMerge() {

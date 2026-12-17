@@ -123,12 +123,12 @@ func TestParse_BOMQuotedCRLFAndLeadingWhitespaceLines(t *testing.T) {
 		t.Fatalf("unexpected BOM quoted CRLF result: %+v", res)
 	}
 
-	withLeadingSpace := "   \nname,email\nAlice,alice@example.com\n"
+	withLeadingSpace := "   \n,,,\nname,email\nAlice,alice@example.com\n"
 	res2, err := csvimport.Parse(strings.NewReader(withLeadingSpace), nil, csvimport.DefaultOptions())
 	if err != nil {
 		t.Fatalf("Parse(leading blank line) unexpected error: %v", err)
 	}
-	if len(res2.Rows) != 1 || res2.Rows[0].Line != 3 || res2.Rows[0].Values["name"] != "Alice" {
+	if len(res2.Rows) != 1 || res2.Rows[0].Line != 4 || res2.Rows[0].Values["name"] != "Alice" {
 		t.Fatalf("unexpected leading blank line result: %+v", res2)
 	}
 }

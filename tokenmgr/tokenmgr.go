@@ -10,6 +10,7 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -73,8 +74,9 @@ func WithClock(now func() time.Time) Option {
 }
 
 type cacheEntry[K comparable, T any] struct {
-	key   K
-	token Token[T]
+	key       K
+	token     Token[T]
+	refreshAt time.Time
 }
 
 type inflightCall[T any] struct {
@@ -134,7 +136,7 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 	m.mu.Lock()
 	if elem, ok := m.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry[K, T])
-		if now.Add(m.refreshBefore).Before(entry.token.ExpiresAt) {
+		if now.Before(entry.refreshAt) {
 			m.lru.MoveToFront(elem)
 			val := entry.token.Value
 			m.mu.Unlock()
@@ -152,7 +154,7 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 	if existing {
 		call.waiters++
 		m.mu.Unlock()
-		return m.waitForCall(ctx, call)
+		return m.waitForCall(ctx, key, call)
 	}
 
 	// #nosec G118 -- cancel is stored on call and always invoked in executeRefresh defer or when last waiter cancels.
@@ -166,22 +168,25 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 	m.mu.Unlock()
 
 	go m.executeRefresh(callCtx, key, call)
-	return m.waitForCall(ctx, call)
+	return m.waitForCall(ctx, key, call)
 }
 
 func (m *Manager[K, T]) executeRefresh(callCtx context.Context, key K, call *inflightCall[T]) {
 	defer call.cancel()
 
-	tok, err := m.refresh(callCtx, key)
-	if err == nil && (tok.ExpiresAt.IsZero() || !tok.ExpiresAt.After(m.nowFn())) {
+	tok, err := m.invokeRefresh(callCtx, key)
+	now := m.nowFn()
+	if err == nil && (tok.ExpiresAt.IsZero() || !tok.ExpiresAt.After(now)) {
 		err = ErrInvalidExpiry
 	}
 
 	m.mu.Lock()
-	call.val = tok.Value
+	if err == nil {
+		call.val = tok.Value
+	}
 	call.err = err
 	if err == nil && !call.invalidated && m.inflight[key] == call {
-		m.putLocked(key, tok)
+		m.putLocked(key, tok, now)
 	}
 	if m.inflight[key] == call {
 		delete(m.inflight, key)
@@ -190,7 +195,18 @@ func (m *Manager[K, T]) executeRefresh(callCtx context.Context, key K, call *inf
 	m.mu.Unlock()
 }
 
-func (m *Manager[K, T]) waitForCall(ctx context.Context, call *inflightCall[T]) (T, error) {
+func (m *Manager[K, T]) invokeRefresh(ctx context.Context, key K) (tok Token[T], err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			var zero Token[T]
+			tok = zero
+			err = fmt.Errorf("tokenmgr: refresh panic: %v", r)
+		}
+	}()
+	return m.refresh(ctx, key)
+}
+
+func (m *Manager[K, T]) waitForCall(ctx context.Context, key K, call *inflightCall[T]) (T, error) {
 	select {
 	case <-call.done:
 		return call.val, call.err
@@ -198,7 +214,11 @@ func (m *Manager[K, T]) waitForCall(ctx context.Context, call *inflightCall[T]) 
 		m.mu.Lock()
 		call.waiters--
 		if call.waiters == 0 {
+			call.invalidated = true
 			call.cancel()
+			if m.inflight[key] == call {
+				delete(m.inflight, key)
+			}
 		}
 		m.mu.Unlock()
 		var zero T
@@ -206,14 +226,25 @@ func (m *Manager[K, T]) waitForCall(ctx context.Context, call *inflightCall[T]) 
 	}
 }
 
-func (m *Manager[K, T]) putLocked(key K, tok Token[T]) {
+func (m *Manager[K, T]) computeRefreshAt(now, expiresAt time.Time) time.Time {
+	lead := m.refreshBefore
+	lifetime := expiresAt.Sub(now)
+	if lead >= lifetime {
+		lead = lifetime / 2
+	}
+	return expiresAt.Add(-lead)
+}
+
+func (m *Manager[K, T]) putLocked(key K, tok Token[T], now time.Time) {
+	refreshAt := m.computeRefreshAt(now, tok.ExpiresAt)
 	if elem, ok := m.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry[K, T])
 		entry.token = tok
+		entry.refreshAt = refreshAt
 		m.lru.MoveToFront(elem)
 		return
 	}
-	elem := m.lru.PushFront(&cacheEntry[K, T]{key: key, token: tok})
+	elem := m.lru.PushFront(&cacheEntry[K, T]{key: key, token: tok, refreshAt: refreshAt})
 	m.entries[key] = elem
 	for len(m.entries) > m.maxKeys {
 		oldest := m.lru.Back()

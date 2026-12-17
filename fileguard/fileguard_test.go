@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
 	"testing"
 
 	"github.com/abeta-dev/go-libs/fileguard"
@@ -95,12 +97,17 @@ func TestVerify_ActiveContentMasqueradeAndLimits(t *testing.T) {
 		t.Fatalf("svg declared err = %v, want ErrUnsafeContent", err)
 	}
 
-	// Active markup masquerading as PNG / text (including UTF-8 BOM + >4KiB padding).
+	// Active markup masquerading as PNG / text (including UTF-8 BOM, >4KiB leading padding, and extra XSS tags).
 	masquerades := [][]byte{
 		[]byte("\xEF\xBB\xBF<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"),
 		[]byte("<!DOCTYPE html><html><body>hi</body></html>"),
 		[]byte("<?xml version=\"1.0\"?><root/>"),
 		append([]byte("<script>alert(1)</script>"), bytes.Repeat([]byte("x"), 5000)...),
+		// >4 KiB padding BEFORE active markup must NOT bypass active-content scanning.
+		append(bytes.Repeat([]byte(" "), 5000), []byte("<script>alert(1)</script>")...),
+		append(bytes.Repeat([]byte("a"), 5000), []byte("<body onload=alert(1)>")...),
+		[]byte("click vbscript:msgbox(1)"),
+		[]byte("open data:text/html;base64,PHNjcmlwdD4="),
 		// Trigger http.DetectContentType("text/html") without hitting activeMarkupTokens.
 		[]byte("<p>hidden html fragment</p>"),
 	}
@@ -108,6 +115,12 @@ func TestVerify_ActiveContentMasqueradeAndLimits(t *testing.T) {
 		if _, err := fileguard.Verify(payload, "image/png"); !errors.Is(err, fileguard.ErrUnsafeContent) {
 			t.Fatalf("masquerade[%d] err = %v, want ErrUnsafeContent", i, err)
 		}
+	}
+
+	// Nil *Verifier behaves safely like New() instead of panicking.
+	var nilVerifier *fileguard.Verifier
+	if res, err := nilVerifier.Verify([]byte("hello"), "text/plain"); err != nil || res.DetectedMIME != "text/plain" {
+		t.Fatalf("nilVerifier.Verify = (%+v, %v), want text/plain", res, err)
 	}
 
 	// MIME mismatch & allowlist checks.
@@ -208,8 +221,17 @@ func TestVerify_ArchivesOOXMLMacrosZipSlipAndZipBombs(t *testing.T) {
 		}
 	}
 
-	// Macro / ActiveX / executable rejection -> ErrMacroDetected, bypassed when WithAllowMacros(true).
-	for _, badEntry := range []string{"word/vbaProject.bin", "activeX/control1.bin", "word/activeX/a.xml", "embeddings/oleObject1.bin", "xl/macrosheets/s.xml", "bin/run.exe"} {
+	// Macro / ActiveX / executable / XLM dialogsheet rejection -> ErrMacroDetected, bypassed when WithAllowMacros(true).
+	for _, badEntry := range []string{
+		"word/vbaProject.bin",
+		"word/vbaProjectSignature.bin",
+		"activeX/control1.bin",
+		"word/activeX/a.xml",
+		"embeddings/oleObject1.bin",
+		"xl/macrosheets/s.xml",
+		"xl/dialogsheets/d.xml",
+		"bin/run.exe",
+	} {
 		z := buildZip(t, map[string][]byte{badEntry: []byte("payload")})
 		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrMacroDetected) {
 			t.Fatalf("macro %q err = %v, want ErrMacroDetected", badEntry, err)
@@ -219,15 +241,39 @@ func TestVerify_ArchivesOOXMLMacrosZipSlipAndZipBombs(t *testing.T) {
 		}
 	}
 
+	// ZIP symlink entry (ZipSymlink traversal) -> ErrPathTraversal.
+	var symBuf bytes.Buffer
+	symZW := zip.NewWriter(&symBuf)
+	symFH := &zip.FileHeader{Name: "docs/link.txt", Method: zip.Store}
+	symFH.SetMode(fs.ModeSymlink | 0o777)
+	sw, err := symZW.CreateHeader(symFH)
+	if err != nil {
+		t.Fatalf("symlink CreateHeader: %v", err)
+	}
+	_, _ = sw.Write([]byte("/etc/passwd"))
+	if err := symZW.Close(); err != nil {
+		t.Fatalf("symlink Close: %v", err)
+	}
+	if _, err := fileguard.Verify(symBuf.Bytes(), "application/zip"); !errors.Is(err, fileguard.ErrPathTraversal) {
+		t.Fatalf("symlink zip err = %v, want ErrPathTraversal", err)
+	}
+
 	// Uncompressed byte cap -> ErrZipBomb.
 	bigZip := buildZip(t, map[string][]byte{"data.txt": bytes.Repeat([]byte("A"), 2048)})
 	if _, err := fileguard.Verify(bigZip, "application/zip", fileguard.WithMaxUncompressedBytes(1024), fileguard.WithMaxUncompressedBytes(-5)); !errors.Is(err, fileguard.ErrZipBomb) {
 		t.Fatalf("uncompressed cap err = %v, want ErrZipBomb", err)
 	}
 
-	// Compression ratio cap -> ErrZipBomb.
+	// Compression ratio cap (+Inf and NaN are ignored, never disabling enforcement) -> ErrZipBomb.
 	zeroBomb := buildZip(t, map[string][]byte{"zeros.bin": make([]byte, 32<<10)})
-	if _, err := fileguard.Verify(zeroBomb, "application/zip", fileguard.WithMaxCompressionRatio(10.0), fileguard.WithMaxCompressionRatio(0)); !errors.Is(err, fileguard.ErrZipBomb) {
+	if _, err := fileguard.Verify(
+		zeroBomb,
+		"application/zip",
+		fileguard.WithMaxCompressionRatio(10.0),
+		fileguard.WithMaxCompressionRatio(0),
+		fileguard.WithMaxCompressionRatio(math.Inf(1)),
+		fileguard.WithMaxCompressionRatio(math.NaN()),
+	); !errors.Is(err, fileguard.ErrZipBomb) {
 		t.Fatalf("compression ratio err = %v, want ErrZipBomb", err)
 	}
 }

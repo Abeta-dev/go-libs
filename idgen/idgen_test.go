@@ -102,8 +102,37 @@ func TestGenerator_AllAlphabetsSplitAndValidate(t *testing.T) {
 	if idgen.Validate("usr_short", "usr") {
 		t.Fatal("expected short token to fail Validate")
 	}
+	if idgen.Validate("usr_"+strings.Repeat("a", 129), "usr") {
+		t.Fatal("expected >128-char token to fail Validate")
+	}
 	if idgen.Validate("usr_12345678", "1bad") {
 		t.Fatal("expected invalid expectedPrefix to fail Validate")
+	}
+
+	// Maximum 64-byte all-0xFF entropy encodes cleanly in stack-allocated Base62 (width 86).
+	maxGen, err := idgen.NewGenerator(
+		idgen.WithEntropyBytes(idgen.MaxEntropyBytes),
+		idgen.WithAlphabet(idgen.AlphabetBase62),
+		idgen.WithReader(bytes.NewReader(bytes.Repeat([]byte{0xFF}, idgen.MaxEntropyBytes))),
+	)
+	if err != nil {
+		t.Fatalf("maxGen: %v", err)
+	}
+	maxID := maxGen.MustNew("max")
+	if !maxGen.Validate(maxID, "max") || !idgen.Validate(maxID, "max") {
+		t.Fatalf("maxID %q failed validation", maxID)
+	}
+
+	// Nil *Generator methods fail closed instead of panicking.
+	var nilGen *idgen.Generator
+	if _, err := nilGen.New("usr"); !errors.Is(err, idgen.ErrNilGenerator) {
+		t.Fatalf("nilGen.New err = %v, want ErrNilGenerator", err)
+	}
+	if _, _, ok := nilGen.Split("usr_12345678"); ok {
+		t.Fatal("nilGen.Split returned ok=true")
+	}
+	if nilGen.Validate("usr_12345678", "usr") {
+		t.Fatal("nilGen.Validate returned true")
 	}
 }
 

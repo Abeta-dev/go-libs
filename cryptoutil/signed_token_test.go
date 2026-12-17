@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -109,17 +110,48 @@ func TestSignedTokenCodec(t *testing.T) {
 		assert.True(t, errors.Is(codec.Verify(bad, &out), cryptoutil.ErrInvalidSignedToken), "bad=%q", bad)
 	}
 
-	// Valid signature over non-base64 body and over non-JSON body.
+	// Invalid prefix containing CR/LF fails closed at construction.
+	_, err = cryptoutil.NewSignedTokenCodec(secret, cryptoutil.WithTokenPrefix("bad\nprefix_"))
+	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidTokenPrefix))
+
+	// Cross-prefix MAC domain separation: prefix "ICAg" (base64url of "   ") cannot forge prefix "".
+	sharedKey := []byte("shared-cross-prefix-test-secret-32b")
+	prefixedCodec, err := cryptoutil.NewSignedTokenCodec(sharedKey, cryptoutil.WithClock(func() time.Time { return now }), cryptoutil.WithTokenPrefix("ICAg"))
+	require.NoError(t, err)
+	unprefixedCodec, err := cryptoutil.NewSignedTokenCodec(sharedKey, cryptoutil.WithClock(func() time.Time { return now }))
+	require.NoError(t, err)
+	forgedCandidate, err := prefixedCodec.Sign(in, time.Minute)
+	require.NoError(t, err)
+	assert.True(t, errors.Is(unprefixedCodec.Verify(forgedCandidate, &out), cryptoutil.ErrInvalidSignedToken))
+
+	// Sub-millisecond TTL advances expMs past iatMs and expires after 1ms, and extreme skew does not overflow.
+	subTok, err := codec.Sign(in, 500*time.Microsecond)
+	require.NoError(t, err)
+	require.NoError(t, codec.Verify(subTok, &out))
+
+	maxSkewCodec, err := cryptoutil.NewSignedTokenCodec(
+		sharedKey,
+		cryptoutil.WithClock(func() time.Time { return now }),
+		cryptoutil.WithTokenClockSkew(time.Duration(math.MaxInt64)),
+	)
+	require.NoError(t, err)
+	maxTok, err := maxSkewCodec.Sign(in, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, maxSkewCodec.Verify(maxTok, &out))
+
+	// Valid signature over non-base64 body, non-JSON body, and invalid iat/exp envelopes.
 	rawSecret := []byte("secondary-secret")
 	c2, err := cryptoutil.NewSignedTokenCodec(rawSecret, cryptoutil.WithClock(func() time.Time { return now }))
 	require.NoError(t, err)
 	signRaw := func(body string) string {
 		m := hmac.New(sha256.New, rawSecret)
-		_, _ = m.Write([]byte(body))
+		_, _ = m.Write([]byte("0:." + body))
 		return body + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 	}
 	assert.True(t, errors.Is(c2.Verify(signRaw("!!!bad-b64!!!"), &out), cryptoutil.ErrInvalidSignedToken))
 	assert.True(t, errors.Is(c2.Verify(signRaw(base64.RawURLEncoding.EncodeToString([]byte("not-json"))), &out), cryptoutil.ErrInvalidSignedToken))
+	assert.True(t, errors.Is(c2.Verify(signRaw(base64.RawURLEncoding.EncodeToString([]byte(`{"iat":0,"exp":100,"pl":{}}`))), &out), cryptoutil.ErrInvalidSignedToken))
+	assert.True(t, errors.Is(c2.Verify(signRaw(base64.RawURLEncoding.EncodeToString([]byte(`{"iat":200,"exp":100,"pl":{}}`))), &out), cryptoutil.ErrInvalidSignedToken))
 }
 
 func ExampleSignedTokenCodec() {
