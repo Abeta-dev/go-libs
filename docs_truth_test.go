@@ -198,22 +198,32 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httpmw",
 			document:    "README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard"},
 		},
 		{
 			packageName: "httpmw",
 			document:    "httpmw/README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard"},
 		},
 		{
 			packageName: "ginmw",
 			document:    "README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "MetricsSnapshot", "WithRuntimeMetrics"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "MetricsSnapshot", "WithRuntimeMetrics"},
 		},
 		{
 			packageName: "ginmw",
 			document:    "ginmw/README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "WithRuntimeMetrics"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRuntimeMetrics"},
+		},
+		{
+			packageName: "impersonation",
+			document:    "README.md",
+			exports:     []string{"Mode", "ModeReadOnly", "ModeFull", "Session", "Policy", "Decision", "WithSession", "SessionFromContext", "DefaultPolicy", "EffectiveMode", "NormalizePath", "EvaluateRequest", "ErrMutationBlocked", "ErrPathBlocked", "ErrSessionExpired", "ErrInvalidMode", "ErrPathTraversal"},
+		},
+		{
+			packageName: "impersonation",
+			document:    "impersonation/README.md",
+			exports:     []string{"ModeReadOnly", "ModeFull", "Session", "Policy", "WithSession", "SessionFromContext", "DefaultPolicy", "EffectiveMode", "NormalizePath", "EvaluateRequest", "ErrPathTraversal"},
 		},
 	} {
 		assertion := assertion
