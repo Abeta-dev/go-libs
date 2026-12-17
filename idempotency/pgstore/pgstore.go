@@ -17,27 +17,17 @@ import (
 
 const (
 	// DefaultTableName is the default PostgreSQL table name for idempotency records.
-	DefaultTableName = "idempotency_keys"
+	DefaultTableName = idempotency.DefaultTableName
 	// DefaultLockTTL is the default lease duration for an in-progress operation.
-	DefaultLockTTL = 30 * time.Second
+	DefaultLockTTL = idempotency.DefaultLockTTL
 	// DefaultResponseTTL is the default retention period for completed idempotent responses.
-	DefaultResponseTTL = 24 * time.Hour
+	DefaultResponseTTL = idempotency.DefaultResponseTTL
 )
 
 // SchemaDDL defines the canonical PostgreSQL table definition for distributed idempotency.
-const SchemaDDL = `CREATE TABLE IF NOT EXISTS idempotency_keys (
-    key VARCHAR(255) PRIMARY KEY,
-    status VARCHAR(32) NOT NULL,
-    status_code INT,
-    headers JSONB,
-    body BYTEA,
-    locked_until TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_idempotency_expires_at ON idempotency_keys (expires_at);
-`
+//
+//nolint:staticcheck // Single-source-of-truth DDL re-export during N+2 deprecation window (v0.13.0-v0.14.x); inlined when idempotency/postgres.go is removed in v0.15.0.
+const SchemaDDL = idempotency.IdempotencySchemaDDL
 
 var tableNameRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
@@ -48,12 +38,54 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+type sqlQueries struct {
+	insert            string
+	selectRow         string
+	reclaimExpired    string
+	reclaimStaleLease string
+	save              string
+	unlock            string
+	deleteKey         string
+}
+
+func compileQueries(table string) sqlQueries {
+	return sqlQueries{
+		insert: "INSERT INTO " + table +
+			" (key, status, locked_until, expires_at, created_at, updated_at)" +
+			" VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (key) DO NOTHING",
+		selectRow: "SELECT status, status_code, headers, body, locked_until, expires_at FROM " +
+			table + " WHERE key = $1",
+		reclaimExpired: "UPDATE " + table +
+			" SET status = $2, status_code = NULL, headers = NULL, body = NULL," +
+			" locked_until = $3, expires_at = $4, updated_at = $5" +
+			" WHERE key = $1 AND expires_at = $6",
+		reclaimStaleLease: "UPDATE " + table +
+			" SET locked_until = $2, expires_at = $3, updated_at = $4" +
+			" WHERE key = $1 AND status = $5 AND locked_until = $6",
+		save: "UPDATE " + table +
+			" SET status = $2, status_code = $3, headers = $4, body = $5, expires_at = $6, updated_at = $7" +
+			" WHERE key = $1",
+		unlock:    "DELETE FROM " + table + " WHERE key = $1 AND status = $2",
+		deleteKey: "DELETE FROM " + table + " WHERE key = $1",
+	}
+}
+
+type rowSnapshot struct {
+	status      string
+	statusCode  *int
+	headersJSON []byte
+	body        []byte
+	lockedUntil time.Time
+	expiresAt   time.Time
+}
+
 // Store is a PostgreSQL-backed distributed implementation of idempotency.Store.
-// It uses atomic SQL operations (INSERT ON CONFLICT, conditional UPDATE) to
-// guarantee multi-replica consistency without race conditions.
+// It uses precompiled, atomic SQL operations (INSERT ON CONFLICT, conditional UPDATE)
+// to guarantee multi-replica consistency without per-request query formatting.
 type Store struct {
 	db          DBTX
 	tableName   string
+	queries     sqlQueries
 	lockTTL     time.Duration
 	responseTTL time.Duration
 	nowFunc     func() time.Time
@@ -126,6 +158,7 @@ func New(db DBTX, opts ...Option) (*Store, error) {
 	if !tableNameRegex.MatchString(s.tableName) {
 		return nil, fmt.Errorf("pgstore: invalid table name %q", s.tableName)
 	}
+	s.queries = compileQueries(s.tableName)
 
 	return s, nil
 }
@@ -143,43 +176,15 @@ func (s *Store) Lock(ctx context.Context, key string) (bool, *idempotency.Record
 	lockedUntil := now.Add(s.lockTTL)
 	expiresAt := now.Add(s.responseTTL)
 
-	insertQuery := fmt.Sprintf(
-		"INSERT INTO %s (key, status, locked_until, expires_at, created_at, updated_at) "+
-			"VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (key) DO NOTHING",
-		s.tableName,
-	)
-
-	tag, err := s.db.Exec(ctx, insertQuery, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now)
+	tag, err := s.db.Exec(ctx, s.queries.insert, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now)
 	if err != nil {
 		return false, nil, fmt.Errorf("pgstore: lock insert failed: %w", err)
 	}
-
 	if tag.RowsAffected() == 1 {
 		return false, nil, nil
 	}
 
-	selectQuery := fmt.Sprintf(
-		"SELECT status, status_code, headers, body, locked_until, expires_at FROM %s WHERE key = $1",
-		s.tableName,
-	)
-
-	var (
-		statusStr      string
-		statusCode     *int
-		headersJSON    []byte
-		body           []byte
-		rowLockedUntil time.Time
-		rowExpiresAt   time.Time
-	)
-
-	err = s.db.QueryRow(ctx, selectQuery, key).Scan(
-		&statusStr,
-		&statusCode,
-		&headersJSON,
-		&body,
-		&rowLockedUntil,
-		&rowExpiresAt,
-	)
+	snap, err := s.fetchRow(ctx, key)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s.Lock(ctx, key)
@@ -187,34 +192,37 @@ func (s *Store) Lock(ctx context.Context, key string) (bool, *idempotency.Record
 		return false, nil, fmt.Errorf("pgstore: lock read failed: %w", err)
 	}
 
-	if s.tryReclaimExpired(ctx, key, statusStr, now, rowLockedUntil, rowExpiresAt, lockedUntil, expiresAt) {
+	if s.tryReclaimExpired(ctx, key, snap, now, lockedUntil, expiresAt) {
 		return false, nil, nil
 	}
 
-	return true, buildRecordFromRow(statusStr, statusCode, headersJSON, body), nil
+	return true, decodeRecord(snap), nil
 }
 
-func (s *Store) tryReclaimExpired(ctx context.Context, key, statusStr string, now, rowLockedUntil, rowExpiresAt, lockedUntil, expiresAt time.Time) bool {
-	if now.After(rowExpiresAt) {
-		updateQuery := fmt.Sprintf(
-			"UPDATE %s SET status = $2, status_code = NULL, headers = NULL, body = NULL, "+
-				"locked_until = $3, expires_at = $4, updated_at = $5 WHERE key = $1 AND expires_at = $6",
-			s.tableName,
-		)
-		uTag, uErr := s.db.Exec(ctx, updateQuery, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now, rowExpiresAt)
-		if uErr == nil && uTag.RowsAffected() == 1 {
+func (s *Store) fetchRow(ctx context.Context, key string) (rowSnapshot, error) {
+	var snap rowSnapshot
+	err := s.db.QueryRow(ctx, s.queries.selectRow, key).Scan(
+		&snap.status,
+		&snap.statusCode,
+		&snap.headersJSON,
+		&snap.body,
+		&snap.lockedUntil,
+		&snap.expiresAt,
+	)
+	return snap, err
+}
+
+func (s *Store) tryReclaimExpired(ctx context.Context, key string, snap rowSnapshot, now, lockedUntil, expiresAt time.Time) bool {
+	if now.After(snap.expiresAt) {
+		tag, err := s.db.Exec(ctx, s.queries.reclaimExpired, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now, snap.expiresAt)
+		if err == nil && tag.RowsAffected() == 1 {
 			return true
 		}
 	}
 
-	if idempotency.Status(statusStr) == idempotency.StatusInProgress && now.After(rowLockedUntil) {
-		updateQuery := fmt.Sprintf(
-			"UPDATE %s SET locked_until = $2, expires_at = $3, updated_at = $4 "+
-				"WHERE key = $1 AND status = $5 AND locked_until = $6",
-			s.tableName,
-		)
-		uTag, uErr := s.db.Exec(ctx, updateQuery, key, lockedUntil, expiresAt, now, string(idempotency.StatusInProgress), rowLockedUntil)
-		if uErr == nil && uTag.RowsAffected() == 1 {
+	if idempotency.Status(snap.status) == idempotency.StatusInProgress && now.After(snap.lockedUntil) {
+		tag, err := s.db.Exec(ctx, s.queries.reclaimStaleLease, key, lockedUntil, expiresAt, now, string(idempotency.StatusInProgress), snap.lockedUntil)
+		if err == nil && tag.RowsAffected() == 1 {
 			return true
 		}
 	}
@@ -222,25 +230,23 @@ func (s *Store) tryReclaimExpired(ctx context.Context, key, statusStr string, no
 	return false
 }
 
-func buildRecordFromRow(statusStr string, statusCode *int, headersJSON, body []byte) *idempotency.Record {
-	record := &idempotency.Record{
-		Status: idempotency.Status(statusStr),
+func decodeRecord(snap rowSnapshot) *idempotency.Record {
+	record := &idempotency.Record{Status: idempotency.Status(snap.status)}
+	if record.Status != idempotency.StatusCompleted || snap.statusCode == nil {
+		return record
 	}
 
-	if record.Status == idempotency.StatusCompleted && statusCode != nil {
-		var headers map[string][]string
-		if len(headersJSON) > 0 {
-			if jsonErr := json.Unmarshal(headersJSON, &headers); jsonErr != nil {
-				headers = make(map[string][]string)
-			}
-		}
-		record.Response = &idempotency.Response{
-			StatusCode: *statusCode,
-			Headers:    headers,
-			Body:       body,
+	var headers map[string][]string
+	if len(snap.headersJSON) > 0 {
+		if err := json.Unmarshal(snap.headersJSON, &headers); err != nil {
+			headers = make(map[string][]string)
 		}
 	}
-
+	record.Response = &idempotency.Response{
+		StatusCode: *snap.statusCode,
+		Headers:    headers,
+		Body:       snap.body,
+	}
 	return record
 }
 
@@ -252,21 +258,12 @@ func (s *Store) Save(ctx context.Context, key string, response idempotency.Respo
 	}
 
 	headersJSON, _ := json.Marshal(response.Headers)
-
 	now := s.nowFunc()
 	expiresAt := now.Add(s.responseTTL)
 
-	query := fmt.Sprintf(
-		"UPDATE %s SET status = $2, status_code = $3, headers = $4, body = $5, expires_at = $6, updated_at = $7 "+
-			"WHERE key = $1",
-		s.tableName,
-	)
-
-	_, err := s.db.Exec(ctx, query, key, string(idempotency.StatusCompleted), response.StatusCode, headersJSON, response.Body, expiresAt, now)
-	if err != nil {
+	if _, err := s.db.Exec(ctx, s.queries.save, key, string(idempotency.StatusCompleted), response.StatusCode, headersJSON, response.Body, expiresAt, now); err != nil {
 		return fmt.Errorf("pgstore: save response failed: %w", err)
 	}
-
 	return nil
 }
 
@@ -276,13 +273,9 @@ func (s *Store) Unlock(ctx context.Context, key string) error {
 	if key == "" {
 		return errors.New("pgstore: key cannot be empty")
 	}
-
-	query := fmt.Sprintf("DELETE FROM %s WHERE key = $1 AND status = $2", s.tableName)
-	_, err := s.db.Exec(ctx, query, key, string(idempotency.StatusInProgress))
-	if err != nil {
+	if _, err := s.db.Exec(ctx, s.queries.unlock, key, string(idempotency.StatusInProgress)); err != nil {
 		return fmt.Errorf("pgstore: unlock failed: %w", err)
 	}
-
 	return nil
 }
 
@@ -291,12 +284,8 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	if key == "" {
 		return errors.New("pgstore: key cannot be empty")
 	}
-
-	query := fmt.Sprintf("DELETE FROM %s WHERE key = $1", s.tableName)
-	_, err := s.db.Exec(ctx, query, key)
-	if err != nil {
+	if _, err := s.db.Exec(ctx, s.queries.deleteKey, key); err != nil {
 		return fmt.Errorf("pgstore: delete failed: %w", err)
 	}
-
 	return nil
 }

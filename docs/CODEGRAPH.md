@@ -246,9 +246,9 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ### `idempotency/pgstore` (16 symbols)
 
-- **Types / Interfaces / Structs**: `DBTX` (`idempotency/pgstore/pgstore.go:46`), `Store` (`idempotency/pgstore/pgstore.go:54`), `Option` (`idempotency/pgstore/pgstore.go:66`)
-- **Functions / Methods**: `WithLockTTL` (`idempotency/pgstore/pgstore.go:70`), `WithResponseTTL` (`idempotency/pgstore/pgstore.go:80`), `WithTableName` (`idempotency/pgstore/pgstore.go:90`), `WithNowFunc` (`idempotency/pgstore/pgstore.go:98`), `New` (`idempotency/pgstore/pgstore.go:107`), `*Store.Lock` (`idempotency/pgstore/pgstore.go:137`), `*Store.Save` (`idempotency/pgstore/pgstore.go:249`), `*Store.Unlock` (`idempotency/pgstore/pgstore.go:275`), `*Store.Delete` (`idempotency/pgstore/pgstore.go:290`)
-- **Constants / Vars**: `DefaultTableName` (`idempotency/pgstore/pgstore.go:20`), `DefaultLockTTL` (`idempotency/pgstore/pgstore.go:22`), `DefaultResponseTTL` (`idempotency/pgstore/pgstore.go:24`), `SchemaDDL` (`idempotency/pgstore/pgstore.go:28`)
+- **Types / Interfaces / Structs**: `DBTX` (`idempotency/pgstore/pgstore.go:36`), `Store` (`idempotency/pgstore/pgstore.go:85`), `Option` (`idempotency/pgstore/pgstore.go:98`)
+- **Functions / Methods**: `WithLockTTL` (`idempotency/pgstore/pgstore.go:102`), `WithResponseTTL` (`idempotency/pgstore/pgstore.go:112`), `WithTableName` (`idempotency/pgstore/pgstore.go:122`), `WithNowFunc` (`idempotency/pgstore/pgstore.go:130`), `New` (`idempotency/pgstore/pgstore.go:139`), `*Store.Lock` (`idempotency/pgstore/pgstore.go:170`), `*Store.Save` (`idempotency/pgstore/pgstore.go:255`), `*Store.Unlock` (`idempotency/pgstore/pgstore.go:272`), `*Store.Delete` (`idempotency/pgstore/pgstore.go:283`)
+- **Constants / Vars**: `DefaultTableName` (`idempotency/pgstore/pgstore.go:20`), `DefaultLockTTL` (`idempotency/pgstore/pgstore.go:22`), `DefaultResponseTTL` (`idempotency/pgstore/pgstore.go:24`), `SchemaDDL` (`idempotency/pgstore/pgstore.go:30`)
 
 ### `impersonation` (24 symbols)
 
