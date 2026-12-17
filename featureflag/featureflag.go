@@ -18,6 +18,9 @@ import (
 // DefaultTTL is the default cache lifetime used by Registry when WithTTL is not provided.
 const DefaultTTL = 15 * time.Second
 
+// maxCachedOverrideTenants bounds Registry's per-tenant override cache size.
+var maxCachedOverrideTenants = 4096
+
 // Source identifies which evaluation rule produced a Decision.
 type Source string
 
@@ -120,7 +123,7 @@ type MemoryStore struct {
 }
 
 // NewMemoryStore allocates a thread-safe MemoryStore pre-populated with initial flags.
-// Initial flags with invalid keys are ignored.
+// Initial flags with invalid keys or out-of-range rollout percentages are ignored.
 func NewMemoryStore(initial ...Flag) *MemoryStore {
 	ms := &MemoryStore{
 		flags:     make(map[string]Flag, len(initial)),
@@ -128,7 +131,7 @@ func NewMemoryStore(initial ...Flag) *MemoryStore {
 	}
 	for _, f := range initial {
 		key, err := validateFlagKey(f.Key)
-		if err != nil {
+		if err != nil || validateRolloutPct(f.RolloutPct) != nil {
 			continue
 		}
 		f.Key = key
@@ -550,9 +553,20 @@ func (r *Registry) getOverrides(ctx context.Context, tenantID string) (map[strin
 
 	r.mu.Lock()
 	if r.overrideGen == gen {
+		writeNow := r.now()
+		if len(r.overrides) >= maxCachedOverrideTenants {
+			for tid, entry := range r.overrides {
+				if !writeNow.Before(entry.expiresAt) {
+					delete(r.overrides, tid)
+				}
+			}
+			if len(r.overrides) >= maxCachedOverrideTenants {
+				clear(r.overrides)
+			}
+		}
 		r.overrides[tenantID] = cachedOverrides{
 			items:     loaded,
-			expiresAt: r.now().Add(r.ttl),
+			expiresAt: writeNow.Add(r.ttl),
 		}
 	}
 	r.mu.Unlock()

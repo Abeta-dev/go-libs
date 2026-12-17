@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,24 +97,23 @@ func (t *MetricsTracker) resolvedServiceName() string {
 	return t.serviceName
 }
 
-// Quantile estimates the q-th latency quantile in seconds using Prometheus-style
-// linear bucket interpolation across the canonical latency histogram buckets.
-// Returns 0 when no observations have been recorded or when q <= 0 or NaN.
-// Values of q > 1 are clamped to 1.
-func (t *MetricsTracker) Quantile(q float64) float64 {
-	if math.IsNaN(q) || q <= 0 {
-		return 0
-	}
-	if q > 1 {
-		q = 1
-	}
-
+func (t *MetricsTracker) loadHistogramCounts() [len(defaultDurationBuckets) + 1]uint64 {
 	var counts [len(defaultDurationBuckets) + 1]uint64
 	for i := range counts {
 		counts[i] = t.durationBuckets[i].Load()
 	}
 	for i := 1; i < len(counts); i++ {
 		counts[i] = max(counts[i], counts[i-1])
+	}
+	return counts
+}
+
+func quantileFromCounts(counts [len(defaultDurationBuckets) + 1]uint64, q float64) float64 {
+	if math.IsNaN(q) || q <= 0 {
+		return 0
+	}
+	if q > 1 {
+		q = 1
 	}
 
 	total := counts[len(defaultDurationBuckets)]
@@ -136,8 +136,24 @@ func (t *MetricsTracker) Quantile(q float64) float64 {
 	return defaultDurationBuckets[len(defaultDurationBuckets)-1]
 }
 
+func readHeapAllocBytes() uint64 {
+	samples := [1]metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(samples[:])
+	return samples[0].Value.Uint64()
+}
+
+// Quantile estimates the q-th latency quantile in seconds using Prometheus-style
+// linear bucket interpolation across the canonical latency histogram buckets.
+// Returns 0 when no observations have been recorded or when q <= 0 or NaN.
+// Values of q > 1 are clamped to 1.
+func (t *MetricsTracker) Quantile(q float64) float64 {
+	return quantileFromCounts(t.loadHistogramCounts(), q)
+}
+
 // Snapshot returns a point-in-time summary of RED metrics, error rate,
 // interpolated latency quantiles (in milliseconds), in-flight count, and status counts.
+// All three latency quantiles are interpolated from a single histogram read so
+// p50 <= p95 <= p99 is preserved under concurrent traffic.
 func (t *MetricsTracker) Snapshot() MetricsSnapshot {
 	total := t.RequestsTotal.Load()
 	errs := t.ErrorsTotal.Load()
@@ -150,15 +166,16 @@ func (t *MetricsTracker) Snapshot() MetricsSnapshot {
 	for _, entry := range entries {
 		statusMap[entry.code] = entry.count
 	}
+	counts := t.loadHistogramCounts()
 	return MetricsSnapshot{
 		ServiceName:   t.resolvedServiceName(),
 		UptimeSeconds: int64(time.Since(processStartTime).Seconds()),
 		TotalRequests: total,
 		ErrorRequests: errs,
 		ErrorRate:     errRate,
-		LatencyP50Ms:  t.Quantile(0.50) * 1000,
-		LatencyP95Ms:  t.Quantile(0.95) * 1000,
-		LatencyP99Ms:  t.Quantile(0.99) * 1000,
+		LatencyP50Ms:  quantileFromCounts(counts, 0.50) * 1000,
+		LatencyP95Ms:  quantileFromCounts(counts, 0.95) * 1000,
+		LatencyP99Ms:  quantileFromCounts(counts, 0.99) * 1000,
 		InFlight:      t.ActiveRequests.Load(),
 		StatusCounts:  statusMap,
 	}
@@ -256,10 +273,8 @@ func MetricsEndpoint(tracker ...*MetricsTracker) gin.HandlerFunc {
 				"http_duration_sum_ms":  t.DurationSumMs.Load(),
 			}
 			if t.runtimeMetrics {
-				var ms runtime.MemStats
-				runtime.ReadMemStats(&ms)
 				payload["go_goroutines"] = runtime.NumGoroutine()
-				payload["go_memstats_alloc_bytes"] = ms.Alloc
+				payload["go_memstats_alloc_bytes"] = readHeapAllocBytes()
 			}
 			c.JSON(http.StatusOK, payload)
 			return
@@ -319,15 +334,13 @@ func formatPrometheusMetrics(t *MetricsTracker, svc string, uptime int64) string
 	fmt.Fprintf(&sb, "http_request_duration_seconds_count{service=\"%s\"} %d\n", escapedSvc, totalObs)
 
 	if t.runtimeMetrics {
-		var ms runtime.MemStats
-		runtime.ReadMemStats(&ms)
 		sb.WriteByte('\n')
 		sb.WriteString("# HELP go_goroutines Number of goroutines that currently exist.\n")
 		sb.WriteString("# TYPE go_goroutines gauge\n")
 		fmt.Fprintf(&sb, "go_goroutines %d\n\n", runtime.NumGoroutine())
 		sb.WriteString("# HELP go_memstats_alloc_bytes Number of bytes allocated and still in use.\n")
 		sb.WriteString("# TYPE go_memstats_alloc_bytes gauge\n")
-		fmt.Fprintf(&sb, "go_memstats_alloc_bytes %d\n", ms.Alloc)
+		fmt.Fprintf(&sb, "go_memstats_alloc_bytes %d\n", readHeapAllocBytes())
 	}
 
 	return sb.String()
