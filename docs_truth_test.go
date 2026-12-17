@@ -185,6 +185,36 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			document:    "README.md",
 			exports:     []string{"FirstNonEmpty", "NullIfBlank", "PrefixedID"},
 		},
+		{
+			packageName: "featureflag",
+			document:    "README.md",
+			exports:     []string{"Source", "Flag", "Override", "Decision", "Store", "MemoryStore", "NewMemoryStore", "Option", "WithTTL", "WithNow", "Registry", "NewRegistry", "Bucket"},
+		},
+		{
+			packageName: "featureflag",
+			document:    "featureflag/README.md",
+			exports:     []string{"Store", "MemoryStore", "NewMemoryStore", "WithTTL", "WithNow", "Registry", "NewRegistry", "Bucket"},
+		},
+		{
+			packageName: "httpmw",
+			document:    "README.md",
+			exports:     []string{"FeatureGateConfig", "RequireFeature"},
+		},
+		{
+			packageName: "httpmw",
+			document:    "httpmw/README.md",
+			exports:     []string{"FeatureGateConfig", "RequireFeature"},
+		},
+		{
+			packageName: "ginmw",
+			document:    "README.md",
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "MetricsSnapshot", "WithRuntimeMetrics"},
+		},
+		{
+			packageName: "ginmw",
+			document:    "ginmw/README.md",
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "WithRuntimeMetrics"},
+		},
 	} {
 		assertion := assertion
 		t.Run(assertion.packageName, func(t *testing.T) {

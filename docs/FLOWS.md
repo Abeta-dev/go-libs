@@ -1,8 +1,8 @@
-# End-to-End Execution Flows — `go-libs` (`v0.11.0`)
+# End-to-End Execution Flows — `go-libs` (`v0.12.0`)
 
 > **Step 3 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> **`docs/FLOWS.md`** -> `skills/*/SKILL.md` -> `docs/CODEGRAPH.md` -> targeted source reads only for verification).
 
-This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.11.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
+This document traces the canonical runtime flows across `github.com/abeta-dev/go-libs` (`v0.12.0`, Go `1.26.0`) so engineers and AI coding agents understand execution ordering, context propagation, failure boundaries, and state lifecycles before modifying any package.
 
 ---
 
@@ -36,7 +36,8 @@ flowchart LR
 - **`compress` excludes `text/event-stream` and `Connection: upgrade`**: Streaming SSE (`Content-Type` or `Accept: text/event-stream`) and WebSocket upgrade (`Connection: upgrade` / `Upgrade`) requests bypass dynamic compression wrapping and buffering automatically.
 - **`etag` hashes canonical JSON**: Configured JSON keys (e.g., `cached_at_iso`, `generated_at_iso`) are excluded before hashing; `X-Client-App-Version` mismatch auto-busts `If-None-Match` and returns `200 OK` with fresh `X-App-Version` and `X-Page-Version`.
 - **`ginmw.EdgeCache`, `tenantguard`, `cryptoutil`, & `piimask`**: Use `ginmw.EdgeCache` / `EdgeCacheWithConfig` for CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`) with non-destructive `Vary` merging and `no-store` clamping; enforce cross-tenant membership on `net/http` (`tenantguard.RequireTenant` with `MembershipResolver` or `MembershipChecker`) and Gin (`ginmw.RequireTenant` with `WithMembershipResolver` / `WithMembershipChecker` / `WithPrincipalExtractor`, verifying switched tenants fail-closed with `403`); encrypt sensitive columns with `cryptoutil.NewKeyring` + `cryptoutil.NewFieldCipher` (`v1:<kid>:<base64>` AEAD bound to AAD); scrub nested log payloads with `piimask.ScrubMap` and `piimask.ScrubOTPsAndSecrets`.
-- **Canonical SLI RED Metrics (`ginmw.NewMetricsTracker`)**: Configure `ginmw.NewMetricsTracker(ginmw.WithServiceName("svc"))` to expose `http_requests_total{service=...,status="..."}` and `http_request_duration_seconds_bucket` histograms alongside legacy aggregate counters.
+- **Canonical SLI RED Metrics & Quantiles (`ginmw.NewMetricsTracker`)**: Configure `ginmw.NewMetricsTracker(ginmw.WithServiceName("svc"), ginmw.WithRuntimeMetrics())` to expose `http_requests_total{service=...,status="..."}`, `http_request_duration_seconds_bucket` histograms, and optional Go runtime gauges (`go_goroutines`, `go_memstats_alloc_bytes`) alongside legacy aggregate counters, and read programmatic interpolated latency quantiles (`p50`/`p95`/`p99`) and error rates via `(*MetricsTracker).Quantile(q)` and `(*MetricsTracker).Snapshot()`.
+- **Feature-Flag Gating (`featureflag`, `httpmw.RequireFeature`, `ginmw.RequireFeature`)**: Mount `httpmw.RequireFeature` or `ginmw.RequireFeature` after `RequireTenant` so tenant context (`tenantguard.TenantIDFromContext` / Gin `"tenant_id"`) feeds into `featureflag.Registry` (TTL-cached reads with generation-guarded instant write invalidation, tenant overrides, and deterministic SHA-256 rollout bucketing), failing closed with HTTP `403 FEATURE_DISABLED` by default unless `Bypass` or `OnErrorFailOpen` is explicitly configured.
 
 ---
 

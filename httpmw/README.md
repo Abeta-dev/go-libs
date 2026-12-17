@@ -9,7 +9,7 @@ Unified standard-library `net/http` middleware suite providing full parity with 
 - **Performance & Caching**: `Compress`, `PrecompressedFileServer`, `PrecompressedFS`, `ETag`
 - **Streaming**: `SSE`
 - **Observability & Resilience**: `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RateLimit`, `GlobalRateLimit`, `AuthRateLimit`
-- **Multi-Tenancy & Authorization**: `RequireTenant`, `WithTenantContext`, `TenantIDFromContext`, `RequirePermission`, `RequireAnyPermission`
+- **Multi-Tenancy, Feature Gating & Authorization**: `RequireTenant`, `WithTenantContext`, `TenantIDFromContext`, `RequireFeature`, `FeatureGateConfig`, `RequirePermission`, `RequireAnyPermission`
 
 ## Usage
 

@@ -159,8 +159,8 @@ jobs:
           DOMAIN_PACKAGES = {
               "skills/go-libs-foundation/SKILL.md": [
                   "apperror", "configlayer", "csvimport", "deltasync", "env",
-                  "geoutil", "maputil", "markdownutil", "piimask", "sliceutil",
-                  "spacedrep", "stringutil", "timeutil", "uuidutil",
+                  "featureflag", "geoutil", "maputil", "markdownutil", "piimask",
+                  "sliceutil", "spacedrep", "stringutil", "timeutil", "uuidutil",
               ],
               "skills/go-libs-resilience/SKILL.md": [
                   "async", "cache", "circuitbreaker", "clock", "fsm",
@@ -180,13 +180,13 @@ jobs:
 
           DOMAIN_KEYWORDS = {
               "skills/go-libs-foundation/SKILL.md": [
-                  r"\b(?:config\s+layer|layered\s+config|csvimport|geoutil|geofence|haversine|spacedrep|fsrs|markdown|pii\s*mask|scrubmap|scrubtext|prefixedid|uuidv7)\b",
+                  r"\b(?:config\s+layer|layered\s+config|csvimport|feature\s*flag|featureflag|rollout|geoutil|geofence|haversine|spacedrep|fsrs|markdown|pii\s*mask|scrubmap|scrubtext|prefixedid|uuidv7)\b",
               ],
               "skills/go-libs-resilience/SKILL.md": [
                   r"\b(?:circuit\s+breaker|rate\s+limit|singleflight|worker\s+pool|graceful\s+shutdown)\b",
               ],
               "skills/go-libs-http-gin/SKILL.md": [
-                  r"\b(?:cors|content-disposition|ssrf|safe\s+dial|redirect\s+guard|sse\s+hub|timeout|tenant\s+guard|idor|reverse\s+proxy|loopback|csrf|red\s+metrics)\b",
+                  r"\b(?:cors|content-disposition|ssrf|safe\s+dial|redirect\s+guard|sse\s+hub|timeout|tenant\s+guard|idor|reverse\s+proxy|loopback|csrf|red\s+metrics|quantile|feature\s*gate)\b",
               ],
               "skills/go-libs-data-security/SKILL.md": [
                   r"\b(?:aead|aes-256-gcm|fieldcipher|hkdf|blind\s+index|hmac|jwks|rbac|pgxpool|sqlite|wal|opentelemetry|slog)\b",
@@ -260,7 +260,7 @@ jobs:
                   "",
                   "### Key Repository Grounding References",
                   f"- [`AGENTS.md`]({base_url}/AGENTS.md) — 6-step grounding order, Module Code-Owner Agents, and verification gates",
-                  f"- [`llms.txt`]({base_url}/llms.txt) — Complete 53-package catalog and exported API index",
+                  f"- [`llms.txt`]({base_url}/llms.txt) — Complete 54-package catalog and exported API index",
                   f"- [`docs/ARCHITECTURE.md`]({base_url}/docs/ARCHITECTURE.md) — 4-tier layering rules and leaf-import boundaries",
                   f"- [`SECURITY.md`]({base_url}/SECURITY.md) — Supported version series and private vulnerability disclosure policy",
                   "",

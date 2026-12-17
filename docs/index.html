@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>go-libs · Production-Hardened Go Microservice Foundations</title>
-  <meta name="description" content="53 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
+  <meta name="description" content="54 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
   <meta name="theme-color" content="#0b0f19">
 
   <!-- Open Graph -->
   <meta property="og:title" content="go-libs · Production-Hardened Go Microservice Foundations">
-  <meta property="og:description" content="53 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
+  <meta property="og:description" content="54 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://abeta-dev.github.io/go-libs/">
 
@@ -1047,11 +1047,11 @@
           <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
         </svg>
         <span>go-libs</span>
-        <span class="brand-badge">v0.11.0</span>
+        <span class="brand-badge">v0.12.0</span>
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (53)</a></li>
+        <li><a href="#packages">Packages (54)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,16 +1080,16 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 53 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 54 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
-        <span>Release v0.11.0 · Go 1.26.0+ · Single-Module BOM</span>
+        <span>Release v0.12.0 · Go 1.26.0+ · Single-Module BOM</span>
       </div>
 
       <div class="install-row">
         <div class="install-box">
           <span class="install-prompt">$</span>
-          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.11.0</code>
+          <code class="install-code" id="installCmd">go get github.com/abeta-dev/go-libs@v0.12.0</code>
           <button type="button" class="copy-btn" onclick="copyInstall(this)">Copy</button>
         </div>
       </div>
@@ -1118,7 +1118,7 @@
       <!-- Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-val">53</div>
+          <div class="stat-val">54</div>
           <div class="stat-lbl">Hardened Packages</div>
         </div>
         <div class="stat-card">
@@ -1234,6 +1234,7 @@
             <span class="pkg-chip">apperror</span>
             <span class="pkg-chip">configlayer</span>
             <span class="pkg-chip">csvimport</span>
+            <span class="pkg-chip">featureflag</span>
             <span class="pkg-chip">geoutil</span>
             <span class="pkg-chip">sliceutil</span>
             <span class="pkg-chip">spacedrep</span>
@@ -1270,10 +1271,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (53 Packages) -->
+    <!-- Interactive Package Directory (54 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (53 Packages)</h2>
+        <h2>Package Directory (54 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1282,14 +1283,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (53)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (54)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (9)</button>
-            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (17)</button>
+            <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (18)</button>
             <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (17)</button>
             <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (8)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 53 of 53 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 54 of 54 packages</div>
         </div>
       </div>
 
@@ -1678,7 +1679,7 @@ func main() {
         <a href="https://github.com/abeta-dev/go-libs/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
       </div>
       <div class="footer-ecosystem" aria-label="Abeta Go Ecosystem">
-        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.11.0</a>
+        <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.12.0</a>
         <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.7.1</a>
         <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.9.3</a>
         <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability v0.5.1</a>
@@ -1836,6 +1837,13 @@ func main() {
         exports: ["Middleware", "Compute", "Match", "WriteVersionedJSON", "WithAppVersion", "WithIgnoreJSONKeys"]
       },
       {
+        name: "featureflag",
+        category: "primitives",
+        coverage: "100.0%",
+        desc: "Zero-dependency deterministic feature-flag registry with Ports & Adapters storage, TTL-cached reads, instant write invalidation, per-tenant overrides, and SHA-256 rollout bucketing.",
+        exports: ["Store", "MemoryStore", "NewMemoryStore", "Registry", "NewRegistry", "Flag", "Override", "Decision", "Bucket", "WithTTL"]
+      },
+      {
         name: "fieldcrypto",
         category: "security",
         coverage: "100.0%",
@@ -1860,8 +1868,8 @@ func main() {
         name: "ginmw",
         category: "framework",
         coverage: "100.0%",
-        desc: "Hardened Gin middleware suite (CORSWithConfig, Timeout, switched-tenant RequireTenant, filtered Logger, canonical SLI REDMetrics, Compress, EdgeCache, ETag, LoopbackGuard, SSE, JWT, RBAC).",
-        exports: ["CORS", "CORSWithConfig", "Timeout", "RequireTenant", "NewMetricsTracker", "WithServiceName", "EdgeCache", "ETag", "LoopbackGuard", "SSE", "Logger", "REDMetrics"]
+        desc: "Hardened Gin middleware suite (CORSWithConfig, Timeout, switched-tenant RequireTenant, RequireFeature, filtered Logger, canonical SLI REDMetrics + Quantile/Snapshot/WithRuntimeMetrics, Compress, EdgeCache, ETag, LoopbackGuard, SSE, JWT, RBAC).",
+        exports: ["CORS", "CORSWithConfig", "Timeout", "RequireTenant", "RequireFeature", "NewMetricsTracker", "WithRuntimeMetrics", "MetricsSnapshot", "EdgeCache", "ETag", "LoopbackGuard", "SSE"]
       },
       {
         name: "health",
@@ -1888,8 +1896,8 @@ func main() {
         name: "httpmw",
         category: "framework",
         coverage: "100.0%",
-        desc: "Zero-Gin, zero-pgx, zero-OTel stdlib net/http middleware suite (Timeout, Logger, Recovery, REDMetrics, ETag, LoopbackGuard, SSE) with full ginmw parity.",
-        exports: ["Chain", "Use", "Timeout", "WithTimeoutExemptPaths", "Logger", "Recovery", "REDMetrics", "MetricsEndpoint", "ETag", "LoopbackGuard", "RequireTenant", "SSE"]
+        desc: "Zero-Gin, zero-pgx, zero-OTel stdlib net/http middleware suite (Timeout, RequireFeature, Logger, Recovery, REDMetrics, ETag, LoopbackGuard, SSE) with full ginmw parity.",
+        exports: ["Chain", "Use", "Timeout", "RequireFeature", "FeatureGateConfig", "Logger", "Recovery", "REDMetrics", "MetricsEndpoint", "ETag", "LoopbackGuard", "RequireTenant", "SSE"]
       },
       {
         name: "httputil",
