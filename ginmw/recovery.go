@@ -25,9 +25,12 @@ type recoveryConfig struct {
 }
 
 // WithRecoveryLogger sets a custom structured logger for panic logging.
+// Nil values are ignored so the default stderr logger remains active.
 func WithRecoveryLogger(l *slog.Logger) RecoveryOption {
 	return func(c *recoveryConfig) {
-		c.logger = l
+		if l != nil {
+			c.logger = l
+		}
 	}
 }
 
@@ -83,12 +86,14 @@ func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 					)
 				}
 
-				cfg.logger.Error("PANIC RECOVERED",
-					slog.Any("error", err),
-					slog.String("stack", stack),
-					slog.String("route", route),
-					slog.String("path", c.Request.URL.Path),
-				)
+				if cfg.logger != nil {
+					cfg.logger.Error("PANIC RECOVERED",
+						slog.Any("error", err),
+						slog.String("stack", stack),
+						slog.String("route", route),
+						slog.String("path", c.Request.URL.Path),
+					)
+				}
 
 				if c.Writer.Written() {
 					c.Abort()

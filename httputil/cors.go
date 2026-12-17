@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -183,29 +184,31 @@ func matchWildcardOrigin(origin, pattern string) bool {
 // MergeVaryHeaders merges extra header tokens into h's Vary header without
 // clobbering existing values or duplicating tokens (case-insensitive).
 func MergeVaryHeaders(h http.Header, extra ...string) {
-	seen := make(map[string]bool)
-	var tokens []string
+	var stack [8]string
+	tokens := stack[:0]
 	addToken := func(raw string) {
 		tok := strings.TrimSpace(raw)
 		if tok == "" {
 			return
 		}
-		key := strings.ToLower(tok)
-		if seen[key] {
-			return
+		for _, existing := range tokens {
+			if strings.EqualFold(existing, tok) {
+				return
+			}
 		}
-		seen[key] = true
 		tokens = append(tokens, tok)
 	}
 	for _, existing := range h.Values("Vary") {
-		for _, part := range strings.Split(existing, ",") {
+		for part := range strings.SplitSeq(existing, ",") {
 			addToken(part)
 		}
 	}
 	for _, tok := range extra {
 		addToken(tok)
 	}
-	if len(tokens) > 0 {
+	if len(tokens) == 1 {
+		h.Set("Vary", tokens[0])
+	} else if len(tokens) > 1 {
 		h.Set("Vary", strings.Join(tokens, ", "))
 	}
 }
@@ -250,22 +253,31 @@ func (p *precomputedCORS) writeAllowedHeaders(w http.ResponseWriter, origin stri
 // (preflightStatus, isPreflight). Only genuine Fetch CORS preflight requests
 // (OPTIONS + Origin + Access-Control-Request-Method) return isPreflight=true.
 func NewCORSApplier(cfg CORSConfig) func(http.ResponseWriter, *http.Request) (preflightStatus int, isPreflight bool) {
+	clonedCfg := cfg
+	clonedCfg.AllowedOrigins = slices.Clone(cfg.AllowedOrigins)
+	clonedCfg.AllowedOriginPatterns = slices.Clone(cfg.AllowedOriginPatterns)
 	spec := precomputedCORS{
-		cfg:            cfg,
+		cfg:            clonedCfg,
 		methods:        strings.Join(cfg.AllowedMethods, ", "),
 		headers:        strings.Join(cfg.AllowedHeaders, ", "),
 		exposed:        strings.Join(cfg.ExposeHeaders, ", "),
-		variesByOrigin: hasOriginSpecificRule(cfg),
+		variesByOrigin: hasOriginSpecificRule(clonedCfg),
 	}
 	if cfg.MaxAge > 0 {
 		spec.maxAge = strconv.Itoa(cfg.MaxAge)
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) (int, bool) {
-		origin := r.Header.Get("Origin")
-		allowed, isStar := MatchCORSOrigin(origin, spec.cfg)
+		origins := r.Header.Values("Origin")
+		var origin string
+		var allowed, isStar bool
+		if len(origins) == 1 {
+			origin = origins[0]
+			allowed, isStar = MatchCORSOrigin(origin, spec.cfg)
+		}
+		hasOrigin := len(origins) > 0 && strings.TrimSpace(origins[0]) != ""
 		isPreflight := r.Method == http.MethodOptions &&
-			origin != "" &&
+			hasOrigin &&
 			strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")) != ""
 
 		if isPreflight {

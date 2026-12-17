@@ -115,7 +115,11 @@ func TestImpersonationGuard(t *testing.T) {
 	rExpired.GET("/api/v1/orders", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
 
 	recExpired := httptest.NewRecorder()
-	rExpired.ServeHTTP(recExpired, httptest.NewRequest(http.MethodGet, "/api/v1/orders", nil))
+	reqExpired := httptest.NewRequest(http.MethodGet, "/api/v1/orders", nil)
+	rExpired.ServeHTTP(recExpired, reqExpired)
+	if _, leaked := impersonation.SessionFromContext(reqExpired.Context()); leaked {
+		t.Fatal("expired session must not be attached to request context")
+	}
 	if recExpired.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on expired session, got %d", recExpired.Code)
 	}

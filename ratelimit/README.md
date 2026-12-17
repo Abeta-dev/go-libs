@@ -91,7 +91,7 @@ router.Use(ginmw.RateLimitWithLimiter(limiter))
 
 ## 🛡️ Edge Cases Handled
 - **IP Spoofing Abusers**: Clients can fake `X-Forwarded-For` or `X-Real-IP` headers. Use `RealIPWithOptions(r, WithTrustedProxies(...), WithStrictXFFSuffix(), WithIgnoreXRealIP())` (or pass the same options directly to `New` / `NewWithLimiterOptions`) to stop right-to-left traversal fail-closed at the first malformed hop and disable `X-Real-IP` fallback.
-- **Memory Leak Prevention (DDoS Protection)**: Combine background idle GC with `WithMaxKeys(n)` deterministic FIFO eviction on `TokenBucketLimiter`, `SlidingWindowLimiter`, and middleware constructors to guarantee strictly bounded memory under distributed IP floods.
+- **Memory Leak Prevention (DDoS Protection)**: Combine background idle GC with `WithMaxKeys(n)` LRU eviction on `TokenBucketLimiter`, `SlidingWindowLimiter`, and middleware constructors to guarantee strictly bounded memory under distributed IP floods.
 - **Atomic Evaluation & Dynamic `Retry-After`**: Both `TokenBucketLimiter` and `SlidingWindowLimiter` implement `ResultLimiter` (`AllowRemaining(key) (allowed bool, remaining int, retryAfter time.Duration)`) and `LimitReporter` (`Limit() int`), eliminating TOCTOU double-locking and computing accurate integer-second `Retry-After` headers (`>= 1`).
 - **Custom Keys, Handlers, Headers & Observer Hooks**: Configure `New` or `NewWithLimiterOptions` with `WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders(bool)`, and `WithMetrics(Metrics{Allowed, Blocked, OnAllow, OnLimit})`.
 - **Zero External Dependencies**: Implemented strictly with standard library `sync.Mutex`, `sync.RWMutex`, `container/list`, and `time.Time`.

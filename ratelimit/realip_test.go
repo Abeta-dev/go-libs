@@ -396,13 +396,32 @@ func TestRealIPWithOptions_StrictXFFAndIgnoreXRealIP(t *testing.T) {
 			t.Fatalf("strict XFF must stop at empty hop, got %q want 172.16.10.5", got)
 		}
 
-		// Blank X-Forwarded-For header value is skipped cleanly
+		// Leading blank X-Forwarded-For header value does not break valid right-side suffix
 		req4 := httptest.NewRequest(http.MethodGet, "/", nil)
 		req4.RemoteAddr = "10.0.0.1:443"
 		req4.Header.Add("X-Forwarded-For", "   ")
 		req4.Header.Add("X-Forwarded-For", "203.0.113.55, 172.16.10.5")
 		if got := RealIPWithOptions(req4, opts...); got != "203.0.113.55" {
 			t.Fatalf("strict XFF valid chain = %q, want 203.0.113.55", got)
+		}
+
+		// Trailing blank second X-Forwarded-For header stops traversal fail-closed (just like "ip, ")
+		reqTrailingEmpty := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqTrailingEmpty.RemoteAddr = "10.0.0.1:443"
+		reqTrailingEmpty.Header.Add("X-Forwarded-For", "203.0.113.55, 172.16.10.5")
+		reqTrailingEmpty.Header.Add("X-Forwarded-For", "   ")
+		reqTrailingEmpty.Header.Set("X-Real-IP", "1.2.3.4")
+		if got := RealIPWithOptions(reqTrailingEmpty, WithTrustedProxies("10.0.0.0/8", "172.16.0.0/12"), WithStrictXFFSuffix()); got != "10.0.0.1" {
+			t.Fatalf("strict XFF with empty trailing header must fail closed to RemoteAddr, got %q", got)
+		}
+
+		// Malformed rightmost XFF hop fails closed to RemoteAddr even without WithIgnoreXRealIP
+		reqMalformedWithXRI := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqMalformedWithXRI.RemoteAddr = "10.0.0.1:443"
+		reqMalformedWithXRI.Header.Set("X-Forwarded-For", "203.0.113.195, garbage")
+		reqMalformedWithXRI.Header.Set("X-Real-IP", "1.2.3.4")
+		if got := RealIPWithOptions(reqMalformedWithXRI, WithTrustedProxies("10.0.0.0/8"), WithStrictXFFSuffix()); got != "10.0.0.1" {
+			t.Fatalf("strict XFF malformed suffix must NOT fall through to X-Real-IP, got %q", got)
 		}
 
 		// KeyFuncWithRealIPOptions pre-compiles options

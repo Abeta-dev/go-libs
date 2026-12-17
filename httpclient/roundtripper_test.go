@@ -370,4 +370,134 @@ func TestRoundTrip_IdempotentRetryOnly429RetryAfterAndOnAttempt(t *testing.T) {
 		assert.False(t, last.WillRetry)
 		assert.NoError(t, last.Err)
 	})
+
+	t.Run("rate_limit_rejects_before_buffering_and_never_mutates_caller_request", func(t *testing.T) {
+		var bodyRead bool
+		rt := httpclient.NewRoundTripper(
+			httpclient.WithRetry(retry.Config{Attempts: 3}),
+			httpclient.WithRateLimiterFunc(func(_ *http.Request) bool { return false }),
+		)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.com/rl", io.NopCloser(readerFunc(func(_ []byte) (int, error) {
+			bodyRead = true
+			return 0, io.EOF
+		})))
+		require.NoError(t, err)
+		req.GetBody = nil
+
+		_, err = rt.RoundTrip(req)
+		assert.ErrorIs(t, err, httpclient.ErrRateLimited)
+		assert.False(t, bodyRead, "rate-limited request must not read or buffer req.Body")
+		assert.Nil(t, req.GetBody, "RoundTrip must not mutate caller req.GetBody")
+	})
+
+	t.Run("getbody_error_on_retry_fails_instead_of_sending_drained_body", func(t *testing.T) {
+		var attempts atomic.Int32
+		rt := httpclient.NewRoundTripper(
+			httpclient.WithRetry(retry.Config{Attempts: 3, Strategy: retry.Constant, InitialWait: 0}),
+			httpclient.WithTransport(capturingRoundTripper{fn: func(_ *http.Request) (*http.Response, error) {
+				attempts.Add(1)
+				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}}),
+		)
+
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.com/rewind-err", io.NopCloser(strings.NewReader("payload")))
+		require.NoError(t, err)
+		req.GetBody = func() (io.ReadCloser, error) {
+			return nil, errors.New("rewind source closed")
+		}
+
+		_, err = rt.RoundTrip(req)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "rewind request body")
+		assert.Equal(t, int32(1), attempts.Load(), "must abort before sending drained body on attempt 2")
+	})
+
+	t.Run("503_retry_after_and_default_cap_when_maxwait_zero", func(t *testing.T) {
+		fc := clock.NewFake()
+		var attempts atomic.Int32
+		rt := httpclient.NewRoundTripper(
+			httpclient.WithClock(fc),
+			httpclient.WithRetry(retry.Config{
+				Attempts:    2,
+				Strategy:    retry.Exponential,
+				InitialWait: 10 * time.Millisecond,
+				MaxWait:     0, // exercises defaultMaxRetryAfter cap
+			}),
+			httpclient.WithTransport(capturingRoundTripper{fn: func(_ *http.Request) (*http.Response, error) {
+				if attempts.Add(1) == 1 {
+					hdr := make(http.Header)
+					hdr.Set("Retry-After", "999999999")
+					return &http.Response{
+						StatusCode: http.StatusServiceUnavailable,
+						Header:     hdr,
+						Body:       io.NopCloser(strings.NewReader("busy")),
+					}, nil
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+			}}),
+		)
+
+		done := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					fc.Add(60 * time.Second)
+					time.Sleep(1 * time.Millisecond)
+				}
+			}
+		}()
+
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/503", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		close(done)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, int32(2), attempts.Load())
+	})
+
+	t.Run("backoff_overflow_clamps_instead_of_negative_duration", func(t *testing.T) {
+		fc := clock.NewFake()
+		var attempts atomic.Int32
+		rt := httpclient.NewRoundTripper(
+			httpclient.WithClock(fc),
+			httpclient.WithRetry(retry.Config{
+				Attempts:    2,
+				Strategy:    retry.Exponential,
+				InitialWait: time.Duration(1 << 62), // saturates safeDurationMul
+				MaxWait:     5 * time.Millisecond,
+			}),
+			httpclient.WithTransport(capturingRoundTripper{fn: func(_ *http.Request) (*http.Response, error) {
+				if attempts.Add(1) == 1 {
+					return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(""))}, nil
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+			}}),
+		)
+
+		done := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					fc.Add(10 * time.Millisecond)
+					time.Sleep(1 * time.Millisecond)
+				}
+			}
+		}()
+
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/overflow", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		close(done)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
 }

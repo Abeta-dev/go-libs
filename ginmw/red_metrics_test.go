@@ -204,6 +204,29 @@ func TestREDMetrics_SkipFuncAndRouteResolver(t *testing.T) {
 	}
 }
 
+func TestREDMetrics_PanicBeforeWriteRecords500(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tracker := ginmw.NewMetricsTracker()
+	r := gin.New()
+	r.Use(ginmw.REDMetrics(tracker))
+	r.GET("/boom", func(_ *gin.Context) {
+		panic("handler-crash")
+	})
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/boom", nil))
+	}()
+	if recovered != "handler-crash" {
+		t.Fatalf("expected panic propagation, got %v", recovered)
+	}
+	if tracker.Status5xx.Load() != 1 || tracker.ErrorsTotal.Load() != 1 || tracker.Status2xx.Load() != 0 {
+		t.Fatalf("expected panic recorded as 500 error, got 5xx=%d errs=%d 2xx=%d",
+			tracker.Status5xx.Load(), tracker.ErrorsTotal.Load(), tracker.Status2xx.Load())
+	}
+}
+
 func ExampleMetricsTracker_Snapshot() {
 	gin.SetMode(gin.TestMode)
 	tracker := ginmw.NewMetricsTracker(

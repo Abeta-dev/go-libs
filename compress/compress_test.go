@@ -518,3 +518,111 @@ func TestNew_WithSkipFunc(t *testing.T) {
 		t.Fatalf("expected br compression on non-skipped route, got %q", recOK.Header().Get("Content-Encoding"))
 	}
 }
+
+func TestMiddleware_PanicSafetyAndInterim1xxHeaders(t *testing.T) {
+	t.Run("panic_before_flush_allows_outer_recovery_to_write_500", func(t *testing.T) {
+		h := compress.Middleware(compress.Config{MinSize: 1024})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"partial":`))
+			panic("boom-before-commit")
+		}))
+
+		rec := httptest.NewRecorder()
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			req := httptest.NewRequest(http.MethodGet, "/panic-buffered", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			h.ServeHTTP(rec, req)
+		}()
+		if recovered != "boom-before-commit" {
+			t.Fatalf("expected panic propagation, got %v", recovered)
+		}
+		if rec.Flushed || rec.Body.Len() != 0 {
+			t.Fatalf("panicking buffered handler must not flush partial 200 body, got len=%d", rec.Body.Len())
+		}
+		rec.WriteHeader(http.StatusInternalServerError)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("outer recovery must be able to write 500, got %d", rec.Code)
+		}
+	})
+
+	t.Run("panic_mid_stream_releases_writer_without_writing_eof_trailer", func(t *testing.T) {
+		h := compress.Middleware(compress.Config{MinSize: 16})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(strings.Repeat("streaming-data-", 10)))
+			panic("boom-mid-stream")
+		}))
+
+		rec := httptest.NewRecorder()
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			req := httptest.NewRequest(http.MethodGet, "/panic-stream", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			h.ServeHTTP(rec, req)
+		}()
+		if recovered != "boom-mid-stream" {
+			t.Fatalf("expected panic propagation, got %v", recovered)
+		}
+	})
+
+	t.Run("interim_103_early_hints_does_not_lock_final_status", func(t *testing.T) {
+		payload := strings.Repeat("early-hints-payload-", 80)
+		h := compress.Middleware(compress.Config{MinSize: 64})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Add("Link", "</app.css>; rel=preload; as=style")
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(payload))
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/hints", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := &interimRecorder{hdr: make(http.Header)}
+		h.ServeHTTP(rec, req)
+
+		if len(rec.interimCodes) != 1 || rec.interimCodes[0] != http.StatusEarlyHints {
+			t.Fatalf("expected 103 interim status forwarded, got %v", rec.interimCodes)
+		}
+		if rec.finalCode != http.StatusCreated {
+			t.Fatalf("expected final status 201 after 103 Early Hints, got %d", rec.finalCode)
+		}
+		if rec.Header().Get("Content-Encoding") != compress.EncodingGzip {
+			t.Fatalf("expected gzip compression after 103 Early Hints, got %q", rec.Header().Get("Content-Encoding"))
+		}
+		gz, err := gzip.NewReader(&rec.body)
+		if err != nil {
+			t.Fatalf("gzip.NewReader: %v", err)
+		}
+		got, err := io.ReadAll(gz)
+		_ = gz.Close()
+		if err != nil || string(got) != payload {
+			t.Fatalf("payload mismatch after 103 Early Hints: err=%v len=%d", err, len(got))
+		}
+	})
+}
+
+type interimRecorder struct {
+	hdr          http.Header
+	interimCodes []int
+	finalCode    int
+	body         bytes.Buffer
+}
+
+func (r *interimRecorder) Header() http.Header { return r.hdr }
+func (r *interimRecorder) WriteHeader(code int) {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		r.interimCodes = append(r.interimCodes, code)
+		return
+	}
+	if r.finalCode == 0 {
+		r.finalCode = code
+	}
+}
+func (r *interimRecorder) Write(p []byte) (int, error) {
+	if r.finalCode == 0 {
+		r.finalCode = http.StatusOK
+	}
+	return r.body.Write(p)
+}

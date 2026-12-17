@@ -269,4 +269,24 @@ func TestMiddleware_ErrAbortHandler_HeaderWritten_And_ErrorWriter(t *testing.T) 
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "partial", rec.Body.String())
 	})
+
+	t.Run("panicking_error_writer_is_contained_after_logging", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		customLog := slog.New(slog.NewJSONHandler(&logBuf, nil))
+		mw := recovery.Middleware(
+			recovery.WithLogger(customLog),
+			recovery.WithErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+				panic("error-writer-crashed")
+			}),
+		)
+
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+				panic("original-handler-panic")
+			})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bad-writer", nil))
+		})
+		assert.Contains(t, logBuf.String(), "PANIC RECOVERED")
+		assert.Contains(t, logBuf.String(), "original-handler-panic")
+	})
 }

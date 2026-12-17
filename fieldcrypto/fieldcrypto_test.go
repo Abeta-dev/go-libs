@@ -113,9 +113,15 @@ func TestKeyring_ValidationAndErrors(t *testing.T) {
 		t.Fatalf("error leaked key material: %v", err)
 	}
 
-	if _, err := fieldcrypto.NewKeyring(testMasterKey(2), fieldcrypto.WithVersionPrefix("  ")); !errors.Is(err, fieldcrypto.ErrInvalidPrefix) {
-		t.Fatalf("expected ErrInvalidPrefix, got %v", err)
+	for _, badPrefix := range []string{"", "  ", "v2", "v2_", "v2-", "v2 ", "v2:\n"} {
+		if _, err := fieldcrypto.NewKeyring(testMasterKey(2), fieldcrypto.WithVersionPrefix(badPrefix)); !errors.Is(err, fieldcrypto.ErrInvalidPrefix) {
+			t.Fatalf("expected ErrInvalidPrefix for %q, got %v", badPrefix, err)
+		}
 	}
+
+	// Nil receiver Close is a safe no-op
+	var nilKR *fieldcrypto.Keyring
+	nilKR.Close()
 
 	if _, err := fieldcrypto.NewKeyring(testMasterKey(2), fieldcrypto.WithLegacyKey([]byte("bad-len"))); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
 		t.Fatalf("expected ErrInvalidKey for invalid legacy key length, got %v", err)

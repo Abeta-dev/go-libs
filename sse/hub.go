@@ -3,9 +3,11 @@
 package sse
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"hash/maphash"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -326,18 +328,14 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 }
 
 func (h *Hub) evictOldestLocked(group map[*Subscription]struct{}, count int) []string {
-	evicted := make([]string, 0, count)
-	for i := 0; i < count && len(group) > 0; i++ {
-		var oldest *Subscription
-		for sub := range group {
-			if oldest == nil || sub.seq < oldest.seq {
-				oldest = sub
-			}
-		}
+	victims := selectOldestSubs(group, count)
+	evicted := make([]string, 0, len(victims))
+	for _, oldest := range victims {
 		delete(group, oldest)
 		if h.evictEvent != nil {
+			ev := h.stampEventID(*h.evictEvent)
 			select {
-			case oldest.events <- *h.evictEvent:
+			case oldest.events <- ev:
 			default:
 			}
 		}
@@ -345,6 +343,26 @@ func (h *Hub) evictOldestLocked(group map[*Subscription]struct{}, count int) []s
 		evicted = append(evicted, oldest.id)
 	}
 	return evicted
+}
+
+func selectOldestSubs(group map[*Subscription]struct{}, count int) []*Subscription {
+	if count == 1 {
+		var oldest *Subscription
+		for sub := range group {
+			if oldest == nil || sub.seq < oldest.seq {
+				oldest = sub
+			}
+		}
+		return []*Subscription{oldest}
+	}
+	ordered := make([]*Subscription, 0, len(group))
+	for sub := range group {
+		ordered = append(ordered, sub)
+	}
+	slices.SortFunc(ordered, func(a, b *Subscription) int {
+		return cmp.Compare(a.seq, b.seq)
+	})
+	return ordered[:min(count, len(ordered))]
 }
 
 func removeSubLocked(shard *hubShard, sub *Subscription) {
@@ -388,7 +406,6 @@ func (h *Hub) stampEventID(ev Event) Event {
 // (dropped by default, or evicted and closed under SlowConsumerClose).
 // Returns the number of subscribers that received the event.
 func (h *Hub) Publish(key string, ev Event) int {
-	ev = h.stampEventID(ev)
 	shard := h.shardFor(key)
 
 	shard.mu.RLock()
@@ -396,6 +413,7 @@ func (h *Hub) Publish(key string, ev Event) int {
 		shard.mu.RUnlock()
 		return 0
 	}
+	ev = h.stampEventID(ev)
 	delivered, slow := h.deliverGroupLocked(shard.subs[key], ev)
 	shard.mu.RUnlock()
 

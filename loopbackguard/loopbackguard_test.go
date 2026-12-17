@@ -429,12 +429,29 @@ func TestGuard_StrictRefererFallbackHeadersCookieAndAutoNativeBypass(t *testing.
 }
 
 func TestIsLoopbackRemoteAddr(t *testing.T) {
-	for _, addr := range []string{"127.0.0.1:8080", "127.0.0.1", "[::1]:443", "::1", "127.1.2.3:9000"} {
+	for _, addr := range []string{
+		"127.0.0.1:8080",
+		"127.0.0.1",
+		"[::1]:443",
+		"::1",
+		"[::1]",
+		"127.1.2.3:9000",
+		"[::ffff:127.0.0.1]:54321",
+		"::ffff:127.0.0.1",
+		"[::ffff:127.0.0.1]",
+	} {
 		if !IsLoopbackRemoteAddr(addr) {
 			t.Fatalf("expected IsLoopbackRemoteAddr(%q) == true", addr)
 		}
 	}
-	for _, addr := range []string{"", "192.168.1.1:8080", "203.0.113.5", "not-an-ip"} {
+	for _, addr := range []string{
+		"",
+		"192.168.1.1:8080",
+		"203.0.113.5",
+		"[::ffff:192.168.1.1]:54321",
+		"::ffff:10.0.0.1",
+		"not-an-ip",
+	} {
 		if IsLoopbackRemoteAddr(addr) {
 			t.Fatalf("expected IsLoopbackRemoteAddr(%q) == false", addr)
 		}

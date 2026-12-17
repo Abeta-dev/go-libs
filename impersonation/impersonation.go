@@ -151,7 +151,7 @@ func ModeHeader(mode Mode, allowFullMode bool) string {
 }
 
 // RequestRawPath extracts the raw, unnormalized path from u for traversal-safe
-// evaluation, preferring u.RawPath over u.Path and defaulting to "/" when u is nil.
+// evaluation, preferring u.RawPath over u.EscapedPath() and defaulting to "/" when u is nil.
 func RequestRawPath(u *url.URL) string {
 	if u == nil {
 		return "/"
@@ -159,7 +159,7 @@ func RequestRawPath(u *url.URL) string {
 	if u.RawPath != "" {
 		return u.RawPath
 	}
-	return u.Path
+	return u.EscapedPath()
 }
 
 // EffectiveMode resolves mode under allowFullMode. An empty mode defaults to
@@ -299,27 +299,17 @@ func hasDotDotSegment(p string) bool {
 	return false
 }
 
+func isASCIIHex(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
 func hasResidualEncodedTraversal(s string) bool {
 	for i := 0; i+2 < len(s); i++ {
-		if s[i] != '%' {
-			continue
-		}
-		a := lowerASCII(s[i+1])
-		b := lowerASCII(s[i+2])
-		if (a == '2' && (b == '5' || b == 'e' || b == 'f')) ||
-			(a == '5' && b == 'c') ||
-			(a == '0' && b == '0') {
+		if s[i] == '%' && isASCIIHex(s[i+1]) && isASCIIHex(s[i+2]) {
 			return true
 		}
 	}
 	return false
-}
-
-func lowerASCII(c byte) byte {
-	if c >= 'A' && c <= 'Z' {
-		return c + ('a' - 'A')
-	}
-	return c
 }
 
 func isPathBlocked(normalizedPath string, prefixes []string) bool {

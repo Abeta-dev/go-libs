@@ -67,8 +67,6 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 			return
 		}
 
-		c.Request = c.Request.WithContext(impersonation.WithSession(c.Request.Context(), session))
-
 		decision := impersonation.EvaluateRequest(
 			c.Request.Method,
 			impersonation.RequestRawPath(c.Request.URL),
@@ -108,6 +106,7 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 			return
 		}
 
+		c.Request = c.Request.WithContext(impersonation.WithSession(c.Request.Context(), session))
 		c.Next()
 	}
 }

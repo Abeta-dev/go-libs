@@ -100,6 +100,9 @@ func TestDefaultPolicy(t *testing.T) {
 	if got := impersonation.RequestRawPath(&url.URL{Path: "/a/b"}); got != "/a/b" {
 		t.Fatalf("RequestRawPath(Path) = %q", got)
 	}
+	if got := impersonation.RequestRawPath(&url.URL{Path: "/items/100%"}); got != "/items/100%25" {
+		t.Fatalf("RequestRawPath(percent) = %q, want /items/100%%25", got)
+	}
 }
 
 func TestEffectiveMode(t *testing.T) {
@@ -150,6 +153,7 @@ func TestNormalizePath(t *testing.T) {
 		{raw: "/auth/./password", want: "/auth/password"},
 		{raw: "/%61uth/password", want: "/auth/password"},
 		{raw: "/api/v1/items/100%25", want: "/api/v1/items/100%"},
+		{raw: "/api/v1/items/100%25off", want: "/api/v1/items/100%off"},
 		{raw: "/api/v1/v1..v2/status", want: "/api/v1/v1..v2/status"},
 	}
 
@@ -186,6 +190,8 @@ func TestNormalizePath(t *testing.T) {
 		"/api/%25255cauth/password",
 		"/api/%2500/auth",
 		"/api/%252500/auth",
+		"/auth/%2570assword",
+		"/auth/%250a/password",
 		`/auth\password`,
 		"/auth%5cpassword",
 		"/auth%5Cpassword",

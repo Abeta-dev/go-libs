@@ -118,8 +118,8 @@ func WithLimitHeaders(enabled bool) Option {
 }
 
 // WithMaxKeys bounds the maximum number of active per-key buckets retained in
-// memory by TokenBucketLimiter and SlidingWindowLimiter using deterministic FIFO
-// eviction to prevent OOM under distributed IP floods. Non-positive values are ignored.
+// memory by TokenBucketLimiter and SlidingWindowLimiter using LRU eviction to
+// prevent OOM under distributed IP floods. Non-positive values are ignored.
 func WithMaxKeys(n int) Option {
 	return func(o *options) {
 		if n > 0 {

@@ -22,7 +22,10 @@ import (
 )
 
 // DefaultMaxRetryBodySize defines the maximum request body size (10MB) buffered into memory for retry rewind.
-const DefaultMaxRetryBodySize = 10 * 1024 * 1024 // 10MB
+const (
+	DefaultMaxRetryBodySize = 10 * 1024 * 1024 // 10MB
+	defaultMaxRetryAfter    = 60 * time.Second
+)
 
 type multiReadCloser struct {
 	io.Reader
@@ -59,26 +62,27 @@ type resilientTransport struct {
 }
 
 func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if rt.canRetry(req) {
-		if err := prepareRequestBody(req); err != nil {
-			return nil, err
-		}
-	}
-
 	// Layer 1 (Outermost): Rate Limiting
-	// Drop excess requests immediately before spending circuit breaker or retry budget.
+	// Drop excess requests immediately before buffering bodies or spending circuit breaker/retry budget.
 	if err := rt.checkRateLimit(req); err != nil {
 		return nil, err
 	}
 
-	ctx := req.Context()
+	workReq := *req
+	if rt.canRetry(&workReq) {
+		if err := prepareRequestBody(&workReq); err != nil {
+			return nil, err
+		}
+	}
+
+	ctx := workReq.Context()
 	var totalCancel context.CancelFunc
 	if rt.opts.totalTimeout > 0 {
 		ctx, totalCancel = context.WithTimeout(ctx, rt.opts.totalTimeout)
 	}
 
 	//nolint:bodyclose // response body ownership transfers to caller (wrapped with totalCancel)
-	resp, err := rt.dispatch(ctx, req)
+	resp, err := rt.dispatch(ctx, &workReq)
 	if err != nil {
 		attachCancelToResponse(nil, totalCancel)
 		return nil, err
@@ -222,7 +226,7 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 		}
 
 		if !retryable {
-			return resp, nil
+			return resp, err
 		}
 
 		lastResp = resp
@@ -250,7 +254,7 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 }
 
 func extractRetryAfter(resp *http.Response) string {
-	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+	if resp == nil || (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
 		return ""
 	}
 	return resp.Header.Get("Retry-After")
@@ -274,9 +278,11 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 	attemptReq := req.Clone(attemptCtx)
 	if attempt > 0 && req.GetBody != nil {
 		body, err := req.GetBody()
-		if err == nil {
-			attemptReq.Body = body
+		if err != nil {
+			attachCancelToResponse(nil, cancel)
+			return nil, false, 0, fmt.Errorf("httpclient: rewind request body: %w", err)
 		}
+		attemptReq.Body = body
 	}
 
 	if rt.opts.tracer != nil {
@@ -321,8 +327,12 @@ func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int, retr
 	if retryAfterHeader != "" {
 		if ra, ok := parseRetryAfter(retryAfterHeader, rt.opts.clock.Now()); ok {
 			wait = ra
-			if rt.opts.retryCfg.MaxWait > 0 && wait > rt.opts.retryCfg.MaxWait {
-				wait = rt.opts.retryCfg.MaxWait
+			maxCap := rt.opts.retryCfg.MaxWait
+			if maxCap <= 0 {
+				maxCap = defaultMaxRetryAfter
+			}
+			if wait > maxCap {
+				wait = maxCap
 			}
 		}
 	}
@@ -364,6 +374,14 @@ func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
+func safeDurationMul(d time.Duration, factor float64) time.Duration {
+	prod := float64(d) * factor
+	if prod >= float64(math.MaxInt64) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(prod)
+}
+
 func computeRetryWait(cfg retry.Config, attempt int) time.Duration {
 	if cfg.InitialWait <= 0 {
 		return 0
@@ -376,15 +394,13 @@ func computeRetryWait(cfg retry.Config, attempt int) time.Duration {
 	var wait time.Duration
 	switch cfg.Strategy {
 	case retry.Linear:
-		wait = cfg.InitialWait * time.Duration(attempt+1)
+		wait = safeDurationMul(cfg.InitialWait, float64(attempt+1))
 	case retry.Exponential:
-		mult := math.Pow(2, float64(expAttempt))
-		wait = time.Duration(float64(cfg.InitialWait) * mult)
+		wait = safeDurationMul(cfg.InitialWait, math.Pow(2, float64(expAttempt)))
 	case retry.ExponentialJitter:
-		mult := math.Pow(2, float64(expAttempt))
-		maxWait := float64(cfg.InitialWait) * mult
+		maxWait := safeDurationMul(cfg.InitialWait, math.Pow(2, float64(expAttempt)))
 		//nolint:gosec // G404: pseudo-random jitter is appropriate for network retry backoff
-		wait = time.Duration(rand.Float64() * maxWait)
+		wait = time.Duration(rand.Float64() * float64(maxWait))
 	case retry.Constant:
 		wait = cfg.InitialWait
 	default:

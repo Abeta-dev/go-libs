@@ -205,7 +205,7 @@ func TestHub_EvictOldestMaxForKeySlowClosePublishAllAndMonotonicIDs(t *testing.T
 	}
 	<-s1.Done()
 	evictMsg := <-s1.Events()
-	if evictMsg.Event != "stream.replaced" || len(evicted) != 1 || evicted[0] != "c-1" {
+	if evictMsg.Event != "stream.replaced" || evictMsg.ID == "" || len(evicted) != 1 || evicted[0] != "c-1" {
 		t.Fatalf("unexpected eviction: msg=%+v evicted=%v", evictMsg, evicted)
 	}
 
