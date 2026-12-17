@@ -4,7 +4,6 @@ package cache
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -62,30 +61,12 @@ func newFIFOBackend[T any](capacity int, m Metrics, clk clock.Clock) *fifoBacken
 
 // Get retrieves an item from the cache. Its position in the eviction queue is unchanged.
 func (c *fifoBackend[T]) Get(key string) (T, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	node, exists := c.items[key]
-	if !exists {
-		c.metrics.Misses.Inc()
-		var zero T
-		return zero, false
-	}
-
-	if node.expiration > 0 && node.expiration <= c.clock.Now().UnixNano() {
-		c.removeNode(node)
-		delete(c.items, key)
-		c.metrics.Evictions.Inc()
-		c.metrics.Misses.Inc()
-		if c.onEvict != nil {
-			c.onEvict(key)
-		}
-		var zero T
-		return zero, false
-	}
-
-	c.metrics.Hits.Inc()
-	return node.value, true
+	return getMapEntry(
+		&c.mu, c.items, key, c.clock, c.metrics,
+		func(n *fifoNode[T]) int64 { return n.expiration },
+		func(n *fifoNode[T]) T { return n.value },
+		c.removeNode, nil, c.onEvict,
+	)
 }
 
 // Set stores an item in the cache, evicting the oldest inserted item if capacity is reached.
@@ -126,21 +107,7 @@ func (c *fifoBackend[T]) GetOrFetch(ctx context.Context, key string, ttl time.Du
 // GetOrFetchWithStatus retrieves an item or executes fetchFn under singleflight stampede protection,
 // reporting whether the result was a HIT, MISS, or COALESCED fetch.
 func (c *fifoBackend[T]) GetOrFetchWithStatus(ctx context.Context, key string, ttl time.Duration, onStore func(), fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {
-	if err := ctx.Err(); err != nil {
-		var zero T
-		return zero, "", err
-	}
-
-	if val, ok := c.Get(key); ok {
-		return val, FetchStatusHit, nil
-	}
-
-	return doSingleflight(ctx, &c.sf, key, fetchFn, func(newValue T) {
-		c.Set(key, newValue, ttl)
-		if onStore != nil {
-			onStore()
-		}
-	})
+	return getOrFetchMapBackend(ctx, &c.sf, key, ttl, c.Get, c.Set, onStore, fetchFn)
 }
 
 // Delete removes an item from the cache and reports whether it existed.
@@ -158,18 +125,7 @@ func (c *fifoBackend[T]) Delete(key string) bool {
 
 // DeletePrefix removes all items whose keys start with prefix and returns the deleted keys.
 func (c *fifoBackend[T]) DeletePrefix(prefix string) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	var deleted []string
-	for k, node := range c.items {
-		if strings.HasPrefix(k, prefix) {
-			c.removeNode(node)
-			delete(c.items, k)
-			deleted = append(deleted, k)
-		}
-	}
-	return deleted
+	return deleteMapPrefix(&c.mu, c.items, prefix, c.removeNode)
 }
 
 // Len returns the count of items in the cache.
@@ -177,6 +133,10 @@ func (c *fifoBackend[T]) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.items)
+}
+
+func (c *fifoBackend[T]) sweepExpired(now int64) {
+	sweepMapExpired(&c.mu, c.items, func(n *fifoNode[T]) int64 { return n.expiration }, c.removeNode, nil, c.metrics.Evictions, c.onEvict, now)
 }
 
 func (c *fifoBackend[T]) addToFront(node *fifoNode[T]) {

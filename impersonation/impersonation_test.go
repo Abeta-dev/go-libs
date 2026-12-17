@@ -480,3 +480,186 @@ func ExampleWithSession() {
 	// Output:
 	// true operator-7 user-42 read_only
 }
+
+func TestEvaluateRequest_SuffixesMatcherAndReadOnlyPostPaths(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	readSess := impersonation.Session{
+		SessionID: "s-ro",
+		ActorID:   "a1",
+		SubjectID: "u1",
+		Mode:      impersonation.ModeReadOnly,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	fullSess := readSess
+	fullSess.Mode = impersonation.ModeFull
+
+	pol := impersonation.ResolvePolicy(impersonation.Policy{
+		AllowFullMode:       true,
+		BlockedPathSuffixes: []string{"  ", "/oauth/url", "tokens/revoke"},
+		BlockedPathMatcher: func(p string) bool {
+			return p == "/v1/custom/forbidden"
+		},
+		AllowedReadOnlyPostPaths: []string{
+			" ",
+			"/bad/../pattern",
+			"/v1/preview",
+			"/v1/threads/{id}/read",
+			"/v1/threads/:id/media/sign-batch",
+			"/v1/search/*/query",
+			"/v1/providers/oauth/url", // denied by suffix even if listed here
+		},
+	})
+
+	cases := []struct {
+		name        string
+		method      string
+		path        string
+		session     impersonation.Session
+		policy      impersonation.Policy
+		wantAllowed bool
+		wantErr     error
+	}{
+		{
+			name:        "suffix blocks nested oauth/url even in ModeFull",
+			method:      "GET",
+			path:        "/v1/integrations/provider/oauth/url",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "suffix exact match case-insensitive",
+			method:      "GET",
+			path:        "/OAUTH/URL",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "suffix without leading slash still matches on segment boundary",
+			method:      "GET",
+			path:        "/v1/account/tokens/revoke",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "suffix respects segment boundary",
+			method:      "GET",
+			path:        "/v1/notoauth/url",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "malformed suffix fails closed",
+			method:      "GET",
+			path:        "/v1/safe",
+			session:     readSess,
+			policy:      impersonation.Policy{BlockedPathSuffixes: []string{"/bad/../suffix"}},
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "root suffix fails closed",
+			method:      "GET",
+			path:        "/v1/safe",
+			session:     readSess,
+			policy:      impersonation.Policy{BlockedPathSuffixes: []string{"/"}},
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "BlockedPathMatcher blocks even in ModeFull",
+			method:      "GET",
+			path:        "/v1/custom/forbidden",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "read-only POST allowed on exact allowlisted path",
+			method:      "POST",
+			path:        "/v1/preview",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "read-only POST allowed on brace param path",
+			method:      "POST",
+			path:        "/v1/threads/thr_123/read",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "read-only POST allowed on colon param path",
+			method:      "POST",
+			path:        "/v1/threads/thr_123/media/sign-batch",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "read-only POST allowed on wildcard segment",
+			method:      "POST",
+			path:        "/v1/search/orders/query",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "read-only POST denied when segment count differs",
+			method:      "POST",
+			path:        "/v1/threads/a/b/read",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "read-only POST denied when static segment mismatches",
+			method:      "POST",
+			path:        "/v1/threads/thr_123/delete",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "non-POST PUT denied even on allowlisted read-only POST path",
+			method:      "PUT",
+			path:        "/v1/preview",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrMutationBlocked,
+		},
+		{
+			name:        "blocked suffix beats AllowedReadOnlyPostPaths",
+			method:      "POST",
+			path:        "/v1/providers/oauth/url",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := impersonation.EvaluateRequest(tc.method, tc.path, tc.session, tc.policy, now)
+			if d.Allowed != tc.wantAllowed || !errors.Is(d.Err, tc.wantErr) {
+				t.Fatalf("got allowed=%t err=%v, want allowed=%t err=%v", d.Allowed, d.Err, tc.wantAllowed, tc.wantErr)
+			}
+		})
+	}
+}

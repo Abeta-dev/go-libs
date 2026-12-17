@@ -18,6 +18,7 @@ type CORSConfig struct {
 	AllowedMethods            []string
 	AllowedHeaders            []string
 	ExposeHeaders             []string
+	MaxAge                    int
 	AllowCredentials          bool
 	RejectDisallowedPreflight bool
 }
@@ -179,63 +180,126 @@ func matchWildcardOrigin(origin, pattern string) bool {
 	return isValidDomainLabels(strings.TrimSuffix(host, suffix))
 }
 
-func addVaryOrigin(h http.Header) {
-	for _, v := range h.Values("Vary") {
-		for _, token := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(token), "Origin") {
-				return
-			}
+// MergeVaryHeaders merges extra header tokens into h's Vary header without
+// clobbering existing values or duplicating tokens (case-insensitive).
+func MergeVaryHeaders(h http.Header, extra ...string) {
+	seen := make(map[string]bool)
+	var tokens []string
+	addToken := func(raw string) {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			return
+		}
+		key := strings.ToLower(tok)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		tokens = append(tokens, tok)
+	}
+	for _, existing := range h.Values("Vary") {
+		for _, part := range strings.Split(existing, ",") {
+			addToken(part)
 		}
 	}
-	h.Add("Vary", "Origin")
+	for _, tok := range extra {
+		addToken(tok)
+	}
+	if len(tokens) > 0 {
+		h.Set("Vary", strings.Join(tokens, ", "))
+	}
 }
 
-// CORS creates universal standard net/http middleware that enforces CORS headers and handles preflight OPTIONS requests.
+type precomputedCORS struct {
+	cfg            CORSConfig
+	methods        string
+	headers        string
+	exposed        string
+	maxAge         string
+	variesByOrigin bool
+}
+
+func (p *precomputedCORS) writeAllowedHeaders(w http.ResponseWriter, origin string, isStar, isPreflight bool) {
+	if isStar {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	} else {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		if !isPreflight {
+			MergeVaryHeaders(w.Header(), "Origin")
+		}
+		if p.cfg.AllowCredentials {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+	}
+	if p.methods != "" {
+		w.Header().Set("Access-Control-Allow-Methods", p.methods)
+	}
+	if p.headers != "" {
+		w.Header().Set("Access-Control-Allow-Headers", p.headers)
+	}
+	if p.exposed != "" {
+		w.Header().Set("Access-Control-Expose-Headers", p.exposed)
+	}
+	if isPreflight && p.maxAge != "" {
+		w.Header().Set("Access-Control-Max-Age", p.maxAge)
+	}
+}
+
+// NewCORSApplier precomputes CORS header strings for cfg and returns a reusable
+// request evaluator that sets CORS/Vary response headers and reports
+// (preflightStatus, isPreflight). Only genuine Fetch CORS preflight requests
+// (OPTIONS + Origin + Access-Control-Request-Method) return isPreflight=true.
+func NewCORSApplier(cfg CORSConfig) func(http.ResponseWriter, *http.Request) (preflightStatus int, isPreflight bool) {
+	spec := precomputedCORS{
+		cfg:            cfg,
+		methods:        strings.Join(cfg.AllowedMethods, ", "),
+		headers:        strings.Join(cfg.AllowedHeaders, ", "),
+		exposed:        strings.Join(cfg.ExposeHeaders, ", "),
+		variesByOrigin: hasOriginSpecificRule(cfg),
+	}
+	if cfg.MaxAge > 0 {
+		spec.maxAge = strconv.Itoa(cfg.MaxAge)
+	}
+
+	return func(w http.ResponseWriter, r *http.Request) (int, bool) {
+		origin := r.Header.Get("Origin")
+		allowed, isStar := MatchCORSOrigin(origin, spec.cfg)
+		isPreflight := r.Method == http.MethodOptions &&
+			origin != "" &&
+			strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")) != ""
+
+		if isPreflight {
+			MergeVaryHeaders(w.Header(), "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers")
+		} else if spec.variesByOrigin {
+			MergeVaryHeaders(w.Header(), "Origin")
+		}
+
+		if allowed {
+			spec.writeAllowedHeaders(w, origin, isStar, isPreflight)
+		}
+
+		if !isPreflight {
+			return 0, false
+		}
+		if spec.cfg.RejectDisallowedPreflight && !allowed {
+			return http.StatusForbidden, true
+		}
+		return http.StatusNoContent, true
+	}
+}
+
+// CORS creates universal standard net/http middleware that enforces CORS headers
+// and handles genuine CORS preflight OPTIONS requests (OPTIONS + Origin +
+// Access-Control-Request-Method). Non-CORS OPTIONS requests pass through to next.
 func CORS(cfg CORSConfig) func(http.Handler) http.Handler {
-	methods := strings.Join(cfg.AllowedMethods, ", ")
-	headers := strings.Join(cfg.AllowedHeaders, ", ")
-	exposed := strings.Join(cfg.ExposeHeaders, ", ")
-	variesByOrigin := hasOriginSpecificRule(cfg)
+	apply := NewCORSApplier(cfg)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origin := r.Header.Get("Origin")
-			allowed, isStar := MatchCORSOrigin(origin, cfg)
-
-			if variesByOrigin {
-				addVaryOrigin(w.Header())
-			}
-
-			if allowed {
-				if isStar {
-					w.Header().Set("Access-Control-Allow-Origin", "*")
-				} else {
-					w.Header().Set("Access-Control-Allow-Origin", origin)
-					addVaryOrigin(w.Header())
-					if cfg.AllowCredentials {
-						w.Header().Set("Access-Control-Allow-Credentials", "true")
-					}
-				}
-				if methods != "" {
-					w.Header().Set("Access-Control-Allow-Methods", methods)
-				}
-				if headers != "" {
-					w.Header().Set("Access-Control-Allow-Headers", headers)
-				}
-				if exposed != "" {
-					w.Header().Set("Access-Control-Expose-Headers", exposed)
-				}
-			}
-
-			if r.Method == http.MethodOptions {
-				if cfg.RejectDisallowedPreflight && origin != "" && !allowed {
-					w.WriteHeader(http.StatusForbidden)
-					return
-				}
-				w.WriteHeader(http.StatusNoContent)
+			if status, handled := apply(w, r); handled {
+				w.WriteHeader(status)
 				return
 			}
-
 			next.ServeHTTP(w, r)
 		})
 	}

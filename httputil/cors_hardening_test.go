@@ -118,6 +118,7 @@ func TestCORS_WildcardHardeningAndPatterns(t *testing.T) {
 	t.Run("reject disallowed preflight returns 403", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api", nil)
 		req.Header.Set("Origin", "https://evil.com")
+		req.Header.Set("Access-Control-Request-Method", "POST")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -128,6 +129,7 @@ func TestCORS_WildcardHardeningAndPatterns(t *testing.T) {
 	t.Run("allowed preflight returns 204", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api", nil)
 		req.Header.Set("Origin", "https://my-app-42.preview.example.com")
+		req.Header.Set("Access-Control-Request-Method", "POST")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 

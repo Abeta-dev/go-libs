@@ -214,6 +214,28 @@ func TestImpersonationGuard(t *testing.T) {
 	if recInvalid.Code != http.StatusForbidden || recInvalid.Header().Get(impersonation.HeaderMode) != "invalid" {
 		t.Fatalf("expected 403 + invalid mode header, code=%d mode=%q", recInvalid.Code, recInvalid.Header().Get(impersonation.HeaderMode))
 	}
+
+	// 7. Custom OnDeniedWriter overrides default error envelope and aborts pipeline.
+	nextCalled := false
+	rDenied := gin.New()
+	rDenied.Use(ginmw.ImpersonationGuard(ginmw.ImpersonationGuardConfig{
+		Extractor: func(_ *gin.Context) (impersonation.Session, bool) {
+			return readSession, true
+		},
+		Now: func() time.Time { return fixedNow },
+		OnDeniedWriter: func(c *gin.Context, s impersonation.Session, d impersonation.Decision) {
+			c.String(http.StatusForbidden, s.SessionID+":"+d.Reason)
+		},
+	}))
+	rDenied.POST("/mutate", func(c *gin.Context) {
+		nextCalled = true
+		c.Status(http.StatusOK)
+	})
+	recCustomDenied := httptest.NewRecorder()
+	rDenied.ServeHTTP(recCustomDenied, httptest.NewRequest(http.MethodPost, "/mutate", nil))
+	if recCustomDenied.Code != http.StatusForbidden || nextCalled || recCustomDenied.Body.String() == "" {
+		t.Fatalf("custom OnDeniedWriter failed: code=%d nextCalled=%t body=%q", recCustomDenied.Code, nextCalled, recCustomDenied.Body.String())
+	}
 }
 
 func ExampleImpersonationGuard() {

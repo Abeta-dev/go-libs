@@ -25,18 +25,31 @@ type Metrics struct {
 	Duration metrics.Histogram
 }
 
+// AttemptInfo captures per-attempt telemetry delivered to WithOnAttempt observers
+// (for example, per-provider and status-class Prometheus metrics or structured logs).
+type AttemptInfo struct {
+	Request   *http.Request
+	Response  *http.Response
+	Err       error
+	Attempt   int
+	Duration  time.Duration
+	WillRetry bool
+}
+
 type options struct {
-	transport          http.RoundTripper
-	circuitBreaker     circuitbreaker.Breaker
-	retryCfg           retry.Config
-	rateLimiter        RateLimiter
-	rateLimiterKeyFunc func(*http.Request) string
-	rateLimiterFunc    func(*http.Request) bool
-	perAttemptTimeout  time.Duration
-	totalTimeout       time.Duration
-	metrics            Metrics
-	tracer             trace.Tracer
-	clock              clock.Clock
+	transport           http.RoundTripper
+	circuitBreaker      circuitbreaker.Breaker
+	retryCfg            retry.Config
+	idempotentRetryOnly bool
+	onAttempt           func(AttemptInfo)
+	rateLimiter         RateLimiter
+	rateLimiterKeyFunc  func(*http.Request) string
+	rateLimiterFunc     func(*http.Request) bool
+	perAttemptTimeout   time.Duration
+	totalTimeout        time.Duration
+	metrics             Metrics
+	tracer              trace.Tracer
+	clock               clock.Clock
 }
 
 // Option configures the resilient HTTP client and RoundTripper.
@@ -62,6 +75,25 @@ func WithCircuitBreaker(cb circuitbreaker.Breaker) Option {
 func WithRetry(cfg retry.Config) Option {
 	return func(o *options) {
 		o.retryCfg = cfg
+	}
+}
+
+// WithIdempotentRetryOnly restricts automatic retries (and replay body buffering)
+// to RFC 9110 idempotent HTTP methods (GET, HEAD, OPTIONS, TRACE, PUT, DELETE).
+// When enabled, non-idempotent methods such as POST and PATCH execute once and
+// never buffer request bodies into memory for retry replay.
+func WithIdempotentRetryOnly(enabled bool) Option {
+	return func(o *options) {
+		o.idempotentRetryOnly = enabled
+	}
+}
+
+// WithOnAttempt registers an observer hook invoked after every outbound HTTP
+// attempt completes (including retries), receiving the request, response, error,
+// 1-based attempt number, duration, and whether another retry will follow.
+func WithOnAttempt(fn func(AttemptInfo)) Option {
+	return func(o *options) {
+		o.onAttempt = fn
 	}
 }
 

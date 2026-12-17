@@ -487,3 +487,34 @@ func TestMiddleware_DecompressRequest(t *testing.T) {
 		}
 	})
 }
+
+func TestNew_WithSkipFunc(t *testing.T) {
+	payload := strings.Repeat("compressible-payload-data-", 100)
+	h := compress.New(
+		nil,
+		compress.WithSkipFunc(func(r *http.Request) bool {
+			return strings.HasPrefix(r.URL.Path, "/v1/auth")
+		}),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}))
+
+	// Skipped route stays uncompressed without Vary.
+	reqSkip := httptest.NewRequest(http.MethodGet, "/v1/auth/login", nil)
+	reqSkip.Header.Set("Accept-Encoding", "br, gzip")
+	recSkip := httptest.NewRecorder()
+	h.ServeHTTP(recSkip, reqSkip)
+	if recSkip.Header().Get("Content-Encoding") != "" || recSkip.Body.String() != payload {
+		t.Fatalf("expected skipped route uncompressed, enc=%q len=%d", recSkip.Header().Get("Content-Encoding"), recSkip.Body.Len())
+	}
+
+	// Non-skipped route is compressed with br.
+	reqOK := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
+	reqOK.Header.Set("Accept-Encoding", "br, gzip")
+	recOK := httptest.NewRecorder()
+	h.ServeHTTP(recOK, reqOK)
+	if recOK.Header().Get("Content-Encoding") != compress.EncodingBrotli {
+		t.Fatalf("expected br compression on non-skipped route, got %q", recOK.Header().Get("Content-Encoding"))
+	}
+}

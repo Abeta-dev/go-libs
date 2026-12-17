@@ -4,12 +4,12 @@ Unified standard-library `net/http` middleware suite providing full parity with 
 
 ## Included Middlewares & Handlers
 
-- **Composition**: `Chain`, `Use`
-- **Security & Loopback**: `SecurityHeaders`, `LoopbackGuard`, `CORS`, `CORSWithConfig`, `LimitBody`, `LimitBodyDefault`, `LimitBodyAuth`
-- **Performance & Caching**: `Compress`, `PrecompressedFileServer`, `PrecompressedFS`, `ETag`
+- **Composition & Error Strategy**: `Chain`, `Use`, `ErrorWriter`
+- **Security & Loopback**: `SecurityHeaders`, `LoopbackGuard`, `LoopbackOnly` (`WithLoopbackOnlyStatus`, `WithLoopbackOnlyAllowForwarded`, `WithLoopbackOnlyErrorWriter`), `CORS`, `CORSWithConfig`, `LimitBody`, `LimitBodyDefault`, `LimitBodyAuth`
+- **Performance, Caching & Deduplication**: `Compress`, `PrecompressedFileServer`, `PrecompressedFS`, `ETag`, `EdgeCache`, `EdgeCacheWithConfig`, `EdgeCacheConfig`, `Idempotency` (`IdempotencyStore`, `MemoryIdempotencyStore`, `NewMemoryIdempotencyStore`, `WithIdempotencyHeaderName`, `WithIdempotencyEnforceHeader`, `WithIdempotencyKeyScope`, `WithIdempotencyMaxResponseBytes`, `WithIdempotencyErrorWriter` — pure stdlib, zero `pgx`)
 - **Streaming**: `SSE`
-- **Observability & Resilience**: `RequestID`, `Logger`, `Recovery` (`WithRecoveryLogger`, `WithRecoveryErrorWriter`, `http.ErrAbortHandler` compliant & header-written guarded), `REDMetrics`, `MetricsEndpoint`, `RateLimit`, `GlobalRateLimit`, `AuthRateLimit`
-- **Multi-Tenancy, Feature Gating, Impersonation & Authorization**: `RequireTenant`, `WithTenantContext`, `TenantIDFromContext`, `RequireFeature`, `FeatureGateConfig`, `ImpersonationGuard`, `ImpersonationGuardConfig`, `RequirePermission`, `RequireAnyPermission`
+- **Observability & Resilience**: `RequestID`, `Timeout` (`WithTimeoutExemptPaths`), `Logger` (`WithSkipPaths`, `WithRouteResolver`, `WithMinStatus`, `WithSlowThreshold`), `Recovery` (`WithRecoveryLogger`, `WithRecoveryErrorWriter`, `http.ErrAbortHandler` compliant & header-written guarded), `NewMetricsTracker` (`WithServiceName`, `WithRuntimeMetrics`, `WithSkipFunc`, `WithMetricsRouteResolver`, `MetricsSnapshot`, `Quantile`, `Snapshot`), `REDMetrics`, `MetricsEndpoint`, `RateLimit`, `GlobalRateLimit`, `AuthRateLimit`
+- **Multi-Tenancy, Feature Gating, Impersonation & Authorization**: `RequireTenant` (`WithBypassRoles`, `WithMembershipChecker`, `WithMembershipResolver`, `WithPrincipalExtractor`, `WithTenantErrorWriter`), `WithTenantContext` / `TenantIDFromContext` (unified on `tenantguard`), `RequireFeature` (`FeatureGateConfig` with `ErrorWriter`), `ImpersonationGuard` (`ImpersonationGuardConfig` with `OnDeniedWriter`), `RequirePermission` / `RequirePermissionWithOptions`, `RequireAnyPermission` / `RequireAnyPermissionWithOptions` (`WithPermissionErrorWriter`)
 
 ## Usage
 

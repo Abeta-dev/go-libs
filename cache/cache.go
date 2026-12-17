@@ -248,29 +248,45 @@ func (c *TypedCache[T]) startEviction(interval time.Duration) {
 		case <-c.stopEvict:
 			return
 		case <-ticker.C():
-			now := c.clock.Now().UnixNano()
-			c.data.Range(func(k, v any) bool {
-				if item, ok := v.(Item[T]); ok && item.Expiration > 0 && item.Expiration <= now {
-					keyStr, ok := k.(string)
-					if ok {
-						stripe := c.getStripe(keyStr)
-						stripe.Lock()
-						if v2, ok2 := c.data.Load(k); ok2 {
-							if item2, ok3 := v2.(Item[T]); ok3 && item2.Expiration > 0 && item2.Expiration <= now {
-								if _, loaded := c.data.LoadAndDelete(k); loaded {
-									c.size.Add(-1)
-									c.metrics.Evictions.Inc()
-									c.removeKeyTags(keyStr)
-								}
-							}
-						}
-						stripe.Unlock()
-					}
-				}
-				return true
-			})
+			c.sweepExpired(c.clock.Now().UnixNano())
 		}
 	}
+}
+
+func (c *TypedCache[T]) sweepExpired(now int64) {
+	switch c.policy {
+	case EvictionLRU:
+		c.lru.sweepExpired(now)
+	case EvictionLFU:
+		c.lfu.sweepExpired(now)
+	case EvictionFIFO:
+		c.fifo.sweepExpired(now)
+	default:
+		c.sweepSampledExpired(now)
+	}
+}
+
+func (c *TypedCache[T]) sweepSampledExpired(now int64) {
+	c.data.Range(func(k, v any) bool {
+		if item, ok := v.(Item[T]); ok && item.Expiration > 0 && item.Expiration <= now {
+			keyStr, ok := k.(string)
+			if ok {
+				stripe := c.getStripe(keyStr)
+				stripe.Lock()
+				if v2, ok2 := c.data.Load(k); ok2 {
+					if item2, ok3 := v2.(Item[T]); ok3 && item2.Expiration > 0 && item2.Expiration <= now {
+						if _, loaded := c.data.LoadAndDelete(k); loaded {
+							c.size.Add(-1)
+							c.metrics.Evictions.Inc()
+							c.removeKeyTags(keyStr)
+						}
+					}
+				}
+				stripe.Unlock()
+			}
+		}
+		return true
+	})
 }
 
 func (c *TypedCache[T]) findFallbackEvictionCandidate(newKey string, now int64) any {

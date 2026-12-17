@@ -83,14 +83,17 @@ func TestCORS_WildcardHardeningAndCORSWithConfig(t *testing.T) {
 		assert.Equal(t, "true", w.Header().Get("Access-Control-Allow-Credentials"))
 		assert.Len(t, w.Header().Values("Vary"), 1)
 
-		// Disallowed preflight -> 403 and preserves Vary: Origin
+		// Disallowed preflight -> 403 and preserves Vary: Origin + preflight Vary headers
 		preReq := httptest.NewRequest(http.MethodOptions, "/test", nil)
 		preReq.Header.Set("Origin", "https://evil.example.net")
+		preReq.Header.Set("Access-Control-Request-Method", "POST")
 		preW := httptest.NewRecorder()
 		r.ServeHTTP(preW, preReq)
 		assert.Equal(t, http.StatusForbidden, preW.Code)
 		assert.Empty(t, preW.Header().Get("Access-Control-Allow-Origin"))
 		assert.Contains(t, preW.Header().Get("Vary"), "Origin")
+		assert.Contains(t, preW.Header().Get("Vary"), "Access-Control-Request-Method")
+		assert.Contains(t, preW.Header().Get("Vary"), "Access-Control-Request-Headers")
 
 		// Origin: null is never allowed
 		nullReq := httptest.NewRequest(http.MethodGet, "/test", nil)

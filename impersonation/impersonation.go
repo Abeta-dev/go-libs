@@ -68,9 +68,12 @@ type Session struct {
 // Policy defines safety restrictions enforced on requests executing under an
 // impersonation Session.
 type Policy struct {
-	AllowFullMode       bool     `json:"allow_full_mode"`
-	BlockedPathPrefixes []string `json:"blocked_path_prefixes,omitempty"`
-	AllowedReadMethods  []string `json:"allowed_read_methods,omitempty"`
+	AllowFullMode            bool              `json:"allow_full_mode"`
+	BlockedPathPrefixes      []string          `json:"blocked_path_prefixes,omitempty"`
+	BlockedPathSuffixes      []string          `json:"blocked_path_suffixes,omitempty"`
+	BlockedPathMatcher       func(string) bool `json:"-"`
+	AllowedReadMethods       []string          `json:"allowed_read_methods,omitempty"`
+	AllowedReadOnlyPostPaths []string          `json:"allowed_read_only_post_paths,omitempty"`
 }
 
 // Decision captures the deterministic outcome of evaluating an impersonated request.
@@ -128,9 +131,12 @@ func ResolvePolicy(p Policy) Policy {
 		readMethods = slices.Clone(p.AllowedReadMethods)
 	}
 	return Policy{
-		AllowFullMode:       p.AllowFullMode,
-		BlockedPathPrefixes: blocked,
-		AllowedReadMethods:  readMethods,
+		AllowFullMode:            p.AllowFullMode,
+		BlockedPathPrefixes:      blocked,
+		BlockedPathSuffixes:      slices.Clone(p.BlockedPathSuffixes),
+		BlockedPathMatcher:       p.BlockedPathMatcher,
+		AllowedReadMethods:       readMethods,
+		AllowedReadOnlyPostPaths: slices.Clone(p.AllowedReadOnlyPostPaths),
 	}
 }
 
@@ -227,7 +233,9 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 		}
 	}
 
-	if isPathBlocked(normalizedPath, policy.BlockedPathPrefixes) {
+	if isPathBlocked(normalizedPath, policy.BlockedPathPrefixes) ||
+		isPathSuffixBlocked(normalizedPath, policy.BlockedPathSuffixes) ||
+		(policy.BlockedPathMatcher != nil && policy.BlockedPathMatcher(normalizedPath)) {
 		return Decision{
 			Allowed: false,
 			Reason:  "target path is blocked during impersonation",
@@ -251,17 +259,25 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 		}
 	}
 
-	if !isAllowedReadMethod(method, policy.AllowedReadMethods) {
+	if isAllowedReadMethod(method, policy.AllowedReadMethods) {
 		return Decision{
-			Allowed: false,
-			Reason:  "mutating requests are blocked in read-only impersonation mode",
-			Err:     ErrMutationBlocked,
+			Allowed: true,
+			Reason:  "allowed in read-only impersonation mode",
+		}
+	}
+
+	if strings.EqualFold(strings.TrimSpace(method), "POST") &&
+		isAllowedReadOnlyPostPath(normalizedPath, policy.AllowedReadOnlyPostPaths) {
+		return Decision{
+			Allowed: true,
+			Reason:  "allowed read-only POST endpoint in read-only impersonation mode",
 		}
 	}
 
 	return Decision{
-		Allowed: true,
-		Reason:  "allowed in read-only impersonation mode",
+		Allowed: false,
+		Reason:  "mutating requests are blocked in read-only impersonation mode",
+		Err:     ErrMutationBlocked,
 	}
 }
 
@@ -326,6 +342,68 @@ func isPathBlocked(normalizedPath string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+func isPathSuffixBlocked(normalizedPath string, suffixes []string) bool {
+	if len(suffixes) == 0 {
+		return false
+	}
+	lowerPath := strings.ToLower(normalizedPath)
+	for _, rawSuffix := range suffixes {
+		if strings.TrimSpace(rawSuffix) == "" {
+			continue
+		}
+		suffix, err := NormalizePath(rawSuffix)
+		if err != nil || suffix == "/" {
+			// Fail closed if a configured security block suffix is malformed or root.
+			return true
+		}
+		lowerSuffix := strings.ToLower(suffix)
+		if lowerPath == lowerSuffix || strings.HasSuffix(lowerPath, lowerSuffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedReadOnlyPostPath(normalizedPath string, patterns []string) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	pathSegs := strings.Split(strings.ToLower(normalizedPath), "/")
+	for _, rawPattern := range patterns {
+		if strings.TrimSpace(rawPattern) == "" {
+			continue
+		}
+		normPattern, err := NormalizePath(rawPattern)
+		if err != nil {
+			// Fail closed on malformed allowlist patterns.
+			continue
+		}
+		if matchRouteSegments(pathSegs, strings.Split(strings.ToLower(normPattern), "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchRouteSegments(pathSegs, patternSegs []string) bool {
+	if len(pathSegs) != len(patternSegs) {
+		return false
+	}
+	for i, pat := range patternSegs {
+		seg := pathSegs[i]
+		if pat == seg {
+			continue
+		}
+		isWildcard := pat == "*" ||
+			(strings.HasPrefix(pat, "{") && strings.HasSuffix(pat, "}") && len(pat) > 2) ||
+			(strings.HasPrefix(pat, ":") && len(pat) > 1)
+		if !isWildcard || seg == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func isAllowedReadMethod(method string, allowed []string) bool {

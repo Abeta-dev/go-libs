@@ -3,12 +3,20 @@ package cache_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/abeta-dev/go-libs/cache"
 	"github.com/abeta-dev/go-libs/clock"
 )
+
+type atomicCounter struct {
+	n atomic.Int64
+}
+
+func (c *atomicCounter) Inc()          { c.n.Add(1) }
+func (c *atomicCounter) Add(v float64) { c.n.Add(int64(v)) }
 
 func TestTypedCache_WithFakeClock_TTLExpiration_AllPolicies(t *testing.T) {
 	policies := []struct {
@@ -88,5 +96,79 @@ func TestTypedCache_WithFakeClock_GetOrFetch_TTLExpiration(t *testing.T) {
 	val, err = c.GetOrFetch(context.Background(), "num", 5*time.Second, fetchFn)
 	if err != nil || val != 42 || fetches != 2 {
 		t.Fatalf("third fetch should have re-fetched: val=%v, err=%v, fetches=%d", val, err, fetches)
+	}
+}
+
+func TestTypedCache_BackgroundEvictionSweeper_AllPolicies(t *testing.T) {
+	policies := []struct {
+		name   string
+		policy cache.EvictionPolicy
+	}{
+		{"SampledLRU", cache.EvictionSampledLRU},
+		{"LRU", cache.EvictionLRU},
+		{"LFU", cache.EvictionLFU},
+		{"FIFO", cache.EvictionFIFO},
+	}
+
+	for _, tc := range policies {
+		t.Run(tc.name, func(t *testing.T) {
+			fc := clock.NewFake()
+			evictions := &atomicCounter{}
+			c := cache.NewTypedCache[string](
+				cache.WithCapacity[string](10),
+				cache.WithEvictionPolicy[string](tc.policy),
+				cache.WithClock[string](fc),
+				cache.WithMetrics[string](cache.Metrics{Evictions: evictions}),
+				cache.WithEvictionInterval[string](time.Second),
+			)
+			defer c.Close()
+
+			// Wait until background ticker goroutine is registered on FakeClock.
+			fc.BlockUntil(1)
+
+			c.SetWithTags("exp-1", "v1", 2*time.Second, "tag-exp")
+			c.SetWithTags("exp-2", "v2", 2*time.Second, "tag-exp")
+			c.Set("keep", "forever")
+			// Bump "keep" frequency in LFU so minFreq reconciliation scans higher buckets.
+			_, _ = c.Get("keep")
+			_, _ = c.Get("keep")
+
+			// Advance past TTL and trigger sweeper tick without calling Get on expired keys.
+			fc.Add(3 * time.Second)
+
+			deadline := time.Now().Add(2 * time.Second)
+			for c.Len() != 1 && time.Now().Before(deadline) {
+				time.Sleep(2 * time.Millisecond)
+			}
+			if c.Len() != 1 {
+				t.Fatalf("%s: expected background sweeper to evict 2 expired keys leaving Len()==1, got %d", tc.name, c.Len())
+			}
+			if evictions.n.Load() < 2 {
+				t.Fatalf("%s: expected >=2 eviction metrics, got %d", tc.name, evictions.n.Load())
+			}
+			if v, ok := c.Get("keep"); !ok || v != "forever" {
+				t.Fatalf("%s: expected non-expiring key to remain, got %q (ok=%v)", tc.name, v, ok)
+			}
+
+			// Also sweep remaining entries down to empty (covers LFU empty minFreq reset).
+			c.Delete("keep")
+			c.Set("exp-last", "v3", time.Second)
+			fc.Add(2 * time.Second)
+			deadline = time.Now().Add(2 * time.Second)
+			for c.Len() != 0 && time.Now().Before(deadline) {
+				time.Sleep(2 * time.Millisecond)
+			}
+			if c.Len() != 0 {
+				t.Fatalf("%s: expected empty cache after final sweep, got %d", tc.name, c.Len())
+			}
+
+			// Trigger a no-op sweep where nothing expires (covers non-empty minFreq fast return).
+			c.Set("stay", "alive", time.Hour)
+			fc.Add(time.Second)
+			time.Sleep(5 * time.Millisecond)
+			if c.Len() != 1 {
+				t.Fatalf("%s: expected stay entry untouched, got Len=%d", tc.name, c.Len())
+			}
+		})
 	}
 }

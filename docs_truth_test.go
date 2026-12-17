@@ -123,7 +123,72 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httputil",
 			document:    "README.md",
-			exports:     []string{"HTTPSPreviewOriginPattern", "MatchCORSOrigin", "ValidateSafeURL", "IsSafeHTTPURL", "IsSafeHTTPSURL", "SanitizeFilename", "FormatContentDisposition"},
+			exports:     []string{"NewCORSApplier", "MergeVaryHeaders", "HTTPSPreviewOriginPattern", "MatchCORSOrigin", "ValidateSafeURL", "IsSafeHTTPURL", "IsSafeHTTPSURL", "SanitizeFilename", "FormatContentDisposition"},
+		},
+		{
+			packageName: "httputil",
+			document:    "httputil/README.md",
+			exports:     []string{"CORS", "CORSConfig", "NewCORSApplier", "MergeVaryHeaders", "HTTPSPreviewOriginPattern", "MatchCORSOrigin"},
+		},
+		{
+			packageName: "loopbackguard",
+			document:    "README.md",
+			exports:     []string{"ValidateLoopbackAddr", "IsLoopbackRemoteAddr"},
+		},
+		{
+			packageName: "loopbackguard",
+			document:    "loopbackguard/README.md",
+			exports:     []string{"ValidateLoopbackAddr", "IsLoopbackRemoteAddr"},
+		},
+		{
+			packageName: "sse",
+			document:    "README.md",
+			exports:     []string{"Hub", "NewHub", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "SlowConsumerDrop", "SlowConsumerClose", "WithMonotonicEventIDs", "WithMaxForKey", "WithClientID"},
+		},
+		{
+			packageName: "sse",
+			document:    "sse/README.md",
+			exports:     []string{"Hub", "NewHub", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithMaxForKey", "WithClientID"},
+		},
+		{
+			packageName: "securityheaders",
+			document:    "README.md",
+			exports:     []string{"WithFrameOptionsResolver", "WithDisableFrameOptions", "WithCOOP", "WithHSTSOnlyOverHTTPS", "WithDisableXSSProtection", "WithCSPResolver"},
+		},
+		{
+			packageName: "securityheaders",
+			document:    "securityheaders/README.md",
+			exports:     []string{"WithFrameOptionsResolver", "WithDisableFrameOptions", "WithCOOP", "WithHSTSOnlyOverHTTPS", "WithDisableXSSProtection", "WithCSPResolver"},
+		},
+		{
+			packageName: "health",
+			document:    "README.md",
+			exports:     []string{"BuildInfo", "WithBuildInfo", "WithMetadata", "WithTimeout", "WithRedactErrors"},
+		},
+		{
+			packageName: "health",
+			document:    "health/README.md",
+			exports:     []string{"BuildInfo", "WithBuildInfo", "WithMetadata", "WithTimeout", "WithRedactErrors"},
+		},
+		{
+			packageName: "compress",
+			document:    "README.md",
+			exports:     []string{"Middleware", "New", "WithSkipFunc"},
+		},
+		{
+			packageName: "compress",
+			document:    "compress/README.md",
+			exports:     []string{"New", "WithSkipFunc"},
+		},
+		{
+			packageName: "httpclient",
+			document:    "README.md",
+			exports:     []string{"WithIdempotentRetryOnly", "AttemptInfo", "WithOnAttempt"},
+		},
+		{
+			packageName: "httpclient",
+			document:    "httpclient/README.md",
+			exports:     []string{"WithIdempotentRetryOnly", "AttemptInfo", "WithOnAttempt"},
 		},
 		{
 			packageName: "fieldcrypto",
@@ -218,22 +283,22 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httpmw",
 			document:    "README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
+			exports:     []string{"ErrorWriter", "NewMetricsTracker", "WithServiceName", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "MetricsSnapshot", "LoopbackOnly", "EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithSkipPaths", "WithRouteResolver", "WithMinStatus", "WithSlowThreshold", "WithMembershipChecker", "WithMembershipResolver", "WithBypassRoles", "WithTenantErrorWriter", "RequirePermissionWithOptions", "FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
 		},
 		{
 			packageName: "httpmw",
 			document:    "httpmw/README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
+			exports:     []string{"ErrorWriter", "NewMetricsTracker", "WithServiceName", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "MetricsSnapshot", "LoopbackOnly", "EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithSkipPaths", "WithRouteResolver", "WithMinStatus", "WithSlowThreshold", "WithMembershipChecker", "WithMembershipResolver", "WithBypassRoles", "WithTenantErrorWriter", "RequirePermissionWithOptions", "FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
 		},
 		{
 			packageName: "ginmw",
 			document:    "README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "MetricsSnapshot", "WithRuntimeMetrics"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "MetricsSnapshot", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver"},
 		},
 		{
 			packageName: "ginmw",
 			document:    "ginmw/README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRuntimeMetrics"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver"},
 		},
 		{
 			packageName: "impersonation",

@@ -427,3 +427,16 @@ func TestGuard_StrictRefererFallbackHeadersCookieAndAutoNativeBypass(t *testing.
 		}
 	})
 }
+
+func TestIsLoopbackRemoteAddr(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:8080", "127.0.0.1", "[::1]:443", "::1", "127.1.2.3:9000"} {
+		if !IsLoopbackRemoteAddr(addr) {
+			t.Fatalf("expected IsLoopbackRemoteAddr(%q) == true", addr)
+		}
+	}
+	for _, addr := range []string{"", "192.168.1.1:8080", "203.0.113.5", "not-an-ip"} {
+		if IsLoopbackRemoteAddr(addr) {
+			t.Fatalf("expected IsLoopbackRemoteAddr(%q) == false", addr)
+		}
+	}
+}

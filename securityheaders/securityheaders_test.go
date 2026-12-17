@@ -3,6 +3,7 @@
 package securityheaders_test
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -147,4 +148,63 @@ func TestNew_WithCSPResolver(t *testing.T) {
 	recAPI := httptest.NewRecorder()
 	h.ServeHTTP(recAPI, httptest.NewRequest(http.MethodGet, "/api", nil))
 	assert.Equal(t, "default-src 'none'", recAPI.Header().Get("Content-Security-Policy"))
+}
+
+func TestNew_FrameOptionsCOOPHSTSOnlyOverHTTPSAndDisableXSS(t *testing.T) {
+	t.Run("frame_options_resolver_sameorigin_and_omit", func(t *testing.T) {
+		mw := securityheaders.New(
+			securityheaders.WithFrameOptionsResolver(func(r *http.Request) string {
+				if r.URL.Path == "/embed" {
+					return ""
+				}
+				return "SAMEORIGIN"
+			}),
+			securityheaders.WithCOOP("same-origin"),
+			securityheaders.WithDisableXSSProtection(),
+		)
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		recEmbed := httptest.NewRecorder()
+		h.ServeHTTP(recEmbed, httptest.NewRequest(http.MethodGet, "/embed", nil))
+		assert.Empty(t, recEmbed.Header().Get("X-Frame-Options"))
+		assert.Empty(t, recEmbed.Header().Get("X-XSS-Protection"))
+		assert.Equal(t, "same-origin", recEmbed.Header().Get("Cross-Origin-Opener-Policy"))
+
+		recOther := httptest.NewRecorder()
+		h.ServeHTTP(recOther, httptest.NewRequest(http.MethodGet, "/app", nil))
+		assert.Equal(t, "SAMEORIGIN", recOther.Header().Get("X-Frame-Options"))
+	})
+
+	t.Run("disable_frame_options_and_hsts_only_over_https", func(t *testing.T) {
+		mw := securityheaders.New(
+			securityheaders.WithDisableFrameOptions(),
+			securityheaders.WithHSTSOnlyOverHTTPS(true),
+		)
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		// Plain HTTP -> no HSTS, no X-Frame-Options
+		recHTTP := httptest.NewRecorder()
+		h.ServeHTTP(recHTTP, httptest.NewRequest(http.MethodGet, "/", nil))
+		assert.Empty(t, recHTTP.Header().Get("X-Frame-Options"))
+		assert.Empty(t, recHTTP.Header().Get("Strict-Transport-Security"))
+
+		// Direct TLS -> emits HSTS
+		reqTLS := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+		reqTLS.TLS = &tls.ConnectionState{}
+		recTLS := httptest.NewRecorder()
+		h.ServeHTTP(recTLS, reqTLS)
+		assert.Contains(t, recTLS.Header().Get("Strict-Transport-Security"), "max-age=63072000")
+
+		// Proxied X-Forwarded-Proto: https -> emits HSTS
+		reqFwd := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqFwd.Header.Set("X-Forwarded-Proto", "https, http")
+		recFwd := httptest.NewRecorder()
+		h.ServeHTTP(recFwd, reqFwd)
+		assert.Contains(t, recFwd.Header().Get("Strict-Transport-Security"), "max-age=63072000")
+
+		// Nil request safely does not emit HSTS
+		recNil := httptest.NewRecorder()
+		h.ServeHTTP(recNil, nil)
+		assert.Empty(t, recNil.Header().Get("Strict-Transport-Security"))
+	})
 }

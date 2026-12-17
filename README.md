@@ -1,4 +1,4 @@
-# go-libs · latest published v0.13.0
+# go-libs · latest published v0.14.0
 
 Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 56 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
 
@@ -16,7 +16,7 @@ Shared, zero-business-logic Go libraries and middleware for cloud-native microse
 > 📖 **Engineering Documentation & Architecture Blueprint**  
 > Complete subsystem guides, module selection flowcharts, architectural rationales, and execution topologies:  
 > - 🏛️ **[System Architecture & Blueprint](docs/ARCHITECTURE.md)** (Topology, Layering Boundaries, Middleware Order)  
-> - 📜 **[Changelog & Release Record](CHANGELOG.md)** (latest published v0.13.0 release ledger, API errata, and evolution)
+> - 📜 **[Changelog & Release Record](CHANGELOG.md)** (latest published v0.14.0 release ledger, API errata, and evolution)
 > - 🏷️ **[Versioning & Stability Matrix](docs/VERSIONING.md)** (Semantic versioning contracts and package tiers)  
 > - ⚡ **[Performance Benchmarks](BENCHMARKS.md)**  
 > - 📝 **[Decisions & Architecture Records](docs/adr/0001-domain-decoupling-and-audit-sink.md)**  
@@ -28,7 +28,7 @@ Each package is independently importable, fully tested with verified statement c
 This repository uses a **Single Module Monorepo** pattern. There is only *one* `go.mod` file at the root of `go-libs`. 
 
 **Why is this the best "BOM" (Bill of Materials) way?**
-By having a single `github.com/abeta-dev/go-libs@v0.13.0` import, you guarantee that all internal packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) are perfectly synced to the same tested release threshold across all your microservices. It prevents version drifting between interconnected middleware packages natively.
+By having a single `github.com/abeta-dev/go-libs@v0.14.0` import, you guarantee that all internal packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) are perfectly synced to the same tested release threshold across all your microservices. It prevents version drifting between interconnected middleware packages natively.
 
 ### Minimal-Footprint Imports
 
@@ -58,7 +58,7 @@ func main() {
 EOF
 
 # 3. Resolve dependencies
-go get github.com/abeta-dev/go-libs@v0.13.0
+go get github.com/abeta-dev/go-libs@v0.14.0
 go mod tidy
 
 # 4. Prove no heavy frameworks exist in go.sum (exits 0 with zero output if clean)
@@ -72,7 +72,7 @@ grep -E 'gin-gonic|jackc/pgx|opentelemetry' go.sum || echo "VERIFIED: Zero heavy
 ## Installation
 
 ```bash
-go get github.com/abeta-dev/go-libs@v0.13.0
+go get github.com/abeta-dev/go-libs@v0.14.0
 ```
 
 Requirements:
@@ -257,7 +257,7 @@ helm upgrade --install microservice ./deploy/helm/microservice
 | `circuitbreaker` | `/circuitbreaker` | `NewConsecutiveBreaker(maxFailures, timeout, opts...)`, `NewRatioBreaker(...)` — outbound 3-state machine |
 | `clock` | `/clock` | `Clock`, `RealClock`, `FakeClock` — deterministic mockable time abstraction for sleep-free tests |
 | `workerpool` | `/workerpool` | `New(workers, queueSize, opts...)`, `Submit(task) error`, `SubmitContext(ctx, task) error`, `WithMetrics`, `WithPanicHandler` |
-| `cache` | `/cache` | `NewTypedCache[T](opts...)`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag`, `FetchStatus` — generic singleflight stampede-protected cache |
+| `cache` | `/cache` | `NewTypedCache[T](opts...)`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag`, `FetchStatus` — generic singleflight stampede-protected cache with background TTL sweeping across all 4 policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) |
 | `shutdown` | `/shutdown` | `New(timeout)`, `.Register(name, fn)`, `.Execute(ctx)`, `.Wait()` — concurrent graceful teardown manager |
 | `async` | `/async` | `Go`, `GoCtx`, `Parallel`, `ParallelLimit` — panic-safe goroutines and bounded concurrency orchestration |
 | `fsm` | `/fsm` | `NewMachine`, `ValidateTransition`, `CanTransition` — declarative in-memory finite state machine with O(1) transitions |
@@ -276,7 +276,7 @@ helm upgrade --install microservice ./deploy/helm/microservice
 | `env` | `/env` | `String`, `Int`, `Bool`, `Duration`, `MustString`, `MustInt` — zero-dependency typed OS environment parsers |
 | `featureflag` | `/featureflag` | `Source`, `Flag`, `Override`, `Decision`, `Store`, `MemoryStore`, `NewMemoryStore`, `Option`, `WithTTL`, `WithNow`, `Registry`, `NewRegistry`, `Bucket` — deterministic SHA-256 rollout feature-flag registry with TTL caching, write invalidation, and per-tenant overrides |
 | `geoutil` | `/geoutil` | `EarthRadiusMeters`, `Point`, `HaversineMeters`, `BearingDegrees`, `CircularGeofence`, `GeofenceMatch`, `EvaluateCircular`, `PointInPolygon`, `EstimateETAMinutes` — WGS84 spherical distance, bearing, geofencing, and travel ETA estimation |
-| `impersonation` | `/impersonation` | `Mode`, `ModeReadOnly`, `ModeFull`, `Session`, `Policy`, `Decision`, `WithSession`, `SessionFromContext`, `DefaultPolicy`, `EffectiveMode`, `NormalizePath`, `EvaluateRequest`, `ErrMutationBlocked`, `ErrPathBlocked`, `ErrSessionExpired`, `ErrInvalidMode`, `ErrPathTraversal` — zero-dependency RFC 8693 impersonation safety guard with fail-closed path traversal rejection, session expiry, sensitive prefix blocking, and read-only default evaluation |
+| `impersonation` | `/impersonation` | `Mode`, `ModeReadOnly`, `ModeFull`, `Session`, `Policy` (`BlockedPathSuffixes`, `BlockedPathMatcher`, `AllowedReadOnlyPostPaths`), `Decision`, `WithSession`, `SessionFromContext`, `DefaultPolicy`, `EffectiveMode`, `NormalizePath`, `EvaluateRequest`, `ErrMutationBlocked`, `ErrPathBlocked`, `ErrSessionExpired`, `ErrInvalidMode`, `ErrPathTraversal` — zero-dependency RFC 8693 impersonation safety guard with fail-closed path traversal rejection, session expiry, sensitive prefix/suffix/matcher blocking, read-only POST allowlisting, and read-only default evaluation |
 | `logger` | `/logger` | `Default()`, `FromContext(ctx)`, `WithContext(ctx, l)`, `WithValueScrubber`, `NewTraceContextHandler` — context-aware structured `slog` with pluggable scrubbing and zero-OTel trace correlation |
 | `markdownutil` | `/markdownutil` | `Link`, `LinkValidator`, `DefaultLinkValidator`, `SanitizeLinks`, `ExtractLinks` — single-pass `O(n)` safe Markdown inline link sanitizer and extractor |
 | `spacedrep` | `/spacedrep` | `Rating`, `State`, `CardState`, `Config`, `DefaultConfig`, `Retrievability`, `Next` — deterministic pure-math FSRS v4.5 spaced-repetition memory scheduling |
@@ -295,23 +295,23 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 
 | Package | Import suffix | Key exports & Description |
 |---|---|---|
-| `httpclient` | `/httpclient` | `DefaultTransport`, `NewInstrumented`, `New(opts...)`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker`, `WithRateLimiter` — resilient composed HTTP transport client |
+| `httpclient` | `/httpclient` | `DefaultTransport`, `NewInstrumented`, `New(opts...)`, `NewRoundTripper`, `WithRetry`, `WithIdempotentRetryOnly`, `AttemptInfo`, `WithOnAttempt`, `WithCircuitBreaker`, `WithRateLimiter` — resilient composed HTTP transport client with lazy retry buffering and `429`/`Retry-After` handling |
 | `ratelimit` | `/ratelimit` | `New(cap, window, opts...)`, `NewWithLimiterOptions`, `RealIPWithOptions`, `WithStrictXFFSuffix`, `WithIgnoreXRealIP`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `AllowRemaining`, `WithMetrics` — bounded in-memory rate limiting with dynamic `Retry-After` and RFC/`X-RateLimit-*` headers |
-| `securityheaders` | `/securityheaders` | `New(opts...)`, `WithDisableHSTS()`, `WithCacheControl(...)`, `WithCSPResolver(...)` — OWASP defensive security headers (static/dynamic per-request CSP, HSTS, X-Frame, SDUI cache control) |
+| `securityheaders` | `/securityheaders` | `New(opts...)`, `WithDisableHSTS()`, `WithHSTSOnlyOverHTTPS(bool)`, `WithFrameOptionsResolver(...)`, `WithDisableFrameOptions()`, `WithCOOP(...)`, `WithDisableXSSProtection()`, `WithCacheControl(...)`, `WithCSPResolver(...)` — OWASP defensive security headers (static/dynamic per-request CSP, HSTS, X-Frame, COOP, SDUI cache control) |
 | `bodylimit` | `/bodylimit` | `New(maxBytes)`, `MB(n)`, `KB(n)`, `String(bytes)` — HTTP request body size limiter preventing payload inflation attacks |
-| `compress` | `/compress` | `Middleware(cfg...)`, `Negotiate(acceptEncoding)`, `PrecompressedFileServer`, `PrecompressedFS` — SSE/WebSocket-safe RFC 9110 Brotli (`br`) & Gzip (`gzip`) compression plus `.br`/`.gz` static/SPA file server with CSRF `<meta>` injection |
+| `compress` | `/compress` | `Middleware(cfg...)`, `New(opts...)`, `WithSkipFunc(...)`, `Negotiate(acceptEncoding)`, `PrecompressedFileServer`, `PrecompressedFS` — SSE/WebSocket-safe RFC 9110 Brotli (`br`) & Gzip (`gzip`) compression plus `.br`/`.gz` static/SPA file server with CSRF `<meta>` injection |
 | `etag` | `/etag` | `Middleware(opts...)`, `Compute`, `Match`, `WriteVersionedJSON`, `WithAppVersion`, `WithIgnoreJSONKeys` — RFC 9110 `ETag` / `304 Not Modified` with volatile JSON key stripping and `X-Client-App-Version` auto-bust |
-| `loopbackguard` | `/loopbackguard` | `ValidateLoopbackAddr`, `New(opts...)`, `Guard.Middleware`, `GenerateCSRFToken`, `WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass` — loopback DNS-rebinding `Host` allowlist, Same-Origin/Referer guard, and constant-time CSRF protection |
+| `loopbackguard` | `/loopbackguard` | `ValidateLoopbackAddr`, `IsLoopbackRemoteAddr`, `New(opts...)`, `Guard.Middleware`, `GenerateCSRFToken`, `WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass` — loopback DNS-rebinding `Host` allowlist, Same-Origin/Referer guard, and constant-time CSRF protection |
 | `reverseproxy` | `/reverseproxy` | `Route`, `Config`, `Proxy`, `New`, `Proxy.CircuitStates` — minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing |
-| `sse` | `/sse` | `NewStream`, `Handler`, `RelayStream`, `WithRelayHeartbeat`, `Hub`, `NewHub`, `Subscribe`, `Publish`, `PublishJSON`, `Event`, `WithHeartbeat`, `WithRetry` — first-class Server-Sent Events (`text/event-stream`) streaming, upstream relay & sharded pub/sub hub |
-| `httpmw` | `/httpmw` | `Chain`, `Use`, `Timeout`, `WithTimeoutExemptPaths`, `Logger`, `Recovery`, `WithRecoveryErrorWriter`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `RequireFeature`, `FeatureGateConfig`, `ImpersonationGuard`, `ImpersonationGuardConfig`, `ETag`, `LoopbackGuard`, `SSE` — zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite |
+| `sse` | `/sse` | `NewStream`, `Handler`, `RelayStream`, `WithRelayHeartbeat`, `Hub`, `NewHub`, `WithEvictOldest`, `WithEvictEvent`, `WithSlowConsumerPolicy`, `SlowConsumerDrop`, `SlowConsumerClose`, `WithMonotonicEventIDs`, `WithMaxForKey`, `WithClientID`, `Subscribe`, `Publish`, `PublishJSON`, `PublishAll`, `Event`, `WithHeartbeat`, `WithRetry` — first-class Server-Sent Events (`text/event-stream`) streaming, upstream relay & sharded pub/sub hub |
+| `httpmw` | `/httpmw` | `Chain`, `Use`, `ErrorWriter`, `Timeout`, `WithTimeoutExemptPaths`, `Logger`, `WithSkipPaths`, `WithRouteResolver`, `WithMinStatus`, `WithSlowThreshold`, `Recovery`, `WithRecoveryErrorWriter`, `NewMetricsTracker`, `WithServiceName`, `WithRuntimeMetrics`, `WithSkipFunc`, `WithMetricsRouteResolver`, `MetricsSnapshot`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `WithMembershipChecker`, `WithMembershipResolver`, `WithBypassRoles`, `WithTenantErrorWriter`, `LoopbackOnly`, `EdgeCache`, `EdgeCacheWithConfig`, `EdgeCacheConfig`, `Idempotency`, `NewMemoryIdempotencyStore`, `RequirePermissionWithOptions`, `RequireFeature`, `FeatureGateConfig`, `ImpersonationGuard`, `ImpersonationGuardConfig`, `ETag`, `LoopbackGuard`, `SSE` — zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite with full `ginmw` parity |
 | `tenantguard` | `/tenantguard` | `RequireTenant`, `Config`, `Principal`, `MembershipChecker`, `MembershipResolver`, `MembershipResolverFunc`, `WithMembershipResolver`, `MembershipResolverFromContext`, `WithTenantID`, `TenantIDFromContext` — zero-dependency `net/http` cross-tenant IDOR guard |
 | `urlguard` | `/urlguard` | `Validate`, `Clean`, `IsBlockedIP`, `SafeDialContext`, `SafeDialFunc`, `ResolveAndValidateIPs`, `SafeCheckRedirect`, `WithAllowSingleLabelHost`, `WithStripSensitiveHeadersOnRedirect`, `WithResolver`, `WithAllowHTTP`, `WithAllowPrivateIPs`, `WithMaxRedirects` — zero-dependency SSRF-safe outbound URL validator, single-label host defense, private/metadata IP classifier, cross-origin auth-stripping redirect guard, and DNS-rebinding-resistant dialer |
 | `requestid` | `/requestid` | `Middleware`, `FromContext(ctx)`, `Header` constant — W3C correlation ID propagation |
 | `recovery` | `/recovery` | `Middleware(opts...)`, `WithLogger`, `WithPanicHook`, `WithErrorWriter`, `WithDisableDefaultLog` — `http.ErrAbortHandler`-compliant, header-guarded JSON panic recovery with structured `slog` output and custom error/panic hooks |
-| `httputil` | `/httputil` | `OK`, `Created`, `NoContent`, `Error`, `ErrorFromDomain`, `ValidationError`, `CORS`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`, `ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`, `SanitizeFilename`, `FormatContentDisposition` — standardized JSON envelopes, hardened CORS, safe URLs, and RFC 6266 headers |
+| `httputil` | `/httputil` | `OK`, `Created`, `NoContent`, `Error`, `ErrorFromDomain`, `ValidationError`, `CORS`, `CORSConfig` (`MaxAge`), `NewCORSApplier`, `MergeVaryHeaders`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`, `ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`, `SanitizeFilename`, `FormatContentDisposition` — standardized JSON envelopes, strict real-preflight CORS with `Vary` merging, safe URLs, and RFC 6266 headers |
 | `pagination` | `/pagination` | `Parse(r)`, `NewResponse`, `NewTypedResponse[T]`, `PaginateSlice[T]` — query parsing, response formatting, and generic slice pagination |
-| `health` | `/health` | `New(checks...)`, `LivenessHandler`, `ReadinessHandler`, `.Handler` — parallel HTTP probe service |
+| `health` | `/health` | `New(checks...)`, `BuildInfo`, `WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors`, `LivenessHandler`, `ReadinessHandler`, `.Handler` — parallel HTTP probe service with zero-body `HEAD`, error redaction, and lock-free `runtime/metrics` |
 | `idempotency` | `/idempotency` | `NewMemoryStore()`, `Middleware`, `WithKeyScope`, `WithMaxResponseBytes`, `Store` (`NewPGStore` deprecated since `v0.13.0`, use `idempotency/pgstore`) — two-phase tenant-scoped request deduplication with bounded response capture |
 | `idempotency/pgstore` | `/idempotency/pgstore` | `New(db, opts...)`, `Store`, `DBTX`, `Option`, `WithLockTTL`, `WithResponseTTL`, `WithTableName`, `WithNowFunc`, `SchemaDDL` — decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` |
 | `validation` | `/validation` | `FormatErrors(err)` — human-readable validator/v10 struct validation error formatting |
@@ -373,10 +373,10 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 | `ginmw.Idempotency(store)` | Two-phase HTTP request deduplication and response caching |
 | `ginmw.RequireTenant(opts...)` | Enforces tenant presence and cross-tenant membership (`WithMembershipChecker`, `WithMembershipResolver`, `WithPrincipalExtractor`, `WithBypassRoles`) |
 | `ginmw.RequireFeature(flagKey, cfg)` | Fail-closed tenant-scoped feature-flag gate (`FeatureGateConfig`, `403 FEATURE_DISABLED`, optional bypass & fail-open) |
-| `ginmw.ImpersonationGuard(cfg)` | Fail-closed RFC 8693 impersonation safety guard (`ImpersonationGuardConfig`, `X-Impersonation-Active` / `X-Impersonation-Mode`, `401 IMPERSONATION_EXPIRED` / `403 IMPERSONATION_BLOCKED`) |
+| `ginmw.ImpersonationGuard(cfg)` | Fail-closed RFC 8693 impersonation safety guard (`ImpersonationGuardConfig`, optional `OnDeniedWriter`, `X-Impersonation-Active` / `X-Impersonation-Mode`, `401 IMPERSONATION_EXPIRED` / `403 IMPERSONATION_BLOCKED`) |
 | `ginmw.RespondSuccess(c, data)` | Unified JSend-compatible 200 JSON response envelope |
 | `ginmw.RespondError(c, status, code, msg)` | Unified JSend-compatible structured error response envelope |
-| `ginmw.REDMetrics(tracker...)` | Thread-safe lock-free Rate, Errors, Duration middleware + latency buckets (`NewMetricsTracker`, `WithServiceName`, `WithRuntimeMetrics`, `MetricsSnapshot`, `Snapshot`, `Quantile`) |
+| `ginmw.REDMetrics(tracker...)` | Thread-safe lock-free Rate, Errors, Duration middleware + latency buckets (`NewMetricsTracker`, `WithServiceName`, `WithRuntimeMetrics`, `WithSkipFunc`, `WithMetricsRouteResolver`, `MetricsSnapshot`, `Snapshot`, `Quantile`) |
 | `ginmw.MetricsEndpoint(tracker...)` | Prometheus text (with canonical SLI `http_requests_total{service,status}`, `http_request_duration_seconds_bucket`, and optional Go runtime gauges) and JSON `/metrics` exposition handler |
 
 ---
@@ -493,7 +493,7 @@ Machine-readable LLM context is also published at **[`llms.txt`](llms.txt)** (an
 
 | Repository | Architectural Role | Live Documentation Portal | API Reference (`pkg.go.dev`) |
 | :--- | :--- | :--- | :--- |
-| **[`github.com/abeta-dev/go-libs`](https://github.com/abeta-dev/go-libs)** (`v0.13.0`) | Foundational zero-business-logic Go primitives: HTTP/Gin & stdlib `httpmw` middleware (including feature gates, RFC 8693 impersonation guard & SLI quantiles), strict CORS/URL/RFC 6266 helpers, SSRF `urlguard`, SSE streaming/relay/`Hub`, ETag, loopback CSRF guard, allowlisted `reverseproxy`, AEAD/HKDF field crypto (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `featureflag`, `impersonation`, `markdownutil`, `geoutil`, `csvimport`, `spacedrep`, resilience, concurrency, PostgreSQL (`db`, `idempotency/pgstore`) & embedded SQLite WAL, RBAC, and OpenTelemetry | [`abeta-dev.github.io/go-libs`](https://abeta-dev.github.io/go-libs/) | [`pkg.go.dev/github.com/abeta-dev/go-libs`](https://pkg.go.dev/github.com/abeta-dev/go-libs) |
+| **[`github.com/abeta-dev/go-libs`](https://github.com/abeta-dev/go-libs)** (`v0.14.0`) | Foundational zero-business-logic Go primitives: HTTP/Gin & stdlib `httpmw` middleware (full parity: SLI `MetricsTracker`, `RequireTenant`, `LoopbackOnly`, `EdgeCache`, zero-`pgx` `Idempotency`, feature gates & RFC 8693 impersonation guard), strict real-preflight CORS/URL/RFC 6266 helpers, SSRF `urlguard`, SSE streaming/relay/`Hub`, ETag, loopback CSRF guard, allowlisted `reverseproxy`, AEAD/HKDF field crypto (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `featureflag`, `impersonation`, `markdownutil`, `geoutil`, `csvimport`, `spacedrep`, resilience, concurrency, PostgreSQL (`db`, `idempotency/pgstore`) & embedded SQLite WAL, RBAC, and OpenTelemetry | [`abeta-dev.github.io/go-libs`](https://abeta-dev.github.io/go-libs/) | [`pkg.go.dev/github.com/abeta-dev/go-libs`](https://pkg.go.dev/github.com/abeta-dev/go-libs) |
 | **[`github.com/abeta-dev/go-fintech-india`](https://github.com/abeta-dev/go-fintech-india)** (`v0.7.1`) | Zero-dependency Indian FinTech & statutory compliance engine (`21` domain files: exact `int64` paise `Money` math, GST `CGST+SGST`/`IGST`, TDS + Section 206AA, EPF/EPS & ESIC payroll calculators + ECR/CSV, Form 24Q TDS, Tally Prime XML vouchers, `GSTIN`, `PAN`, `Aadhaar` Verhoeff D5, offline `IFSC`/`MICR`, `UPI`, PII scanner/redactor, webhooks, Indian `FY`/Advance Tax, MCA Schedule III aging) | [`abeta-dev.github.io/go-fintech-india`](https://abeta-dev.github.io/go-fintech-india/) | [`pkg.go.dev/github.com/abeta-dev/go-fintech-india`](https://pkg.go.dev/github.com/abeta-dev/go-fintech-india) |
 | **[`github.com/abeta-dev/go-app-kit`](https://github.com/abeta-dev/go-app-kit)** (`v0.9.3`) | **9** enterprise application workflow engines (`outbox`, `pdf` with Chromium CDP + wkhtmltopdf, `notifications` with 24h cascade router, `audit`, `export`, atomic local & S3/GCS `storage`, flock & Postgres `scheduler`, `expirywatch`, and DPDP/GDPR `consent` ledger) | [`abeta-dev.github.io/go-app-kit`](https://abeta-dev.github.io/go-app-kit/) | [`pkg.go.dev/github.com/abeta-dev/go-app-kit`](https://pkg.go.dev/github.com/abeta-dev/go-app-kit) |
 | **[`github.com/abeta-dev/cloud-native-observability`](https://github.com/abeta-dev/cloud-native-observability)** (`v0.5.1`) | Production LGTM observability stack (Loki, Grafana, Tempo, Prometheus, OTel), Frontend RUM error telemetry, Transactional Outbox/CDC observability, Terraform IaC, ArgoCD GitOps, and Google SRE SLO alerting | [`abeta-dev.github.io/cloud-native-observability`](https://abeta-dev.github.io/cloud-native-observability/) | [`github.com/abeta-dev/cloud-native-observability`](https://github.com/abeta-dev/cloud-native-observability) |
@@ -532,7 +532,7 @@ Please see [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, [SECU
 
 ### 📦 Repository Provenance & Release Record
 
-`go-libs` is available from the Go module proxy at the latest verified published version, `v0.13.0`. The current `origin/main` checkout is a separate baseline history; see [Release Baseline](docs/RELEASE_BASELINE.md) before selecting a release or publishing a reconciliation. For the complete version-by-version delivery record and historical commit errata, see **[CHANGELOG.md](CHANGELOG.md)**. Full semantic versioning contracts and package stability tiers are detailed in **[docs/VERSIONING.md](docs/VERSIONING.md)**.
+`go-libs` is available from the Go module proxy at the latest verified published version, `v0.14.0`. The current `origin/main` checkout is a separate baseline history; see [Release Baseline](docs/RELEASE_BASELINE.md) before selecting a release or publishing a reconciliation. For the complete version-by-version delivery record and historical commit errata, see **[CHANGELOG.md](CHANGELOG.md)**. Full semantic versioning contracts and package stability tiers are detailed in **[docs/VERSIONING.md](docs/VERSIONING.md)**.
 
 ---
 

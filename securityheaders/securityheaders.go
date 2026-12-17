@@ -5,13 +5,14 @@
 // no response can bypass it.
 //
 // Headers set:
-//   - X-Frame-Options: DENY                (clickjacking)
+//   - X-Frame-Options: DENY                (clickjacking; configurable or per-request resolver)
 //   - X-Content-Type-Options: nosniff      (MIME sniffing)
-//   - X-XSS-Protection: 1; mode=block      (legacy XSS filter)
+//   - X-XSS-Protection: 1; mode=block      (legacy XSS filter; opt-out via WithDisableXSSProtection)
 //   - Referrer-Policy: strict-origin-...   (leak prevention)
-//   - Strict-Transport-Security            (HTTPS enforcement, 2 years)
+//   - Strict-Transport-Security            (HTTPS enforcement; optional HTTPS-only or disabled)
+//   - Cross-Origin-Opener-Policy           (optional isolation via WithCOOP)
 //   - Permissions-Policy                   (feature restrictions)
-//   - Content-Security-Policy              (configurable)
+//   - Content-Security-Policy              (static or per-request resolver)
 //   - Cache-Control: no-store              (prevent caching of API responses)
 //   - Server: <custom>                     (removes Go version fingerprint)
 //
@@ -20,9 +21,11 @@
 //	// Default (strict CSP, no framing, HSTS 2 years)
 //	router.Use(securityheaders.Default)
 //
-//	// Custom CSP
+//	// Custom CSP & conditional HTTPS-only HSTS
 //	router.Use(securityheaders.New(
 //	    securityheaders.WithCSP("default-src 'self'"),
+//	    securityheaders.WithCOOP("same-origin"),
+//	    securityheaders.WithHSTSOnlyOverHTTPS(true),
 //	    securityheaders.WithServerName("my-api"),
 //	))
 package securityheaders
@@ -30,6 +33,7 @@ package securityheaders
 import (
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Config controls which header values are applied.
@@ -41,6 +45,20 @@ type Config struct {
 	// DisableHSTS omits the Strict-Transport-Security header (recommended for
 	// local-first http://127.0.0.1 desktop BFFs and non-TLS loopback listeners).
 	DisableHSTS bool
+	// HSTSOnlyOverHTTPS emits Strict-Transport-Security only when the incoming
+	// request arrived over TLS (r.TLS != nil) or carries X-Forwarded-Proto: https.
+	HSTSOnlyOverHTTPS bool
+	// DisableFrameOptions omits the X-Frame-Options header on all responses.
+	DisableFrameOptions bool
+	// FrameOptionsResolver optionally resolves a per-request X-Frame-Options value
+	// (such as "DENY" or "SAMEORIGIN"). Returning "" omits X-Frame-Options for
+	// that request so CSP frame-ancestors governs framing.
+	FrameOptionsResolver func(*http.Request) string
+	// DisableXSSProtection omits the deprecated X-XSS-Protection header.
+	DisableXSSProtection bool
+	// COOP sets the Cross-Origin-Opener-Policy header when non-empty
+	// (for example, "same-origin" or "same-origin-allow-popups").
+	COOP string
 	// CSP is the Content-Security-Policy header value.
 	// Defaults to a strict deny-all policy appropriate for REST APIs.
 	CSP string
@@ -78,6 +96,45 @@ func WithHSTSMaxAge(maxAge int) Option {
 func WithDisableHSTS() Option {
 	return func(c *Config) {
 		c.DisableHSTS = true
+	}
+}
+
+// WithHSTSOnlyOverHTTPS configures Strict-Transport-Security to be emitted only
+// on HTTPS requests (r.TLS != nil or X-Forwarded-Proto: https).
+func WithHSTSOnlyOverHTTPS(enabled bool) Option {
+	return func(c *Config) {
+		c.HSTSOnlyOverHTTPS = enabled
+	}
+}
+
+// WithDisableFrameOptions disables emission of the X-Frame-Options header on all responses.
+func WithDisableFrameOptions() Option {
+	return func(c *Config) {
+		c.DisableFrameOptions = true
+	}
+}
+
+// WithFrameOptionsResolver configures a dynamic per-request X-Frame-Options resolver.
+// Returning "" omits X-Frame-Options on that request so per-route CSP frame-ancestors
+// controls embedding cleanly. Ignored when WithDisableFrameOptions is set.
+func WithFrameOptionsResolver(fn func(*http.Request) string) Option {
+	return func(c *Config) {
+		c.FrameOptionsResolver = fn
+	}
+}
+
+// WithDisableXSSProtection omits the deprecated X-XSS-Protection header.
+func WithDisableXSSProtection() Option {
+	return func(c *Config) {
+		c.DisableXSSProtection = true
+	}
+}
+
+// WithCOOP sets the Cross-Origin-Opener-Policy header (for example, "same-origin"
+// or "same-origin-allow-popups"). Blank values omit the header.
+func WithCOOP(policy string) Option {
+	return func(c *Config) {
+		c.COOP = strings.TrimSpace(policy)
 	}
 }
 
@@ -136,6 +193,18 @@ func New(opts ...Option) func(http.Handler) http.Handler {
 			opt(&cfg)
 		}
 	}
+	applyConfigDefaults(&cfg)
+	hsts := fmt.Sprintf("max-age=%d; includeSubDomains; preload", cfg.HSTSMaxAge)
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			applySecurityHeaders(w.Header(), r, &cfg, hsts)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func applyConfigDefaults(cfg *Config) {
 	if cfg.ServerName == "" {
 		cfg.ServerName = DefaultConfig.ServerName
 	}
@@ -151,35 +220,54 @@ func New(opts ...Option) func(http.Handler) http.Handler {
 	if !cfg.cacheControlSet && cfg.CacheControl == "" {
 		cfg.CacheControl = DefaultConfig.CacheControl
 	}
+}
 
-	hsts := fmt.Sprintf("max-age=%d; includeSubDomains; preload", cfg.HSTSMaxAge)
-
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h := w.Header()
+func applySecurityHeaders(h http.Header, r *http.Request, cfg *Config, hsts string) {
+	if !cfg.DisableFrameOptions {
+		if cfg.FrameOptionsResolver != nil {
+			if val := strings.TrimSpace(cfg.FrameOptionsResolver(r)); val != "" {
+				h.Set("X-Frame-Options", val)
+			}
+		} else {
 			h.Set("X-Frame-Options", "DENY")
-			h.Set("X-Content-Type-Options", "nosniff")
-			h.Set("X-XSS-Protection", "1; mode=block")
-			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			if !cfg.DisableHSTS {
-				h.Set("Strict-Transport-Security", hsts)
-			}
-			h.Set("Permissions-Policy", cfg.PermissionsPolicy)
-			csp := cfg.CSP
-			if cfg.CSPResolver != nil {
-				if dynamicCSP := cfg.CSPResolver(r); dynamicCSP != "" {
-					csp = dynamicCSP
-				}
-			}
-			h.Set("Content-Security-Policy", csp)
-			if cfg.CacheControl != "" {
-				h.Set("Cache-Control", cfg.CacheControl)
-				if cfg.CacheControl == "no-store" {
-					h.Set("Pragma", "no-cache")
-				}
-			}
-			h.Set("Server", cfg.ServerName)
-			next.ServeHTTP(w, r)
-		})
+		}
 	}
+	h.Set("X-Content-Type-Options", "nosniff")
+	if !cfg.DisableXSSProtection {
+		h.Set("X-XSS-Protection", "1; mode=block")
+	}
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	if !cfg.DisableHSTS && (!cfg.HSTSOnlyOverHTTPS || isHTTPSRequest(r)) {
+		h.Set("Strict-Transport-Security", hsts)
+	}
+	if cfg.COOP != "" {
+		h.Set("Cross-Origin-Opener-Policy", cfg.COOP)
+	}
+	h.Set("Permissions-Policy", cfg.PermissionsPolicy)
+	csp := cfg.CSP
+	if cfg.CSPResolver != nil {
+		if dynamicCSP := cfg.CSPResolver(r); dynamicCSP != "" {
+			csp = dynamicCSP
+		}
+	}
+	h.Set("Content-Security-Policy", csp)
+	if cfg.CacheControl != "" {
+		h.Set("Cache-Control", cfg.CacheControl)
+		if cfg.CacheControl == "no-store" {
+			h.Set("Pragma", "no-cache")
+		}
+	}
+	h.Set("Server", cfg.ServerName)
+}
+
+func isHTTPSRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	first, _, _ := strings.Cut(proto, ",")
+	return strings.EqualFold(strings.TrimSpace(first), "https")
 }

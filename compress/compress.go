@@ -60,6 +60,33 @@ type Config struct {
 	// Exceeding this limit returns 413 Request Entity Too Large.
 	// Defaults to 10 MiB (10 << 20) when <= 0.
 	MaxDecompressedBytes int64
+
+	// SkipFunc optionally determines whether response compression should be
+	// skipped for an individual request (for example, BREACH defense on auth/OAuth
+	// endpoints, already-compressed media, or streaming routes).
+	SkipFunc func(*http.Request) bool
+}
+
+// Option configures compression Middleware constructed via New.
+type Option func(*Config)
+
+// WithSkipFunc sets a predicate that skips response compression when fn(r) returns true.
+func WithSkipFunc(fn func(*http.Request) bool) Option {
+	return func(c *Config) {
+		c.SkipFunc = fn
+	}
+}
+
+// New creates a compression net/http middleware starting from DefaultConfig
+// and applying opts.
+func New(opts ...Option) func(http.Handler) http.Handler {
+	cfg := DefaultConfig()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return Middleware(cfg)
 }
 
 // DefaultConfig returns the recommended production compression configuration.
@@ -214,6 +241,11 @@ func Middleware(cfg ...Config) func(http.Handler) http.Handler {
 					r.Header.Del("Content-Encoding")
 					r.Header.Del("Content-Length")
 				}
+			}
+
+			if c.SkipFunc != nil && c.SkipFunc(r) {
+				next.ServeHTTP(w, r)
+				return
 			}
 
 			addVaryAcceptEncoding(w.Header())

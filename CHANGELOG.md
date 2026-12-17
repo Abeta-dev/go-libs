@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
+### Security
+- `httpmw`: Added `LoopbackOnly` (delegating peer validation to `loopbackguard.IsLoopbackRemoteAddr` and rejecting proxied `X-Forwarded-For` / `X-Real-IP` / `Forwarded` headers by default) to protect operational `/metrics` and `/readyz` routes; unified `RequireTenant` context propagation onto `tenantguard.WithTenantID` with full cross-tenant membership verification (`WithMembershipResolver`, `WithMembershipChecker`, `WithPrincipalExtractor`, `WithBypassRoles`, duplicate-source rejection, and control-character validation).
+- `impersonation`: Extended `Policy` with `BlockedPathSuffixes` (fail-closed segment-boundary suffix matching such as `/oauth/url`), `BlockedPathMatcher`, and `AllowedReadOnlyPostPaths` (exact and parameterized read-only RPC POST allowlisting evaluated strictly after traversal and blocked-path guards).
+- `health`: Added `WithRedactErrors` to prevent leaking raw internal error strings on unauthenticated readiness endpoints, and replaced STW `runtime.ReadMemStats` with lock-free `runtime/metrics`.
+- `securityheaders`: Added `WithFrameOptionsResolver`, `WithDisableFrameOptions`, `WithCOOP`, `WithHSTSOnlyOverHTTPS`, and `WithDisableXSSProtection`.
+
+### Added
+- `httpmw`: Added canonical SLI `MetricsOption`, `MetricsSnapshot`, `NewMetricsTracker`, `WithServiceName`, `WithRuntimeMetrics`, `WithSkipFunc`, `WithMetricsRouteResolver`, `Quantile`, `Snapshot`, `RecordObservation`, `ShouldSkip`, `FinishRequest`, and `WriteMetricsResponse`; added `WithBypassRoles`, `WithMembershipChecker`, `WithMembershipResolver`, `WithPrincipalExtractor`, `WithTenantErrorWriter`, `CheckDuplicateTenantSources`, `IsValidTenantID`, `HasBypassRole`, and `VerifyTenantMembership`; added `WithSkipPaths`, `WithRouteResolver`, `WithMinStatus`, `WithSlowThreshold`, and `ShouldLogRequest` to `Logger`; added `ErrorWriter`, `LoopbackOnly`, `LoopbackOnlyOption`, `WithLoopbackOnlyStatus`, `WithLoopbackOnlyAllowForwarded`, `WithLoopbackOnlyErrorWriter`, `EdgeCacheConfig`, `EdgeCache`, `EdgeCacheWithConfig`, `NewEdgeCacheHeaderApplier`, `PermissionOption`, `WithPermissionErrorWriter`, `RequirePermissionWithOptions`, `RequireAnyPermissionWithOptions`, `DefaultIdempotencyHeader`, `IdempotencyStatus`, `IdempotencyStatusInProgress`, `IdempotencyStatusCompleted`, `IdempotencyResponse`, `IdempotencyRecord`, `IdempotencyStore`, `MemoryIdempotencyStore`, `NewMemoryIdempotencyStore`, `IdempotencyOption`, `WithIdempotencyHeaderName`, `WithIdempotencyEnforceHeader`, `WithIdempotencyIgnoredMethods`, `WithIdempotencyStatusCodeMatcher`, `WithIdempotencyKeyScope`, `WithIdempotencyMaxResponseBytes`, `WithIdempotencyErrorWriter`, and `Idempotency`; added `ErrorWriter` on `FeatureGateConfig` and `OnDeniedWriter` on `ImpersonationGuardConfig`.
+- `ginmw`: Added `WithSkipFunc` and `WithMetricsRouteResolver` on `MetricsTracker`, added `OnDeniedWriter` on `ImpersonationGuardConfig`, and unified `MetricsTracker`, `EdgeCache`, `RequireTenant`, `Logger`, and `CORSWithConfig` onto shared single-source-of-truth helpers in `httpmw` and `httputil`.
+- `loopbackguard`: Added `IsLoopbackRemoteAddr` for validating direct loopback client peer addresses.
+- `impersonation`: Added `BlockedPathSuffixes`, `BlockedPathMatcher`, and `AllowedReadOnlyPostPaths` to `Policy` and `ResolvePolicy`.
+- `sse`: Added `SlowConsumerPolicy`, `SlowConsumerDrop`, `SlowConsumerClose`, `WithEvictOldest`, `WithEvictEvent`, `WithSlowConsumerPolicy`, `WithMonotonicEventIDs`, `WithMaxForKey`, `WithClientID`, `ID`, `Key`, and `PublishAll` on `Hub` and `Subscription`.
+- `securityheaders`: Added `WithFrameOptionsResolver`, `WithDisableFrameOptions`, `WithCOOP`, `WithHSTSOnlyOverHTTPS`, and `WithDisableXSSProtection`.
+- `health`: Added `BuildInfo`, `WithBuildInfo`, `WithMetadata`, `WithTimeout`, and `WithRedactErrors`.
+- `compress`: Added `Option`, `WithSkipFunc`, `New`, and `SkipFunc` on `Config`.
+- `httputil`: Added `MaxAge` on `CORSConfig`, `MergeVaryHeaders`, and `NewCORSApplier` with strict real-preflight detection (`OPTIONS` + `Origin` + `Access-Control-Request-Method`) and preflight `Vary` merging.
+- `httpclient`: Added `AttemptInfo`, `WithIdempotentRetryOnly`, and `WithOnAttempt` observer hook, plus `429 Too Many Requests` retry with RFC 9110 `Retry-After` delta-seconds and HTTP-date support.
+
+### Fixed
+- `httpclient`: Eliminated eager 10 MiB request-body buffering in `prepareRequestBody` when retries are disabled (`Attempts <= 1`) or skipped for non-idempotent methods under `WithIdempotentRetryOnly`.
+- `cache`: Fixed background `WithEvictionInterval` sweeper so expired entries and tag indexes are swept across all eviction policies (`EvictionLRU`, `EvictionLFU`, `EvictionFIFO`, and `EvictionSampledLRU`), and reconciled `EvictionLFU` minimum frequency after sweeps.
+- `health`: Suppressed response JSON bodies on `HEAD` requests across `Handler`, `LivenessHandler`, and `ReadinessHandler` while still executing checks and writing status/headers.
+- `httputil`: Restricted CORS preflight interception strictly to genuine Fetch preflight requests (`OPTIONS` + `Origin` + `Access-Control-Request-Method`) so non-CORS `OPTIONS` requests pass through to downstream handlers.
+
+### Documentation
+- **Release `v0.14.0` Grounding, Agents & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 56 packages (42 Depth-0 pure leaves, 49 minimal-footprint leaves, 1287 exported AST symbols), updated `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, `.github/copilot-instructions.md`, `.github/agents/*.agent.md`, and `.github/instructions/docs.instructions.md` with `100.0%` statement coverage.
+
 ## [0.13.0] - 2026-12-17
 
 ### Security

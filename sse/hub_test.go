@@ -168,3 +168,126 @@ func TestHub_CloseKeyCloseAllAndRaceSafety(t *testing.T) {
 		t.Fatalf("Subscribe after CloseAll = %v, want ErrHubClosed", err)
 	}
 }
+
+func TestHub_EvictOldestMaxForKeySlowClosePublishAllAndMonotonicIDs(t *testing.T) {
+	t.Parallel()
+
+	// 1. WithEvictOldest + WithEvictEvent + WithClientID + WithMaxForKey + WithMonotonicEventIDs.
+	var evicted []string
+	var hub *sse.Hub
+	hub = sse.NewHub(
+		sse.WithShardCount(4),
+		sse.WithMaxPerKey(2),
+		sse.WithBufferSize(1),
+		sse.WithEvictOldest(func(clientID string) {
+			// Calling TotalStreams inside onEvict proves onEvict runs outside shard locks (no deadlock).
+			_ = hub.TotalStreams()
+			evicted = append(evicted, clientID)
+		}),
+		sse.WithEvictEvent(sse.Event{Event: "stream.replaced", Data: "evicted"}),
+		sse.WithMonotonicEventIDs(),
+	)
+	defer hub.CloseAll()
+
+	s1, err := hub.Subscribe("user-1", sse.WithClientID("c-1"))
+	if err != nil || s1.ID() != "c-1" || s1.Key() != "user-1" {
+		t.Fatalf("s1 subscribe failed: err=%v id=%q key=%q", err, s1.ID(), s1.Key())
+	}
+	s2, err := hub.Subscribe("user-1", sse.WithClientID("c-2"))
+	if err != nil {
+		t.Fatalf("s2 subscribe failed: %v", err)
+	}
+
+	// Subscribing s3 evicts oldest (c-1) and delivers evictEvent.
+	s3, err := hub.Subscribe("user-1")
+	if err != nil || s3.ID() == "" {
+		t.Fatalf("s3 subscribe failed: err=%v", err)
+	}
+	<-s1.Done()
+	evictMsg := <-s1.Events()
+	if evictMsg.Event != "stream.replaced" || len(evicted) != 1 || evicted[0] != "c-1" {
+		t.Fatalf("unexpected eviction: msg=%+v evicted=%v", evictMsg, evicted)
+	}
+
+	// Fill s2 buffer so WithEvictEvent hits full-buffer default branch cleanly, then evict with WithMaxForKey(1).
+	hub.Publish("user-1", sse.Event{Event: "fill", Data: "1"})
+	s4, err := hub.Subscribe("user-1", sse.WithMaxForKey(1), sse.WithClientID("c-4"))
+	if err != nil {
+		t.Fatalf("s4 WithMaxForKey(1) failed: %v", err)
+	}
+	<-s2.Done()
+	<-s3.Done()
+	if hub.ActiveCount("user-1") != 1 || len(evicted) != 3 {
+		t.Fatalf("expected 1 active and 3 evicted, active=%d evicted=%v", hub.ActiveCount("user-1"), evicted)
+	}
+
+	// Monotonic event IDs on Publish & PublishAll (preserving explicit IDs).
+	sOther, err := hub.Subscribe("user-2", sse.WithClientID("c-other"))
+	if err != nil {
+		t.Fatalf("sOther subscribe failed: %v", err)
+	}
+	if n := hub.PublishAll(sse.Event{Event: "broadcast", Data: "all"}); n != 2 {
+		t.Fatalf("PublishAll delivered = %d, want 2", n)
+	}
+	ev4 := <-s4.Events()
+	evOther := <-sOther.Events()
+	if ev4.ID == "" || ev4.ID != evOther.ID {
+		t.Fatalf("expected shared monotonic broadcast ID, got %q vs %q", ev4.ID, evOther.ID)
+	}
+	// Explicit ID preserved.
+	hub.Publish("user-2", sse.Event{ID: "explicit-9", Event: "ping", Data: "ok"})
+	if got := <-sOther.Events(); got.ID != "explicit-9" {
+		t.Fatalf("expected explicit ID preserved, got %q", got.ID)
+	}
+
+	// 2. WithMaxForKey without WithEvictOldest returns ErrTooManyStreams.
+	strictHub := sse.NewHub(sse.WithShardCount(2), sse.WithBufferSize(1))
+	defer strictHub.CloseAll()
+	if _, err := strictHub.Subscribe("k", sse.WithMaxForKey(1)); err != nil {
+		t.Fatalf("strict first sub failed: %v", err)
+	}
+	if _, err := strictHub.Subscribe("k", sse.WithMaxForKey(1)); !errors.Is(err, sse.ErrTooManyStreams) {
+		t.Fatalf("expected ErrTooManyStreams, got %v", err)
+	}
+
+	// 3. SlowConsumerClose evicts saturated subscriber cleanly on Publish and PublishAll (race-free).
+	slowHub := sse.NewHub(
+		sse.WithShardCount(2),
+		sse.WithBufferSize(1),
+		sse.WithSlowConsumerPolicy(sse.SlowConsumerClose),
+	)
+	slowSub, err := slowHub.Subscribe("room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastSub, err := slowHub.Subscribe("room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First publish fills both buffers (size 1); fastSub drains, slowSub does not.
+	slowHub.Publish("room-1", sse.Event{Data: "m1"})
+	<-fastSub.Events()
+	// Second publish overflows slowSub -> slowSub closed & removed; fastSub receives m2.
+	if n := slowHub.Publish("room-1", sse.Event{Data: "m2"}); n != 1 {
+		t.Fatalf("expected 1 delivery on SlowConsumerClose, got %d", n)
+	}
+	<-slowSub.Done()
+	<-fastSub.Events()
+	if slowHub.TotalStreams() != 1 {
+		t.Fatalf("expected 1 remaining stream, got %d", slowHub.TotalStreams())
+	}
+
+	// PublishAll also triggers SlowConsumerClose cleanly.
+	slowAll, _ := slowHub.Subscribe("room-2")
+	slowHub.PublishAll(sse.Event{Data: "a1"})
+	<-fastSub.Events()
+	slowHub.PublishAll(sse.Event{Data: "a2"})
+	<-slowAll.Done()
+	<-fastSub.Events()
+
+	// PublishAll on closed hub returns 0.
+	slowHub.CloseAll()
+	if n := slowHub.PublishAll(sse.Event{Data: "closed"}); n != 0 {
+		t.Fatalf("PublishAll on closed hub = %d, want 0", n)
+	}
+}

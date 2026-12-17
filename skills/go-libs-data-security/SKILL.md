@@ -1,9 +1,9 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.13.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.14.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, telemetry, logger — 100.0% statement coverage).
 ---
 
-# `go-libs-data-security` Subskill (`@v0.13.0` · `100.0%` coverage)
+# `go-libs-data-security` Subskill (`@v0.14.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/db`

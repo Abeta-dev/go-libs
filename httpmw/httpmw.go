@@ -4,8 +4,10 @@ package httpmw
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/abeta-dev/go-libs/bodylimit"
@@ -22,6 +24,11 @@ import (
 
 // Middleware is the standard net/http middleware function signature.
 type Middleware = func(http.Handler) http.Handler
+
+// ErrorWriter is a uniform Strategy hook for customizing HTTP error responses
+// across httpmw middlewares (for example, RFC 9457 Problem Details or binary/custom
+// application envelopes).
+type ErrorWriter func(w http.ResponseWriter, r *http.Request, status int, code, message string)
 
 // Chain wraps h with mws in left-to-right execution order:
 // Chain(h, m1, m2) executes m1 first, then m2, then h.
@@ -102,6 +109,78 @@ func LoopbackGuard(g *loopbackguard.Guard) Middleware {
 	return g.Middleware
 }
 
+type loopbackOnlyConfig struct {
+	rejectStatus   int
+	allowForwarded bool
+	errorWriter    ErrorWriter
+}
+
+// LoopbackOnlyOption configures the LoopbackOnly middleware.
+type LoopbackOnlyOption func(*loopbackOnlyConfig)
+
+// WithLoopbackOnlyStatus overrides the HTTP status returned for rejected requests.
+// Defaults to http.StatusNotFound (404) so internal operational endpoints remain hidden.
+func WithLoopbackOnlyStatus(code int) LoopbackOnlyOption {
+	return func(c *loopbackOnlyConfig) {
+		if code >= 400 && code < 600 {
+			c.rejectStatus = code
+		}
+	}
+}
+
+// WithLoopbackOnlyAllowForwarded permits requests carrying proxy forwarding headers
+// (X-Forwarded-For, X-Real-IP, Forwarded) when r.RemoteAddr is loopback.
+// Defaults to false (rejecting proxied traffic to prevent reverse-proxy bypass).
+func WithLoopbackOnlyAllowForwarded(allow bool) LoopbackOnlyOption {
+	return func(c *loopbackOnlyConfig) {
+		c.allowForwarded = allow
+	}
+}
+
+// WithLoopbackOnlyErrorWriter overrides the response written when LoopbackOnly rejects a request.
+func WithLoopbackOnlyErrorWriter(fn ErrorWriter) LoopbackOnlyOption {
+	return func(c *loopbackOnlyConfig) {
+		if fn != nil {
+			c.errorWriter = fn
+		}
+	}
+}
+
+// LoopbackOnly restricts operational endpoints (such as /metrics or /readyz) to
+// direct loopback peers using loopbackguard.IsLoopbackRemoteAddr and rejects
+// proxied requests carrying X-Forwarded-For, X-Real-IP, or Forwarded headers
+// by default.
+func LoopbackOnly(opts ...LoopbackOnlyOption) Middleware {
+	cfg := loopbackOnlyConfig{
+		rejectStatus: http.StatusNotFound,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !loopbackguard.IsLoopbackRemoteAddr(r.RemoteAddr) || (!cfg.allowForwarded && hasProxyForwardedHeader(r)) {
+				if cfg.errorWriter != nil {
+					cfg.errorWriter(w, r, cfg.rejectStatus, "LOOPBACK_ONLY", "endpoint is restricted to loopback clients")
+					return
+				}
+				w.WriteHeader(cfg.rejectStatus)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func hasProxyForwardedHeader(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Real-IP")) != "" ||
+		strings.TrimSpace(r.Header.Get("Forwarded")) != ""
+}
+
 // CORS enforces Cross-Origin Resource Sharing using DefaultCORSConfig for allowedOrigins.
 func CORS(allowedOrigins ...string) Middleware {
 	return httputil.CORS(httputil.DefaultCORSConfig(allowedOrigins...))
@@ -132,12 +211,36 @@ func SSE(fn func(ctx context.Context, stream *sse.Stream) error, opts ...sse.Opt
 	return sse.Handler(fn, opts...)
 }
 
+type permissionConfig struct {
+	errorWriter ErrorWriter
+}
+
+// PermissionOption configures RequirePermissionWithOptions and RequireAnyPermissionWithOptions.
+type PermissionOption func(*permissionConfig)
+
+// WithPermissionErrorWriter overrides the HTTP 403 error response written when a
+// required RBAC permission is absent.
+func WithPermissionErrorWriter(fn ErrorWriter) PermissionOption {
+	return func(c *permissionConfig) {
+		if fn != nil {
+			c.errorWriter = fn
+		}
+	}
+}
+
 // RequirePermission aborts with HTTP 403 JSON if the request context lacks perm.
 func RequirePermission(perm string) Middleware {
+	return RequirePermissionWithOptions(perm)
+}
+
+// RequirePermissionWithOptions aborts with HTTP 403 (customizable via
+// WithPermissionErrorWriter) if the request context lacks perm.
+func RequirePermissionWithOptions(perm string, opts ...PermissionOption) Middleware {
+	cfg := resolvePermissionConfig(opts...)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !rbaccontext.Can(r.Context(), perm) {
-				writeJSONStatus(w, http.StatusForbidden, `{"error":"Forbidden","code":"FORBIDDEN"}`)
+				writeMiddlewareError(w, r, cfg.errorWriter, http.StatusForbidden, "FORBIDDEN", "Forbidden")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -148,15 +251,47 @@ func RequirePermission(perm string) Middleware {
 // RequireAnyPermission aborts with HTTP 403 JSON unless the request context holds
 // at least one of perms.
 func RequireAnyPermission(perms ...string) Middleware {
+	return RequireAnyPermissionWithOptions(perms)
+}
+
+// RequireAnyPermissionWithOptions aborts with HTTP 403 (customizable via
+// WithPermissionErrorWriter) unless the request context holds at least one of perms.
+func RequireAnyPermissionWithOptions(perms []string, opts ...PermissionOption) Middleware {
+	cfg := resolvePermissionConfig(opts...)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !rbaccontext.CanAny(r.Context(), perms...) {
-				writeJSONStatus(w, http.StatusForbidden, `{"error":"Forbidden","code":"FORBIDDEN"}`)
+				writeMiddlewareError(w, r, cfg.errorWriter, http.StatusForbidden, "FORBIDDEN", "Forbidden")
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func resolvePermissionConfig(opts ...PermissionOption) permissionConfig {
+	var cfg permissionConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
+func writeMiddlewareError(w http.ResponseWriter, r *http.Request, custom ErrorWriter, status int, code, message string) {
+	if custom != nil {
+		custom(w, r, status, code, message)
+		return
+	}
+	body, _ := json.Marshal(struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}{
+		Error: message,
+		Code:  code,
+	})
+	writeJSONStatus(w, status, string(body))
 }
 
 func writeJSONStatus(w http.ResponseWriter, status int, body string) {

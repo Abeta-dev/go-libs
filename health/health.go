@@ -11,9 +11,12 @@
 //	// Minimal — liveness only
 //	router.Get("/health", health.LivenessHandler)
 //
-//	// Full detail — with custom checkers
+//	// Full detail — with custom checkers, build info, and error redaction
 //	checker := health.New(
 //	     health.WithStartTime(startTime),
+//	     health.WithBuildInfo(health.BuildInfo{Version: "1.0.0", Commit: "abc123"}),
+//	     health.WithTimeout(3 * time.Second),
+//	     health.WithRedactErrors(true),
 //	     health.WithChecker("database", dbChecker),
 //	)
 //	router.Get("/health", checker.Handler)
@@ -22,19 +25,33 @@ package health
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"math"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
 	"sync"
 	"time"
 )
 
+const defaultCheckTimeout = 5 * time.Second
+
 // ── Response shapes ────────────────────────────────────────────────────────────
+
+// BuildInfo exposes static service version and build metadata in health responses.
+type BuildInfo struct {
+	Version   string `json:"version,omitempty"`
+	Commit    string `json:"commit,omitempty"`
+	BuildTime string `json:"build_time,omitempty"`
+}
 
 // Response is the standard health check JSON payload.
 type Response struct {
 	Status    string                 `json:"status"` // "healthy" | "degraded" | "unhealthy"
 	Timestamp time.Time              `json:"timestamp"`
 	Uptime    string                 `json:"uptime,omitempty"`
+	Build     *BuildInfo             `json:"build,omitempty"`
+	Metadata  map[string]any         `json:"metadata,omitempty"`
 	Checks    map[string]CheckResult `json:"checks,omitempty"`
 	Runtime   *RuntimeInfo           `json:"runtime,omitempty"`
 }
@@ -65,9 +82,13 @@ type Checker func(ctx context.Context) error
 
 // Service is the main health service with pluggable dependency checkers.
 type Service struct {
-	startTime   time.Time
-	checkers    map[string]Checker
-	withRuntime bool
+	startTime    time.Time
+	checkers     map[string]Checker
+	withRuntime  bool
+	buildInfo    *BuildInfo
+	metadata     map[string]any
+	timeout      time.Duration
+	redactErrors bool
 }
 
 // Option configures a Service.
@@ -89,35 +110,109 @@ func WithRuntimeInfo() Option {
 	return func(s *Service) { s.withRuntime = true }
 }
 
+// WithBuildInfo attaches static service build metadata (version, commit, build time)
+// to responses emitted by Service.Handler. Empty BuildInfo values are ignored.
+func WithBuildInfo(info BuildInfo) Option {
+	return func(s *Service) {
+		if info != (BuildInfo{}) {
+			cp := info
+			s.buildInfo = &cp
+		}
+	}
+}
+
+// WithMetadata attaches a defensive shallow copy of custom key-value metadata
+// to responses emitted by Service.Handler.
+func WithMetadata(meta map[string]any) Option {
+	return func(s *Service) {
+		if len(meta) > 0 {
+			s.metadata = maps.Clone(meta)
+		}
+	}
+}
+
+// WithTimeout overrides the per-request deadline applied when running dependency
+// checkers. Non-positive durations are ignored (defaulting to 5 seconds).
+func WithTimeout(d time.Duration) Option {
+	return func(s *Service) {
+		if d > 0 {
+			s.timeout = d
+		}
+	}
+}
+
+// WithRedactErrors omits raw checker error strings from CheckResult.Message when
+// redact is true, preventing internal topology or credential leakage on
+// unauthenticated readiness probes.
+func WithRedactErrors(redact bool) Option {
+	return func(s *Service) { s.redactErrors = redact }
+}
+
 // New creates a configured health Service.
 func New(opts ...Option) *Service {
 	svc := &Service{
 		startTime: time.Now(),
 		checkers:  make(map[string]Checker),
+		timeout:   defaultCheckTimeout,
 	}
 	for _, opt := range opts {
-		opt(svc)
+		if opt != nil {
+			opt(svc)
+		}
 	}
 	return svc
 }
 
 // Handler is an http.HandlerFunc that returns the full health response.
-// Returns 200 if all checks pass, 503 if any fail.
+// Returns 200 if all checks pass, 503 if any fail. For HEAD requests, all checks
+// execute and status/headers are written with zero response body.
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	timeout := s.timeout
+	if timeout <= 0 {
+		timeout = defaultCheckTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	resp := Response{
-		Status:    "healthy",
-		Timestamp: time.Now().UTC(),
-		Checks:    make(map[string]CheckResult),
+	checks, allPass := s.runCheckers(ctx)
+
+	status := http.StatusOK
+	respStatus := "healthy"
+	if !allPass {
+		status = http.StatusServiceUnavailable
+		respStatus = "degraded"
 	}
 
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if r.Method == http.MethodHead {
+		return
+	}
+
+	resp := Response{
+		Status:    respStatus,
+		Timestamp: time.Now().UTC(),
+		Checks:    checks,
+	}
 	if !s.startTime.IsZero() {
 		resp.Uptime = time.Since(s.startTime).Round(time.Second).String()
 	}
+	if s.buildInfo != nil {
+		cp := *s.buildInfo
+		resp.Build = &cp
+	}
+	if len(s.metadata) > 0 {
+		resp.Metadata = maps.Clone(s.metadata)
+	}
+	if s.withRuntime {
+		resp.Runtime = getRuntimeInfo()
+	}
 
-	// Run all checkers in parallel
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Service) runCheckers(ctx context.Context) (map[string]CheckResult, bool) {
 	type checkOutput struct {
 		name string
 		res  CheckResult
@@ -132,78 +227,82 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		go func(checkName string, checkFn Checker) {
 			defer wg.Done()
 			if err := checkFn(ctx); err != nil {
-				resultsChan <- checkOutput{name: checkName, res: CheckResult{Status: "fail", Message: err.Error()}, pass: false}
-			} else {
-				resultsChan <- checkOutput{name: checkName, res: CheckResult{Status: "pass"}, pass: true}
+				msg := err.Error()
+				if s.redactErrors {
+					msg = ""
+				}
+				resultsChan <- checkOutput{name: checkName, res: CheckResult{Status: "fail", Message: msg}, pass: false}
+				return
 			}
+			resultsChan <- checkOutput{name: checkName, res: CheckResult{Status: "pass"}, pass: true}
 		}(name, fn)
 	}
 
 	wg.Wait()
 	close(resultsChan)
 
+	checks := make(map[string]CheckResult, len(s.checkers))
 	allPass := true
 	for out := range resultsChan {
-		resp.Checks[out.name] = out.res
+		checks[out.name] = out.res
 		if !out.pass {
 			allPass = false
 		}
 	}
-
-	if !allPass {
-		resp.Status = "degraded"
-	}
-
-	if s.withRuntime {
-		resp.Runtime = getRuntimeInfo()
-	}
-
-	status := http.StatusOK
-	if !allPass {
-		status = http.StatusServiceUnavailable
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(resp)
+	return checks, allPass
 }
 
 // ── Standalone handlers ────────────────────────────────────────────────────────
 
 // LivenessHandler returns 200 OK with {"status":"ok"} — no dependency checks.
 // Kubernetes liveness probes should point here. It NEVER returns 503.
-func LivenessHandler(w http.ResponseWriter, _ *http.Request) {
+// HEAD requests write headers and status 200 with zero body.
+func LivenessHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	if r != nil && r.Method == http.MethodHead {
+		return
+	}
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
 
 // ReadinessHandler returns 200 OK with runtime stats. No dependency checks.
 // Use as a readiness probe before registering with load balancers.
-func ReadinessHandler(w http.ResponseWriter, _ *http.Request) {
+// HEAD requests write headers and status 200 with zero body.
+func ReadinessHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r != nil && r.Method == http.MethodHead {
+		return
+	}
 	resp := Response{
 		Status:    "ready",
 		Timestamp: time.Now().UTC(),
 		Runtime:   getRuntimeInfo(),
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 func getRuntimeInfo() *RuntimeInfo {
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
+	samples := [3]metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(samples[:])
+	gcTotal := samples[2].Value.Uint64()
+	// #nosec G115 -- clamped to math.MaxUint32 before conversion.
+	gcRuns := uint32(min(gcTotal, math.MaxUint32))
 	return &RuntimeInfo{
 		GoVersion:  runtime.Version(),
 		Goroutines: runtime.NumGoroutine(),
 		NumCPU:     runtime.NumCPU(),
-		AllocMB:    mem.Alloc / 1024 / 1024,
-		SysMB:      mem.Sys / 1024 / 1024,
-		GCRuns:     mem.NumGC,
+		AllocMB:    samples[0].Value.Uint64() / 1024 / 1024,
+		SysMB:      samples[1].Value.Uint64() / 1024 / 1024,
+		GCRuns:     gcRuns,
 	}
 }

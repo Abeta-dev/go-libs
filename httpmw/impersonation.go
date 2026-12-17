@@ -29,8 +29,13 @@ type ImpersonationGuardConfig struct {
 	Now func() time.Time
 
 	// OnBlocked is invoked whenever an impersonated request is denied before
-	// writing the JSON error response.
+	// writing the error response.
 	OnBlocked func(*http.Request, impersonation.Session, impersonation.Decision)
+
+	// OnDeniedWriter optionally overrides the default JSON error response written
+	// when an impersonated request is denied. When nil, the middleware writes HTTP
+	// 401 IMPERSONATION_EXPIRED or HTTP 403 IMPERSONATION_BLOCKED JSON.
+	OnDeniedWriter func(w http.ResponseWriter, r *http.Request, session impersonation.Session, decision impersonation.Decision)
 }
 
 type impersonationErrorEnvelope struct {
@@ -91,6 +96,10 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 			if !decision.Allowed {
 				if cfg.OnBlocked != nil {
 					cfg.OnBlocked(r, session, decision)
+				}
+				if cfg.OnDeniedWriter != nil {
+					cfg.OnDeniedWriter(w, r, session, decision)
+					return
 				}
 				writeImpersonationDenied(w, decision)
 				return

@@ -5,8 +5,8 @@ package ginmw
 import (
 	"net/http"
 	"strings"
-	"unicode"
 
+	"github.com/abeta-dev/go-libs/httpmw"
 	"github.com/abeta-dev/go-libs/tenantguard"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -15,8 +15,8 @@ import (
 // Default tenant extraction constants.
 const (
 	DefaultTenantContextKey = "tenant_id"
-	DefaultTenantHeader     = "x-tenant-id"
-	DefaultTenantQuery      = "tenant_id"
+	DefaultTenantHeader     = httpmw.DefaultTenantHeader
+	DefaultTenantQuery      = httpmw.DefaultTenantQuery
 )
 
 type tenantOptions struct {
@@ -103,17 +103,6 @@ func WithPrincipalExtractor(fn func(*gin.Context) tenantguard.Principal) TenantO
 // and, when a membership checker or resolver is configured (directly or via
 // tenantguard.WithMembershipResolver on the request context), verifies caller
 // membership before admitting the tenant (including switched tenants).
-//
-// Without membership verification configured, the tenant ID is resolved from:
-//  1. Existing Gin context key (e.g. set by prior auth middleware)
-//  2. JWT claims (if present in context)
-//  3. HTTP header (defaults to "x-tenant-id")
-//  4. URL query parameter (defaults to "tenant_id")
-//
-// When membership verification is configured, an explicit header or query tenant ID
-// takes precedence so switched-tenant requests are strictly verified before admission.
-// Missing tenant IDs abort with HTTP 400 ("TENANT_REQUIRED"). Missing caller identity,
-// denied membership, or verifier errors fail closed with HTTP 403 ("TENANT_FORBIDDEN").
 func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 	cfg := &tenantOptions{
 		contextKey:   DefaultTenantContextKey,
@@ -129,20 +118,20 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 	}
 
 	return func(c *gin.Context) {
-		if msg := checkDuplicateTenantSources(c, cfg); msg != "" {
+		if msg := httpmw.CheckDuplicateTenantSources(c.Request, cfg.headerName, cfg.queryParam); msg != "" {
 			abortTenantError(c, http.StatusBadRequest, "INVALID_TENANT", msg)
 			return
 		}
 
 		resolver, hasVerifier := resolveTenantVerifier(c, cfg)
 		tenantID := resolveRequestTenant(c, cfg, hasVerifier)
-		if tenantID != "" && !isValidTenantID(tenantID) {
+		if tenantID != "" && !httpmw.IsValidTenantID(tenantID) {
 			abortTenantError(c, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
 			return
 		}
 		principal := extractGinPrincipal(c, cfg)
 
-		if hasBypassRole(principal.Roles, cfg.bypassRoles) {
+		if httpmw.HasBypassRole(principal.Roles, cfg.bypassRoles) {
 			if tenantID != "" {
 				bindTenant(c, cfg.contextKey, tenantID)
 			}
@@ -156,7 +145,7 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 		}
 
 		if hasVerifier {
-			if msg, ok := verifyGinTenantMembership(c, principal, tenantID, resolver, cfg.checker); !ok {
+			if msg, ok := httpmw.VerifyTenantMembership(c.Request.Context(), principal, tenantID, resolver, cfg.checker); !ok {
 				abortTenantError(c, http.StatusForbidden, "TENANT_FORBIDDEN", msg)
 				return
 			}
@@ -167,31 +156,12 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 	}
 }
 
-func checkDuplicateTenantSources(c *gin.Context, cfg *tenantOptions) string {
-	if len(c.Request.Header.Values(cfg.headerName)) > 1 {
-		return "multiple tenant headers are not allowed"
-	}
-	if c.Request.URL != nil && len(c.Request.URL.Query()[cfg.queryParam]) > 1 {
-		return "multiple tenant query parameters are not allowed"
-	}
-	return ""
-}
-
 func resolveTenantVerifier(c *gin.Context, cfg *tenantOptions) (tenantguard.MembershipResolver, bool) {
 	resolver := cfg.resolver
 	if resolver == nil && cfg.checker == nil {
 		resolver = tenantguard.MembershipResolverFromContext(c.Request.Context())
 	}
 	return resolver, resolver != nil || cfg.checker != nil
-}
-
-func isValidTenantID(id string) bool {
-	for _, r := range id {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return false
-		}
-	}
-	return true
 }
 
 func resolveRequestTenant(c *gin.Context, cfg *tenantOptions, preferRequested bool) string {
@@ -222,50 +192,6 @@ func extractGinPrincipal(c *gin.Context, cfg *tenantOptions) tenantguard.Princip
 	return p
 }
 
-func hasBypassRole(roles []string, bypass map[string]bool) bool {
-	if len(bypass) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if bypass[strings.ToUpper(strings.TrimSpace(r))] {
-			return true
-		}
-	}
-	return false
-}
-
-func verifyGinTenantMembership(
-	c *gin.Context,
-	principal tenantguard.Principal,
-	tenantID string,
-	resolver tenantguard.MembershipResolver,
-	checker tenantguard.MembershipChecker,
-) (string, bool) {
-	if resolver != nil {
-		if principal.UserID == "" && principal.Subject == "" {
-			return "missing user identity for tenant verification", false
-		}
-		allowed, err := resolver.HasMembership(c.Request.Context(), principal, tenantID)
-		if err != nil || !allowed {
-			return "access to requested tenant denied", false
-		}
-		return "", true
-	}
-
-	userID := principal.UserID
-	if userID == "" {
-		userID = principal.Subject
-	}
-	if userID == "" {
-		return "missing user identity for tenant verification", false
-	}
-	allowed, err := checker(c.Request.Context(), userID, tenantID)
-	if err != nil || !allowed {
-		return "access to requested tenant denied", false
-	}
-	return "", true
-}
-
 func bindTenant(c *gin.Context, contextKey, tenantID string) {
 	c.Set(contextKey, tenantID)
 	c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), tenantID))
@@ -293,23 +219,19 @@ func ExtractTenantID(c *gin.Context, contextKey, headerName, queryParam string) 
 		queryParam = DefaultTenantQuery
 	}
 
-	// 1. Direct Gin context lookup
 	if val, exists := c.Get(contextKey); exists {
 		if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
 			return strings.TrimSpace(s)
 		}
 	}
 
-	// 2. JWT claims lookup
 	if claims := GetClaims(c); claims != nil && claims.TenantID.String() != "00000000-0000-0000-0000-000000000000" && claims.TenantID.String() != "" {
 		return claims.TenantID.String()
 	}
 
-	// 3. Request Header lookup
 	if h := strings.TrimSpace(c.GetHeader(headerName)); h != "" {
 		return h
 	}
 
-	// 4. URL query lookup
 	return strings.TrimSpace(c.Query(queryParam))
 }

@@ -4,7 +4,6 @@ package cache
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -111,31 +110,12 @@ func newLFUBackend[T any](capacity int, m Metrics, clk clock.Clock) *lfuBackend[
 
 // Get retrieves an item, increments its access frequency, and returns true if found.
 func (c *lfuBackend[T]) Get(key string) (T, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	node, exists := c.items[key]
-	if !exists {
-		c.metrics.Misses.Inc()
-		var zero T
-		return zero, false
-	}
-
-	if node.expiration > 0 && node.expiration <= c.clock.Now().UnixNano() {
-		c.removeNode(node)
-		delete(c.items, key)
-		c.metrics.Evictions.Inc()
-		c.metrics.Misses.Inc()
-		if c.onEvict != nil {
-			c.onEvict(key)
-		}
-		var zero T
-		return zero, false
-	}
-
-	c.incrementFreq(node)
-	c.metrics.Hits.Inc()
-	return node.value, true
+	return getMapEntry(
+		&c.mu, c.items, key, c.clock, c.metrics,
+		func(n *lfuNode[T]) int64 { return n.expiration },
+		func(n *lfuNode[T]) T { return n.value },
+		c.removeNode, c.incrementFreq, c.onEvict,
+	)
 }
 
 // Set inserts or updates an item in the cache, evicting the least frequently used item if capacity is reached.
@@ -179,21 +159,7 @@ func (c *lfuBackend[T]) GetOrFetch(ctx context.Context, key string, ttl time.Dur
 // GetOrFetchWithStatus retrieves an item or executes fetchFn under singleflight stampede protection,
 // reporting whether the result was a HIT, MISS, or COALESCED fetch.
 func (c *lfuBackend[T]) GetOrFetchWithStatus(ctx context.Context, key string, ttl time.Duration, onStore func(), fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {
-	if err := ctx.Err(); err != nil {
-		var zero T
-		return zero, "", err
-	}
-
-	if val, ok := c.Get(key); ok {
-		return val, FetchStatusHit, nil
-	}
-
-	return doSingleflight(ctx, &c.sf, key, fetchFn, func(newValue T) {
-		c.Set(key, newValue, ttl)
-		if onStore != nil {
-			onStore()
-		}
-	})
+	return getOrFetchMapBackend(ctx, &c.sf, key, ttl, c.Get, c.Set, onStore, fetchFn)
 }
 
 // Delete removes an item from the cache and reports whether it existed.
@@ -211,18 +177,7 @@ func (c *lfuBackend[T]) Delete(key string) bool {
 
 // DeletePrefix removes all items whose keys start with prefix and returns the deleted keys.
 func (c *lfuBackend[T]) DeletePrefix(prefix string) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	var deleted []string
-	for k, node := range c.items {
-		if strings.HasPrefix(k, prefix) {
-			c.removeNode(node)
-			delete(c.items, k)
-			deleted = append(deleted, k)
-		}
-	}
-	return deleted
+	return deleteMapPrefix(&c.mu, c.items, prefix, c.removeNode)
 }
 
 // Len returns the number of items stored in the cache.
@@ -230,6 +185,27 @@ func (c *lfuBackend[T]) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.items)
+}
+
+func (c *lfuBackend[T]) sweepExpired(now int64) {
+	sweepMapExpired(&c.mu, c.items, func(n *lfuNode[T]) int64 { return n.expiration }, c.removeNode, c.reconcileMinFreqLocked, c.metrics.Evictions, c.onEvict, now)
+}
+
+func (c *lfuBackend[T]) reconcileMinFreqLocked() {
+	if len(c.items) == 0 {
+		c.minFreq = 0
+		return
+	}
+	if bucket := c.freqBuckets[c.minFreq]; bucket != nil && bucket.len > 0 {
+		return
+	}
+	minF := 0
+	for freq, bucket := range c.freqBuckets {
+		if bucket.len > 0 && (minF == 0 || freq < minF) {
+			minF = freq
+		}
+	}
+	c.minFreq = minF
 }
 
 func (c *lfuBackend[T]) getBucket(freq int) *lfuList[T] {

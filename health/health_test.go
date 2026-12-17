@@ -88,3 +88,79 @@ func TestService_CacheControlHeaderSet(t *testing.T) {
 	health.LivenessHandler(w, r)
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 }
+
+func TestService_BuildInfoMetadataTimeoutRedactErrorsAndHead(t *testing.T) {
+	t.Run("build_info_metadata_clone_and_redact_errors", func(t *testing.T) {
+		meta := map[string]any{"region": "ap-south-1"}
+		svc := health.New(
+			nil,
+			health.WithBuildInfo(health.BuildInfo{
+				Version:   "v1.2.3",
+				Commit:    "abcdef0",
+				BuildTime: "2026-12-17T00:00:00Z",
+			}),
+			health.WithMetadata(meta),
+			health.WithRedactErrors(true),
+			health.WithChecker("db", func(_ context.Context) error {
+				return errors.New("secret-dsn-password-leak")
+			}),
+		)
+		// Mutating caller map after New must not mutate stored metadata.
+		meta["region"] = "mutated"
+
+		rec := httptest.NewRecorder()
+		svc.Handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "secret-dsn-password-leak")
+
+		var resp health.Response
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
+		require.NotNil(t, resp.Build)
+		assert.Equal(t, "v1.2.3", resp.Build.Version)
+		assert.Equal(t, "abcdef0", resp.Build.Commit)
+		assert.Equal(t, "ap-south-1", resp.Metadata["region"])
+		assert.Equal(t, "fail", resp.Checks["db"].Status)
+		assert.Empty(t, resp.Checks["db"].Message)
+	})
+
+	t.Run("custom_timeout_cancels_slow_checker", func(t *testing.T) {
+		svc := health.New(
+			health.WithTimeout(20*time.Millisecond),
+			health.WithChecker("slow", func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}),
+		)
+		rec := httptest.NewRecorder()
+		svc.Handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Contains(t, rec.Body.String(), "context deadline exceeded")
+	})
+
+	t.Run("zero_timeout_on_struct_literal_falls_back_to_default", func(t *testing.T) {
+		svc := &health.Service{}
+		rec := httptest.NewRecorder()
+		svc.Handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("head_requests_write_headers_and_zero_body", func(t *testing.T) {
+		svc := health.New(health.WithChecker("ok", func(_ context.Context) error { return nil }))
+
+		recSvc := httptest.NewRecorder()
+		svc.Handler(recSvc, httptest.NewRequest(http.MethodHead, "/readyz", nil))
+		assert.Equal(t, http.StatusOK, recSvc.Code)
+		assert.Equal(t, "no-store", recSvc.Header().Get("Cache-Control"))
+		assert.Equal(t, 0, recSvc.Body.Len())
+
+		recLive := httptest.NewRecorder()
+		health.LivenessHandler(recLive, httptest.NewRequest(http.MethodHead, "/healthz", nil))
+		assert.Equal(t, http.StatusOK, recLive.Code)
+		assert.Equal(t, 0, recLive.Body.Len())
+
+		recReady := httptest.NewRecorder()
+		health.ReadinessHandler(recReady, httptest.NewRequest(http.MethodHead, "/ready", nil))
+		assert.Equal(t, http.StatusOK, recReady.Code)
+		assert.Equal(t, 0, recReady.Body.Len())
+	})
+}

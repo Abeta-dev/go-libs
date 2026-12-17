@@ -345,6 +345,12 @@ func writeForbidden(w http.ResponseWriter, code, msg string) {
 	_, _ = w.Write([]byte(`{"error":"` + msg + `","code":"` + code + `"}`))
 }
 
+// IsLoopbackRemoteAddr reports whether remoteAddr (either "ip:port" or a bare IP
+// literal such as "127.0.0.1" or "::1") parses to a loopback IP address.
+func IsLoopbackRemoteAddr(remoteAddr string) bool {
+	return isLoopbackPeer(remoteAddr)
+}
+
 func isLoopbackPeer(remoteAddr string) bool {
 	host := strings.TrimSpace(remoteAddr)
 	if h, _, err := net.SplitHostPort(host); err == nil {

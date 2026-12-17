@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: MIT
+
+package httpmw
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// DefaultIdempotencyHeader is the default HTTP header inspected by Idempotency.
+const DefaultIdempotencyHeader = "Idempotency-Key"
+
+// IdempotencyStatus represents the lifecycle state of a stored idempotency record.
+type IdempotencyStatus string
+
+// Idempotency lifecycle states.
+const (
+	IdempotencyStatusInProgress IdempotencyStatus = "IN_PROGRESS"
+	IdempotencyStatusCompleted  IdempotencyStatus = "COMPLETED"
+)
+
+// IdempotencyResponse captures an HTTP response stored for safe idempotent replay.
+type IdempotencyResponse struct {
+	StatusCode int
+	Headers    map[string][]string
+	Body       []byte
+}
+
+// IdempotencyRecord represents a stored idempotency lock or completed response.
+type IdempotencyRecord struct {
+	Status   IdempotencyStatus
+	Response *IdempotencyResponse
+}
+
+// IdempotencyStore is the zero-dependency storage port used by httpmw.Idempotency.
+// Keeping this port pure stdlib preserves httpmw's zero-pgx, zero-Gin, zero-OTel footprint.
+type IdempotencyStore interface {
+	Lock(ctx context.Context, key string) (exists bool, record *IdempotencyRecord, err error)
+	Save(ctx context.Context, key string, response IdempotencyResponse) error
+	Unlock(ctx context.Context, key string) error
+	Delete(ctx context.Context, key string) error
+}
+
+// MemoryIdempotencyStore is a thread-safe in-memory IdempotencyStore for local
+// development, single-instance BFFs, and tests.
+type MemoryIdempotencyStore struct {
+	mu      sync.Mutex
+	records map[string]*IdempotencyRecord
+}
+
+// NewMemoryIdempotencyStore creates an empty thread-safe MemoryIdempotencyStore.
+func NewMemoryIdempotencyStore() *MemoryIdempotencyStore {
+	return &MemoryIdempotencyStore{
+		records: make(map[string]*IdempotencyRecord),
+	}
+}
+
+// Lock atomically claims key with IdempotencyStatusInProgress or returns an existing record.
+func (s *MemoryIdempotencyStore) Lock(_ context.Context, key string) (bool, *IdempotencyRecord, error) {
+	if key == "" {
+		return false, nil, errors.New("httpmw: idempotency key cannot be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.records[key]; ok {
+		return true, cloneIdempotencyRecord(existing), nil
+	}
+	s.records[key] = &IdempotencyRecord{Status: IdempotencyStatusInProgress}
+	return false, nil, nil
+}
+
+// Save stores the completed response for key.
+func (s *MemoryIdempotencyStore) Save(_ context.Context, key string, response IdempotencyResponse) error {
+	if key == "" {
+		return errors.New("httpmw: idempotency key cannot be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records[key] = &IdempotencyRecord{
+		Status:   IdempotencyStatusCompleted,
+		Response: cloneIdempotencyResponse(&response),
+	}
+	return nil
+}
+
+// Unlock releases an in-progress lock without affecting completed records.
+func (s *MemoryIdempotencyStore) Unlock(_ context.Context, key string) error {
+	if key == "" {
+		return errors.New("httpmw: idempotency key cannot be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.records[key]; ok && existing.Status == IdempotencyStatusInProgress {
+		delete(s.records, key)
+	}
+	return nil
+}
+
+// Delete removes key regardless of status.
+func (s *MemoryIdempotencyStore) Delete(_ context.Context, key string) error {
+	if key == "" {
+		return errors.New("httpmw: idempotency key cannot be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.records, key)
+	return nil
+}
+
+func cloneIdempotencyRecord(r *IdempotencyRecord) *IdempotencyRecord {
+	cp := &IdempotencyRecord{Status: r.Status}
+	if r.Response != nil {
+		cp.Response = cloneIdempotencyResponse(r.Response)
+	}
+	return cp
+}
+
+func cloneIdempotencyResponse(r *IdempotencyResponse) *IdempotencyResponse {
+	hdrs := make(map[string][]string, len(r.Headers))
+	for k, vals := range r.Headers {
+		hdrs[k] = slices.Clone(vals)
+	}
+	return &IdempotencyResponse{
+		StatusCode: r.StatusCode,
+		Headers:    hdrs,
+		Body:       slices.Clone(r.Body),
+	}
+}
+
+type idempotencyConfig struct {
+	headerName        string
+	enforceHeader     bool
+	ignoredMethods    map[string]struct{}
+	statusCodeMatcher func(int) bool
+	keyScope          func(*http.Request) string
+	maxResponseBytes  int64
+	errorWriter       ErrorWriter
+}
+
+// IdempotencyOption configures the stdlib Idempotency middleware.
+type IdempotencyOption func(*idempotencyConfig)
+
+// WithIdempotencyHeaderName overrides the header inspected for idempotency keys.
+func WithIdempotencyHeaderName(header string) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		if trimmed := strings.TrimSpace(header); trimmed != "" {
+			c.headerName = trimmed
+		}
+	}
+}
+
+// WithIdempotencyEnforceHeader mandates an idempotency key on non-ignored methods,
+// rejecting missing keys with HTTP 400 MISSING_IDEMPOTENCY_KEY.
+func WithIdempotencyEnforceHeader(enforce bool) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		c.enforceHeader = enforce
+	}
+}
+
+// WithIdempotencyIgnoredMethods overrides HTTP methods that bypass idempotency checks.
+func WithIdempotencyIgnoredMethods(methods ...string) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		m := make(map[string]struct{}, len(methods))
+		for _, method := range methods {
+			if norm := strings.ToUpper(strings.TrimSpace(method)); norm != "" {
+				m[norm] = struct{}{}
+			}
+		}
+		c.ignoredMethods = m
+	}
+}
+
+// WithIdempotencyStatusCodeMatcher overrides which status codes are saved for replay.
+func WithIdempotencyStatusCodeMatcher(matcher func(int) bool) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		if matcher != nil {
+			c.statusCodeMatcher = matcher
+		}
+	}
+}
+
+// WithIdempotencyKeyScope namespaces stored keys with collision-free length-prefixed
+// framing derived from fn(r) to prevent cross-tenant or cross-route replay.
+func WithIdempotencyKeyScope(fn func(*http.Request) string) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		if fn != nil {
+			c.keyScope = fn
+		}
+	}
+}
+
+// WithIdempotencyMaxResponseBytes bounds response body buffering for replay.
+// Oversized responses stream cleanly to the client and release the lock.
+func WithIdempotencyMaxResponseBytes(n int64) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		if n > 0 {
+			c.maxResponseBytes = n
+		}
+	}
+}
+
+// WithIdempotencyErrorWriter overrides the JSON error envelope written on missing
+// header (400), concurrent conflict (409), or store failure (500).
+func WithIdempotencyErrorWriter(fn ErrorWriter) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		if fn != nil {
+			c.errorWriter = fn
+		}
+	}
+}
+
+// Idempotency returns a zero-pgx stdlib net/http middleware providing two-phase
+// atomic idempotency locking, scoped keys, bounded response capture, and replay.
+// If store is nil, requests pass through untouched.
+func Idempotency(store IdempotencyStore, opts ...IdempotencyOption) Middleware {
+	if store == nil {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	cfg := defaultIdempotencyConfig(opts...)
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ignored := cfg.ignoredMethods[r.Method]; ignored {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rawKey := strings.TrimSpace(r.Header.Get(cfg.headerName))
+			if rawKey == "" {
+				if cfg.enforceHeader {
+					writeMiddlewareError(w, r, cfg.errorWriter, http.StatusBadRequest, "MISSING_IDEMPOTENCY_KEY", "missing idempotency key")
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			serveIdempotentRequest(w, r, next, store, &cfg, scopedIdempotencyKey(cfg.keyScope, r, rawKey))
+		})
+	}
+}
+
+func defaultIdempotencyConfig(opts ...IdempotencyOption) idempotencyConfig {
+	cfg := idempotencyConfig{
+		headerName: DefaultIdempotencyHeader,
+		ignoredMethods: map[string]struct{}{
+			http.MethodGet:     {},
+			http.MethodHead:    {},
+			http.MethodOptions: {},
+		},
+		statusCodeMatcher: func(code int) bool {
+			return code >= 200 && code < 500
+		},
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
+func scopedIdempotencyKey(scopeFn func(*http.Request) string, r *http.Request, rawKey string) string {
+	if scopeFn == nil {
+		return rawKey
+	}
+	scope := scopeFn(r)
+	return "s:" + strconv.Itoa(len(scope)) + ":" + scope + ":" + rawKey
+}
+
+func serveIdempotentRequest(w http.ResponseWriter, r *http.Request, next http.Handler, store IdempotencyStore, cfg *idempotencyConfig, key string) {
+	ctx := r.Context()
+	exists, record, err := store.Lock(ctx, key)
+	if err != nil {
+		writeMiddlewareError(w, r, cfg.errorWriter, http.StatusInternalServerError, "IDEMPOTENCY_STORE_ERROR", "idempotency store error")
+		return
+	}
+	if exists && record != nil {
+		if record.Status == IdempotencyStatusInProgress {
+			writeMiddlewareError(w, r, cfg.errorWriter, http.StatusConflict, "IDEMPOTENCY_IN_PROGRESS", "idempotent operation already in progress")
+			return
+		}
+		if record.Status == IdempotencyStatusCompleted && record.Response != nil {
+			replayIdempotencyRecord(w, record.Response)
+			return
+		}
+	}
+
+	capWriter := &idempotencyCaptureWriter{
+		ResponseWriter: w,
+		statusCode:     http.StatusOK,
+		maxBytes:       cfg.maxResponseBytes,
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			_ = store.Unlock(ctx, key)
+			panic(rec)
+		}
+	}()
+
+	next.ServeHTTP(capWriter, r)
+	if !capWriter.overflowed && cfg.statusCodeMatcher(capWriter.statusCode) {
+		hdrs := make(map[string][]string, len(capWriter.Header()))
+		maps.Copy(hdrs, capWriter.Header().Clone())
+		_ = store.Save(ctx, key, IdempotencyResponse{
+			StatusCode: capWriter.statusCode,
+			Headers:    hdrs,
+			Body:       capWriter.body.Bytes(),
+		})
+		return
+	}
+	_ = store.Unlock(ctx, key)
+}
+
+func replayIdempotencyRecord(w http.ResponseWriter, res *IdempotencyResponse) {
+	for k, vals := range res.Headers {
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.Header().Set("X-Cache-Lookup", "HIT - Idempotency")
+	w.WriteHeader(res.StatusCode)
+	// #nosec G705 -- Replaying stored idempotent response payload.
+	_, _ = w.Write(res.Body)
+}
+
+type idempotencyCaptureWriter struct {
+	http.ResponseWriter
+	statusCode    int
+	headerWritten bool
+	body          bytes.Buffer
+	maxBytes      int64
+	overflowed    bool
+}
+
+func (w *idempotencyCaptureWriter) WriteHeader(code int) {
+	if w.headerWritten {
+		return
+	}
+	w.headerWritten = true
+	w.statusCode = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *idempotencyCaptureWriter) Write(p []byte) (int, error) {
+	if !w.headerWritten {
+		w.headerWritten = true
+		w.statusCode = http.StatusOK
+	}
+	if !w.overflowed {
+		if w.maxBytes > 0 && int64(w.body.Len())+int64(len(p)) > w.maxBytes {
+			w.overflowed = true
+			w.body.Reset()
+		} else {
+			_, _ = w.body.Write(p)
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *idempotencyCaptureWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *idempotencyCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}

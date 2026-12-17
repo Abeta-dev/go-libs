@@ -11,6 +11,8 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/abeta-dev/go-libs/circuitbreaker"
@@ -57,8 +59,10 @@ type resilientTransport struct {
 }
 
 func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := prepareRequestBody(req); err != nil {
-		return nil, err
+	if rt.canRetry(req) {
+		if err := prepareRequestBody(req); err != nil {
+			return nil, err
+		}
 	}
 
 	// Layer 1 (Outermost): Rate Limiting
@@ -81,6 +85,25 @@ func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 	attachCancelToResponse(resp, totalCancel)
 	return resp, nil
+}
+
+func (rt *resilientTransport) canRetry(req *http.Request) bool {
+	if rt.opts.retryCfg.Attempts <= 1 {
+		return false
+	}
+	if rt.opts.idempotentRetryOnly && !isIdempotentMethod(req.Method) {
+		return false
+	}
+	return true
+}
+
+func isIdempotentMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 func (rt *resilientTransport) dispatch(ctx context.Context, req *http.Request) (*http.Response, error) {
@@ -161,14 +184,19 @@ func (rt *resilientTransport) roundTripCircuitBreaker(ctx context.Context, req *
 	return resp, nil
 }
 
-func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Request) (*http.Response, error) {
+func (rt *resilientTransport) effectiveAttempts(req *http.Request) int {
 	attempts := rt.opts.retryCfg.Attempts
-	if attempts <= 0 {
-		attempts = 1
+	if attempts <= 0 || (rt.opts.idempotentRetryOnly && !isIdempotentMethod(req.Method)) {
+		return 1
 	}
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
-		attempts = 1
+		return 1
 	}
+	return attempts
+}
+
+func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Request) (*http.Response, error) {
+	attempts := rt.effectiveAttempts(req)
 
 	var lastResp *http.Response
 	var lastErr error
@@ -178,7 +206,21 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 			return nil, err
 		}
 
-		resp, retryable, err := rt.performAttempt(ctx, req, attempt)
+		resp, retryable, duration, err := rt.performAttempt(ctx, req, attempt)
+		willRetry := retryable && attempt < attempts-1 &&
+			(rt.opts.retryCfg.ShouldRetry == nil || rt.opts.retryCfg.ShouldRetry(err))
+
+		if rt.opts.onAttempt != nil {
+			rt.opts.onAttempt(AttemptInfo{
+				Request:   req,
+				Response:  resp,
+				Err:       err,
+				Attempt:   attempt + 1,
+				Duration:  duration,
+				WillRetry: willRetry,
+			})
+		}
+
 		if !retryable {
 			return resp, nil
 		}
@@ -186,21 +228,18 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 		lastResp = resp
 		lastErr = err
 
-		if rt.opts.retryCfg.ShouldRetry != nil && !rt.opts.retryCfg.ShouldRetry(lastErr) {
+		if !willRetry {
 			break
 		}
 
-		if attempt == attempts-1 {
-			break
-		}
-
+		retryAfter := extractRetryAfter(lastResp)
 		if lastResp != nil && lastResp.Body != nil {
 			_ = lastResp.Body.Close()
 			lastResp = nil
 		}
 
-		if err := rt.backoffWait(ctx, attempt); err != nil {
-			return nil, err
+		if waitErr := rt.backoffWait(ctx, attempt, retryAfter); waitErr != nil {
+			return nil, waitErr
 		}
 	}
 
@@ -210,7 +249,14 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 	return nil, lastErr
 }
 
-func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Request, attempt int) (*http.Response, bool, error) {
+func extractRetryAfter(resp *http.Response) string {
+	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		return ""
+	}
+	return resp.Header.Get("Retry-After")
+}
+
+func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Request, attempt int) (*http.Response, bool, time.Duration, error) {
 	attemptCtx := ctx
 	var cancel context.CancelFunc
 	if rt.opts.perAttemptTimeout > 0 {
@@ -241,7 +287,8 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 	rt.opts.metrics.Requests.Inc()
 
 	resp, err := rt.opts.transport.RoundTrip(attemptReq)
-	rt.opts.metrics.Duration.Observe(rt.opts.clock.Since(startTime).Seconds())
+	duration := rt.opts.clock.Since(startTime)
+	rt.opts.metrics.Duration.Observe(duration.Seconds())
 
 	if span != nil && err != nil {
 		span.RecordError(err)
@@ -252,21 +299,33 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 		attachCancelToResponse(nil, cancel)
 		rt.opts.metrics.Failures.Inc()
 		if attemptCtx.Err() != nil && ctx.Err() == nil {
-			return nil, true, ErrAttemptTimeout
+			return nil, true, duration, ErrAttemptTimeout
 		}
-		return nil, true, err
+		return nil, true, duration, err
+	case resp.StatusCode == http.StatusTooManyRequests:
+		attachCancelToResponse(resp, cancel)
+		rt.opts.metrics.Failures.Inc()
+		return resp, true, duration, fmt.Errorf("httpclient: rate limited HTTP %d", resp.StatusCode)
 	case resp.StatusCode >= 500:
 		attachCancelToResponse(resp, cancel)
 		rt.opts.metrics.Failures.Inc()
-		return resp, true, fmt.Errorf("httpclient: server error HTTP %d", resp.StatusCode)
+		return resp, true, duration, fmt.Errorf("httpclient: server error HTTP %d", resp.StatusCode)
 	default:
 		attachCancelToResponse(resp, cancel)
-		return resp, false, nil
+		return resp, false, duration, nil
 	}
 }
 
-func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int) error {
+func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int, retryAfterHeader string) error {
 	wait := computeRetryWait(rt.opts.retryCfg, attempt)
+	if retryAfterHeader != "" {
+		if ra, ok := parseRetryAfter(retryAfterHeader, rt.opts.clock.Now()); ok {
+			wait = ra
+			if rt.opts.retryCfg.MaxWait > 0 && wait > rt.opts.retryCfg.MaxWait {
+				wait = rt.opts.retryCfg.MaxWait
+			}
+		}
+	}
 	if wait <= 0 {
 		return nil
 	}
@@ -278,6 +337,31 @@ func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int) erro
 	case <-timer.C():
 		return nil
 	}
+}
+
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0, true
+		}
+		const maxSecs = int64(math.MaxInt64 / time.Second)
+		if secs > maxSecs {
+			secs = maxSecs
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if ts, err := http.ParseTime(v); err == nil {
+		delta := ts.Sub(now)
+		if delta <= 0 {
+			return 0, true
+		}
+		return delta, true
+	}
+	return 0, false
 }
 
 func computeRetryWait(cfg retry.Config, attempt int) time.Duration {

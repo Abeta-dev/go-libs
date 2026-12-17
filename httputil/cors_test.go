@@ -72,12 +72,24 @@ func TestCORS_AllowedOrigins(t *testing.T) {
 		nextCalled = false
 		req := httptest.NewRequest(http.MethodOptions, "/data", nil)
 		req.Header.Set("Origin", "https://app.example.com")
+		req.Header.Set("Access-Control-Request-Method", "POST")
 		rec := httptest.NewRecorder()
 
 		handler.ServeHTTP(rec, req)
 		assert.False(t, nextCalled, "preflight OPTIONS should not call downstream handler")
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 		assert.Equal(t, "https://app.example.com", rec.Header().Get("Access-Control-Allow-Origin"))
+		assert.Equal(t, "Origin, Access-Control-Request-Method, Access-Control-Request-Headers", rec.Header().Get("Vary"))
+	})
+
+	t.Run("non-preflight options passes through to next", func(t *testing.T) {
+		nextCalled = false
+		req := httptest.NewRequest(http.MethodOptions, "/data", nil)
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+		assert.True(t, nextCalled, "non-CORS OPTIONS must pass through")
+		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
 	t.Run("star origin allowed without credentials sets star header", func(t *testing.T) {
@@ -133,5 +145,25 @@ func TestCORS_AllowedOrigins(t *testing.T) {
 
 		assert.Equal(t, "https://trusted.com", rec.Header().Get("Access-Control-Allow-Origin"))
 		assert.Equal(t, "true", rec.Header().Get("Access-Control-Allow-Credentials"))
+	})
+
+	t.Run("MaxAge and Vary merging on real preflight", func(t *testing.T) {
+		maxCfg := httputil.DefaultCORSConfig("https://app.example.com")
+		maxCfg.MaxAge = 600
+		mw := httputil.CORS(maxCfg)
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		req := httptest.NewRequest(http.MethodOptions, "/data", nil)
+		req.Header.Set("Origin", "https://app.example.com")
+		req.Header.Set("Access-Control-Request-Method", "DELETE")
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Vary", "Accept-Encoding, , origin")
+
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNoContent, rec.Code)
+		assert.Equal(t, "600", rec.Header().Get("Access-Control-Max-Age"))
+		assert.Equal(t, "Accept-Encoding, origin, Access-Control-Request-Method, Access-Control-Request-Headers", rec.Header().Get("Vary"))
 	})
 }

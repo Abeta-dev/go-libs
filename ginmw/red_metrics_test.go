@@ -184,6 +184,26 @@ func TestREDMetrics_RuntimeMetricsAndSnapshot(t *testing.T) {
 	}
 }
 
+func TestREDMetrics_SkipFuncAndRouteResolver(t *testing.T) {
+	tracker := ginmw.NewMetricsTracker(
+		ginmw.WithServiceName("orders-gin"),
+		ginmw.WithSkipFunc(func(r *http.Request) bool { return r.URL.Path == "/healthz" }),
+		ginmw.WithMetricsRouteResolver(func(r *http.Request) string { return r.URL.Path }),
+	)
+	r := gin.New()
+	r.Use(ginmw.REDMetrics(tracker))
+	r.GET("/healthz", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/orders", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orders", nil))
+
+	snap := tracker.Snapshot()
+	if snap.TotalRequests != 1 || snap.RouteCounts["/orders"] != 1 {
+		t.Fatalf("expected skip + route tracking, got %+v", snap)
+	}
+}
+
 func ExampleMetricsTracker_Snapshot() {
 	gin.SetMode(gin.TestMode)
 	tracker := ginmw.NewMetricsTracker(
