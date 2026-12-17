@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-16
+
+### Added
+- `featureflag`: Added `DefaultTTL`, `Source`, `SourceTenantOverride`, `SourceGlobalDisabled`, `SourceGlobalEnabled`, `SourceRolloutZero`, `SourceRolloutBucket`, `SourceDefault`, `ErrFlagNotFound`, `ErrInvalidFlagKey`, `ErrInvalidRolloutPct`, `ErrEmptyTenantID`, `Flag`, `Override`, `Decision`, `Store`, `MemoryStore`, `NewMemoryStore`, `Option`, `WithTTL`, `WithNow`, `Registry`, `NewRegistry`, `Evaluate`, `IsEnabled`, `ResolveAll`, `ListFlags`, `UpsertFlag`, `SetTenantOverride`, `DeleteTenantOverride`, `Invalidate`, `InvalidateTenant`, and `Bucket` for zero-dependency deterministic feature-flag evaluation with Ports & Adapters storage, TTL-cached reads with generation-guarded instant write invalidation, per-tenant overrides, fail-safe defaults, and SHA-256 percentage rollout bucketing.
+- `httpmw`: Added `FeatureGateConfig` and `RequireFeature` for fail-closed standard-library feature-flag HTTP route gating returning HTTP 403 JSON envelopes with optional bypass predicates, configurable fail-open error handling, and automatic `tenantguard` context tenant extraction.
+- `ginmw`: Added `FeatureGateConfig` and `RequireFeature` for fail-closed Gin feature-flag route gating; added `MetricsSnapshot`, `WithRuntimeMetrics`, `Quantile`, and `Snapshot` to `MetricsTracker` for Prometheus-style linear latency bucket interpolation, programmatic SLI snapshots, and optional Go runtime gauges (`go_goroutines` and `go_memstats_alloc_bytes`) in `MetricsEndpoint`.
+
+### Documentation
+- **Release `v0.12.0` Grounding, Agents & Portal Sync**: Regenerated `docs/CODEGRAPH.md` across all 54 packages (41 Depth-0 pure leaves, 48 minimal-footprint leaves, 1103 exported AST symbols), updated `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, `skills/*/SKILL.md`, `.github/copilot-instructions.md`, `.github/agents/*.agent.md`, `.github/instructions/*.instructions.md`, `.github/CODEOWNERS`, `.github/module-agents.json`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/issue-triage.yml`, and `.github/workflows/nightly.yml` with `100.0%` statement coverage.
+
 ## [0.11.0] - 2026-12-15
 
 ### Security

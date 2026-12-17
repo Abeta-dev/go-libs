@@ -4,6 +4,6 @@
 // middleware suite with full parity to ginmw (RequestID, LimitBody, Compress,
 // PrecompressedFileServer, ETag, SecurityHeaders, LoopbackGuard, CORS,
 // Recovery, Logger, REDMetrics, MetricsEndpoint, RateLimit, RBAC permissions,
-// RequireTenant, and SSE) while pulling zero Gin, pgx, or OpenTelemetry
-// dependencies — ideal for stdlib net/http BFFs and desktop binaries.
+// RequireTenant, RequireFeature, and SSE) while pulling zero Gin, pgx, or
+// OpenTelemetry dependencies — ideal for stdlib net/http BFFs and desktop binaries.
 package httpmw

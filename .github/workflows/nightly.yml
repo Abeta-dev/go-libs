@@ -47,4 +47,5 @@ jobs:
             ./fieldcrypto/... \
             ./urlguard/... \
             ./markdownutil/... \
-            ./configlayer/...
+            ./configlayer/... \
+            ./featureflag/...

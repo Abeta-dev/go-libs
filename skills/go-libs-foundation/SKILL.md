@@ -1,9 +1,9 @@
 ---
 name: go-libs-foundation
-description: Foundational Go utilities, WGS84 geospatial/geofencing, bounded CSV ingestion, FSRS v4.5 spaced repetition, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & free-text/map PII scrubbing, strict ISO date & fiscal-year helpers, and domain error handling using github.com/abeta-dev/go-libs@v0.11.0 (apperror, configlayer, csvimport, deltasync, env, geoutil, markdownutil, piimask, sliceutil, spacedrep, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, computing Haversine distances/geofences/ETAs, ingesting bounded CSVs, scheduling FSRS v4.5 spaced repetition, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing PII/secrets/maps, or manipulating slices, maps, strings, dates/calendar/business days/fiscal years, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
+description: Foundational Go utilities, deterministic feature flags, WGS84 geospatial/geofencing, bounded CSV ingestion, FSRS v4.5 spaced repetition, typed layered config resolution, O(n) safe Markdown link sanitization, generic LWW delta-sync, OTP/secret & free-text/map PII scrubbing, strict ISO date & fiscal-year helpers, and domain error handling using github.com/abeta-dev/go-libs@v0.12.0 (apperror, configlayer, csvimport, deltasync, env, featureflag, geoutil, markdownutil, piimask, sliceutil, spacedrep, maputil, stringutil, timeutil, uuidutil — 100.0% statement coverage). Use when modeling domain errors, evaluating tenant feature flags with deterministic SHA-256 rollout bucketing, computing Haversine distances/geofences/ETAs, ingesting bounded CSVs, scheduling FSRS v4.5 spaced repetition, resolving layered config rules, sanitizing Markdown links, parsing environment config, merging multi-device deltas, scrubbing PII/secrets/maps, or manipulating slices, maps, strings, dates/calendar/business days/fiscal years, and RFC 9562 UUIDv7 / UUIDv4 identifiers.
 ---
 
-# `go-libs-foundation` Subskill (`@v0.11.0` · `100.0%` coverage)
+# `go-libs-foundation` Subskill (`@v0.12.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/apperror`
@@ -11,6 +11,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/csvimport`
 - `github.com/abeta-dev/go-libs/deltasync`
 - `github.com/abeta-dev/go-libs/env`
+- `github.com/abeta-dev/go-libs/featureflag`
 - `github.com/abeta-dev/go-libs/geoutil`
 - `github.com/abeta-dev/go-libs/markdownutil`
 - `github.com/abeta-dev/go-libs/sliceutil`
@@ -54,6 +55,7 @@ Fail fast at process startup (`main.go`) using `env.MustString("DATABASE_URL")`,
 - **`spacedrep`**: Deterministic pure-math FSRS v4.5 spaced-repetition scheduling via `spacedrep.Retrievability(elapsedDays, stability)` and `spacedrep.Next(card, rating, now, spacedrep.DefaultConfig())`.
 - **`deltasync`**: Generic bidirectional Last-Write-Wins delta synchronization via `deltasync.MergeLWW(local, incoming, deviceID, sinceCursorMs, allowedTypes)` and tombstone compaction via `deltasync.PruneTombstones(records, olderThanMs)`.
 - **`configlayer`**: Generic typed layered configuration resolver via `configlayer.ResolveInt`, `configlayer.ResolveBool`, and `configlayer.ResolveString` with `PolicyLastWins`, `PolicyMostRestrictiveMin`, `PolicyMostRestrictiveMax`, `PolicyMostRestrictiveAND`, `PolicyMostRestrictiveOR`, string `Allowed` enforcement, and hard `[Min, Max]` bounds clamping.
+- **`featureflag`**: Zero-dependency deterministic feature-flag registry via `featureflag.NewRegistry(store, featureflag.WithTTL(15*time.Second), featureflag.WithNow(clockFn))` backed by `featureflag.Store` / `featureflag.NewMemoryStore(...)`, evaluating `Evaluate` / `IsEnabled` / `ResolveAll` with 5-step precedence (tenant override -> global disabled -> 0% rollout -> 100% rollout -> deterministic SHA-256 `featureflag.Bucket(tenantID, key)`), generation-guarded instant write invalidation (`UpsertFlag`, `SetTenantOverride`, `DeleteTenantOverride`, `Invalidate`, `InvalidateTenant`), and fail-safe `Flag.DefaultOn` fallback.
 - **`markdownutil`**: Single-pass `O(n)` safe Markdown inline link neutralization (`markdownutil.SanitizeLinks`) and extraction (`markdownutil.ExtractLinks`) with `DefaultLinkValidator` allowing only `http://`, `https://`, and `mailto:` while resisting adversarial unbalanced brackets/parentheses.
 - **`stringutil`**: `stringutil.MaskEmail(email)`, `stringutil.MaskPhone(phone)`, `stringutil.Truncate(s, n)`, `stringutil.FirstNonEmpty(values...)`, `stringutil.NullIfBlank(s)`, `stringutil.RandomAlphanumeric(n)`, `stringutil.RandomSecureString(n)`, `stringutil.PrefixedID(prefix, n)`, and `stringutil.PrefixedIDFromReader(r, prefix, n)`.
 - **`timeutil`**: `timeutil.DateOnly(t)`, `timeutil.ParseISODate(raw)`, `timeutil.CalendarDaysBetween(start, end, loc)`, `timeutil.FiscalYearRange(t, startMonth, loc)`, `timeutil.AddBusinessDays(t, days)`, `timeutil.BusinessDays(start, end)`, `timeutil.StartOfDay(t, loc)`, `timeutil.EndOfDay(t, loc)`, `timeutil.NowIn(tz)`.

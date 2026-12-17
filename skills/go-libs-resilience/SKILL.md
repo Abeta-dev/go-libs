@@ -1,9 +1,9 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, caching (prefix/tag invalidation + FetchStatus), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.11.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, or state machines.
+description: Resilience, concurrency, caching (prefix/tag invalidation + FetchStatus), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.12.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, or state machines.
 ---
 
-# `go-libs-resilience` Subskill (`@v0.11.0` · `100.0%` coverage)
+# `go-libs-resilience` Subskill (`@v0.12.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`

@@ -4,7 +4,9 @@ package ginmw
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +37,29 @@ func WithServiceName(name string) MetricsOption {
 	}
 }
 
+// WithRuntimeMetrics enables emitting Go runtime gauges (go_goroutines and
+// go_memstats_alloc_bytes) in MetricsEndpoint output.
+func WithRuntimeMetrics() MetricsOption {
+	return func(t *MetricsTracker) {
+		t.runtimeMetrics = true
+	}
+}
+
+// MetricsSnapshot captures a point-in-time read of HTTP RED metrics, error rate,
+// interpolated latency quantiles (in milliseconds), in-flight count, and per-status totals.
+type MetricsSnapshot struct {
+	ServiceName   string         `json:"service_name"`
+	UptimeSeconds int64          `json:"uptime_seconds"`
+	TotalRequests uint64         `json:"total_requests"`
+	ErrorRequests uint64         `json:"error_requests"`
+	ErrorRate     float64        `json:"error_rate"`
+	LatencyP50Ms  float64        `json:"latency_p50_ms"`
+	LatencyP95Ms  float64        `json:"latency_p95_ms"`
+	LatencyP99Ms  float64        `json:"latency_p99_ms"`
+	InFlight      int64          `json:"in_flight"`
+	StatusCounts  map[int]uint64 `json:"status_counts"`
+}
+
 // MetricsTracker holds thread-safe counters, gauges, and latency histogram buckets
 // for HTTP request processing. Its zero value is ready for immediate use.
 type MetricsTracker struct {
@@ -47,6 +72,7 @@ type MetricsTracker struct {
 	DurationSumMs  atomic.Int64
 
 	serviceName     string
+	runtimeMetrics  bool
 	durationBuckets [len(defaultDurationBuckets) + 1]atomic.Uint64
 	durationSumNs   atomic.Int64
 	statusCounts    sync.Map // map[int]*atomic.Uint64
@@ -68,6 +94,74 @@ func (t *MetricsTracker) resolvedServiceName() string {
 		return defaultServiceName
 	}
 	return t.serviceName
+}
+
+// Quantile estimates the q-th latency quantile in seconds using Prometheus-style
+// linear bucket interpolation across the canonical latency histogram buckets.
+// Returns 0 when no observations have been recorded or when q <= 0 or NaN.
+// Values of q > 1 are clamped to 1.
+func (t *MetricsTracker) Quantile(q float64) float64 {
+	if math.IsNaN(q) || q <= 0 {
+		return 0
+	}
+	if q > 1 {
+		q = 1
+	}
+
+	var counts [len(defaultDurationBuckets) + 1]uint64
+	for i := range counts {
+		counts[i] = t.durationBuckets[i].Load()
+	}
+	for i := 1; i < len(counts); i++ {
+		counts[i] = max(counts[i], counts[i-1])
+	}
+
+	total := counts[len(defaultDurationBuckets)]
+	if total == 0 {
+		return 0
+	}
+
+	rank := q * float64(total)
+	prevBound := 0.0
+	var prevCount uint64
+	for i, bound := range defaultDurationBuckets {
+		c := counts[i]
+		if float64(c) >= rank {
+			bucketCount := c - prevCount
+			return prevBound + (bound-prevBound)*((rank-float64(prevCount))/float64(bucketCount))
+		}
+		prevBound = bound
+		prevCount = c
+	}
+	return defaultDurationBuckets[len(defaultDurationBuckets)-1]
+}
+
+// Snapshot returns a point-in-time summary of RED metrics, error rate,
+// interpolated latency quantiles (in milliseconds), in-flight count, and status counts.
+func (t *MetricsTracker) Snapshot() MetricsSnapshot {
+	total := t.RequestsTotal.Load()
+	errs := t.ErrorsTotal.Load()
+	var errRate float64
+	if total > 0 {
+		errRate = float64(errs) / float64(total)
+	}
+	entries := sortedStatusCounts(&t.statusCounts)
+	statusMap := make(map[int]uint64, len(entries))
+	for _, entry := range entries {
+		statusMap[entry.code] = entry.count
+	}
+	return MetricsSnapshot{
+		ServiceName:   t.resolvedServiceName(),
+		UptimeSeconds: int64(time.Since(processStartTime).Seconds()),
+		TotalRequests: total,
+		ErrorRequests: errs,
+		ErrorRate:     errRate,
+		LatencyP50Ms:  t.Quantile(0.50) * 1000,
+		LatencyP95Ms:  t.Quantile(0.95) * 1000,
+		LatencyP99Ms:  t.Quantile(0.99) * 1000,
+		InFlight:      t.ActiveRequests.Load(),
+		StatusCounts:  statusMap,
+	}
 }
 
 func (t *MetricsTracker) recordObservation(status int, elapsed time.Duration) {
@@ -150,7 +244,7 @@ func MetricsEndpoint(tracker ...*MetricsTracker) gin.HandlerFunc {
 		svc := t.resolvedServiceName()
 
 		if strings.Contains(accept, "application/json") || format == "json" {
-			c.JSON(http.StatusOK, gin.H{
+			payload := gin.H{
 				"service":               svc,
 				"uptime_seconds":        uptime,
 				"http_requests_total":   t.RequestsTotal.Load(),
@@ -160,7 +254,14 @@ func MetricsEndpoint(tracker ...*MetricsTracker) gin.HandlerFunc {
 				"http_status_5xx_total": t.Status5xx.Load(),
 				"http_active_requests":  t.ActiveRequests.Load(),
 				"http_duration_sum_ms":  t.DurationSumMs.Load(),
-			})
+			}
+			if t.runtimeMetrics {
+				var ms runtime.MemStats
+				runtime.ReadMemStats(&ms)
+				payload["go_goroutines"] = runtime.NumGoroutine()
+				payload["go_memstats_alloc_bytes"] = ms.Alloc
+			}
+			c.JSON(http.StatusOK, payload)
 			return
 		}
 
@@ -216,6 +317,18 @@ func formatPrometheusMetrics(t *MetricsTracker, svc string, uptime int64) string
 	fmt.Fprintf(&sb, "http_request_duration_seconds_sum{service=\"%s\"} %g\n",
 		escapedSvc, float64(t.durationSumNs.Load())/float64(time.Second))
 	fmt.Fprintf(&sb, "http_request_duration_seconds_count{service=\"%s\"} %d\n", escapedSvc, totalObs)
+
+	if t.runtimeMetrics {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		sb.WriteByte('\n')
+		sb.WriteString("# HELP go_goroutines Number of goroutines that currently exist.\n")
+		sb.WriteString("# TYPE go_goroutines gauge\n")
+		fmt.Fprintf(&sb, "go_goroutines %d\n\n", runtime.NumGoroutine())
+		sb.WriteString("# HELP go_memstats_alloc_bytes Number of bytes allocated and still in use.\n")
+		sb.WriteString("# TYPE go_memstats_alloc_bytes gauge\n")
+		fmt.Fprintf(&sb, "go_memstats_alloc_bytes %d\n", ms.Alloc)
+	}
 
 	return sb.String()
 }

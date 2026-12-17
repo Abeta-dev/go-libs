@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, SSRF urlguard, stdlib httpmw, strict CORS/URL/RFC 6266 helpers, request deadlines, canonical SLI metrics, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.11.0 (ginmw including EdgeCache, httpmw, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
+description: HTTP server/client, SSRF urlguard, stdlib httpmw, strict CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.12.0 (ginmw including EdgeCache & RequireFeature, httpmw including RequireFeature, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.11.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.12.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -45,7 +45,7 @@ r.Use(
 	ginmw.Recovery(log),                              // 4. Catch panics and return safe 500 JSON
 	ginmw.Logger(ginmw.WithMinStatus(400), ginmw.WithSlowThreshold(500*time.Millisecond)), // 5. Filtered structured logging
 	ginmw.Telemetry("order-service"),                 // 6. Root OpenTelemetry span & W3C propagation
-	ginmw.REDMetrics(ginmw.NewMetricsTracker(ginmw.WithServiceName("order-service"))), // 6b. Canonical SLI RED metrics (pair with ginmw.MetricsEndpoint)
+	ginmw.REDMetrics(ginmw.NewMetricsTracker(ginmw.WithServiceName("order-service"), ginmw.WithRuntimeMetrics())), // 6b. Canonical SLI RED metrics + runtime gauges (Snapshot/Quantile + MetricsEndpoint)
 	ginmw.GlobalRateLimit(),                          // 7. TokenBucket / SlidingWindow IP rate limit (aborts on 429)
 	ginmw.AuthMiddleware(),                           // 8. Validate Bearer JWT claims (via SetJWTSecret)
 	ginmw.RBAC(permissionProvider),                   // 9. Resolve permissions into rbaccontext
@@ -68,7 +68,9 @@ r.Use(
 - Use `reverseproxy.New(reverseproxy.Config{...})` for minimal-footprint allowlisted `(Method, Path)` proxying with per-route `MaxBodyBytes`, per-route `circuitbreaker.Breaker`, strict header allowlisting, and SSE chunk flushing.
 - Use `ginmw.EdgeCache(maxAge, swr)` / `ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{...})` to emit CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), strip legacy `Pragma`, merge `Vary` non-destructively, and clamp responses marked `no-store`.
 - Use `tenantguard.RequireTenant(tenantguard.Config{Resolver: resolver})` (or `Checker: membershipChecker`) on `net/http` routes, or `ginmw.RequireTenant(ginmw.WithMembershipResolver(resolver), ginmw.WithPrincipalExtractor(...))` on Gin routes for fail-closed `400`/`403` cross-tenant & switched-tenant IDOR protection.
-- Use `httpmw.Chain(...)` with `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths(...))` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.
+- Gate routes behind tenant-scoped feature flags with `httpmw.RequireFeature(flagKey, httpmw.FeatureGateConfig{...})` or `ginmw.RequireFeature(flagKey, ginmw.FeatureGateConfig{...})` (returning `403 {"error":{"code":"FEATURE_DISABLED","message":"..."}}`, fail-closed on errors unless `OnErrorFailOpen: true`, with optional `Bypass` and default `tenantguard.TenantIDFromContext` extraction).
+- Inspect programmatic SLI latency quantiles (`p50`/`p95`/`p99`) and error rates via `(*ginmw.MetricsTracker).Quantile(q)` and `(*ginmw.MetricsTracker).Snapshot()` (`MetricsSnapshot`), and enable Prometheus `go_goroutines` / `go_memstats_alloc_bytes` runtime gauges via `ginmw.WithRuntimeMetrics()`.
+- Use `httpmw.Chain(...)` with `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths(...))` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `RequireFeature`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.
 - Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned connection pooling and timeouts; for untrusted outbound URLs, compose `tr := httpclient.DefaultTransport(); tr.DialContext = urlguard.SafeDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second})` via `httpclient.WithTransport(tr)` and set `client.CheckRedirect = urlguard.SafeCheckRedirect()`.
 
 ## 4. Standardized JSON Envelopes, Safe URLs, RFC 6266 Filenames & Validation (`httputil` + `validation`)

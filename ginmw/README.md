@@ -139,7 +139,9 @@ router.GET("/public/custom", ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{
 router.Use(ginmw.Logger())
 ```
 
-### Observability, Tracing & Recovery
+### Observability, Tracing, SLI Quantiles, Feature Gates & Recovery
+
+Use `NewMetricsTracker` with `WithServiceName` and `WithRuntimeMetrics` to emit canonical Prometheus SLI histograms plus Go runtime gauges (`go_goroutines`, `go_memstats_alloc_bytes`), read interpolated latency quantiles and error rates programmatically via `Snapshot` (`MetricsSnapshot`) and `Quantile`, and gate routes behind tenant-scoped feature flags with `RequireFeature` (`FeatureGateConfig`).
 
 ```go
 // Telemetry: extracts W3C traceparent/tracestate, starts root/child span,
@@ -153,6 +155,19 @@ router.Use(ginmw.Recovery())
 // ErrorHandler: inspects c.Errors, marks active OTel span with codes.Error,
 // records exception events, and formats client-safe JSON via httputil.ErrorFromDomain
 router.Use(ginmw.ErrorHandler())
+
+// REDMetrics & SLI Snapshots: canonical Prometheus histograms + optional Go runtime gauges
+tracker := ginmw.NewMetricsTracker(ginmw.WithServiceName("core-api"), ginmw.WithRuntimeMetrics())
+router.Use(ginmw.REDMetrics(tracker))
+router.GET("/metrics", ginmw.MetricsEndpoint(tracker))
+// Read interpolated quantiles & error rate programmatically via tracker.Snapshot() / tracker.Quantile(0.95)
+
+// Feature Gate: fail-closed tenant-scoped feature flag middleware (403 FEATURE_DISABLED)
+router.GET("/beta", ginmw.RequireFeature("beta_search", ginmw.FeatureGateConfig{
+    Evaluator: func(ctx context.Context, tenantID, flagKey string) (bool, error) {
+        return flagRegistry.IsEnabled(ctx, tenantID, flagKey), nil
+    },
+}), betaHandler)
 ```
 
 ### Recommended Middleware Chain Order

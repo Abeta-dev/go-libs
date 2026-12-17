@@ -4,6 +4,8 @@ package ginmw_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,4 +113,90 @@ func TestREDMetrics_WithServiceNameAndCanonicalSLI(t *testing.T) {
 			t.Fatalf("expected %q in Prometheus output:\n%s", want, body)
 		}
 	}
+	if strings.Contains(body, "go_goroutines") {
+		t.Fatalf("expected go_goroutines to be omitted without WithRuntimeMetrics:\n%s", body)
+	}
+}
+
+func TestREDMetrics_RuntimeMetricsAndSnapshot(t *testing.T) {
+	tracker := ginmw.NewMetricsTracker(
+		ginmw.WithServiceName("edge-gateway"),
+		ginmw.WithRuntimeMetrics(),
+	)
+
+	// Empty tracker snapshot & quantile edge cases.
+	empty := tracker.Snapshot()
+	if empty.ServiceName != "edge-gateway" || empty.TotalRequests != 0 || empty.ErrorRate != 0 || empty.LatencyP50Ms != 0 {
+		t.Fatalf("unexpected empty snapshot: %+v", empty)
+	}
+	if tracker.Quantile(0) != 0 || tracker.Quantile(-0.5) != 0 || tracker.Quantile(math.NaN()) != 0 || tracker.Quantile(0.95) != 0 {
+		t.Fatal("expected 0 quantile for empty tracker / non-positive / NaN q")
+	}
+
+	r := gin.New()
+	r.Use(ginmw.REDMetrics(tracker))
+	r.GET("/ok", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/err", func(c *gin.Context) { c.Status(http.StatusInternalServerError) })
+	r.GET("/metrics", ginmw.MetricsEndpoint(tracker))
+
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/err", nil))
+
+	snap := tracker.Snapshot()
+	if snap.TotalRequests != 2 || snap.ErrorRequests != 1 || snap.ErrorRate != 0.5 {
+		t.Fatalf("unexpected snapshot totals: %+v", snap)
+	}
+	if snap.StatusCounts[http.StatusOK] != 1 || snap.StatusCounts[http.StatusInternalServerError] != 1 {
+		t.Fatalf("unexpected status counts: %+v", snap.StatusCounts)
+	}
+	if snap.LatencyP50Ms <= 0 || snap.LatencyP95Ms < snap.LatencyP50Ms || snap.LatencyP99Ms < snap.LatencyP95Ms {
+		t.Fatalf("expected non-decreasing positive quantiles: p50=%v p95=%v p99=%v",
+			snap.LatencyP50Ms, snap.LatencyP95Ms, snap.LatencyP99Ms)
+	}
+
+	// Prometheus text exposition includes runtime metrics.
+	wProm := httptest.NewRecorder()
+	r.ServeHTTP(wProm, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	promBody := wProm.Body.String()
+	for _, want := range []string{
+		"# TYPE go_goroutines gauge",
+		"go_goroutines ",
+		"# TYPE go_memstats_alloc_bytes gauge",
+		"go_memstats_alloc_bytes ",
+	} {
+		if !strings.Contains(promBody, want) {
+			t.Fatalf("expected %q in Prometheus output:\n%s", want, promBody)
+		}
+	}
+
+	// JSON exposition includes runtime metrics.
+	wJSON := httptest.NewRecorder()
+	r.ServeHTTP(wJSON, httptest.NewRequest(http.MethodGet, "/metrics?format=json", nil))
+	var jsonResp map[string]any
+	if err := json.Unmarshal(wJSON.Body.Bytes(), &jsonResp); err != nil {
+		t.Fatalf("failed to decode JSON metrics: %v", err)
+	}
+	if _, ok := jsonResp["go_goroutines"]; !ok {
+		t.Fatalf("missing go_goroutines in JSON: %+v", jsonResp)
+	}
+	if _, ok := jsonResp["go_memstats_alloc_bytes"]; !ok {
+		t.Fatalf("missing go_memstats_alloc_bytes in JSON: %+v", jsonResp)
+	}
+}
+
+func ExampleMetricsTracker_Snapshot() {
+	gin.SetMode(gin.TestMode)
+	tracker := ginmw.NewMetricsTracker(
+		ginmw.WithServiceName("orders-api"),
+		ginmw.WithRuntimeMetrics(),
+	)
+	r := gin.New()
+	r.Use(ginmw.REDMetrics(tracker))
+	r.GET("/ping", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ping", nil))
+	snap := tracker.Snapshot()
+	fmt.Printf("service=%s total=%d errors=%d\n", snap.ServiceName, snap.TotalRequests, snap.ErrorRequests)
+	// Output:
+	// service=orders-api total=1 errors=0
 }
