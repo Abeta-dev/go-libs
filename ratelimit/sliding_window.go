@@ -95,17 +95,16 @@ func (l *SlidingWindowLimiter) initDefaults() {
 	}
 }
 
-func (l *SlidingWindowLimiter) getEntry(key string) *swEntry {
+func (l *SlidingWindowLimiter) acquireEntry(key string) (*swEntry, clock.Clock, int, time.Duration) {
 	l.mu.RLock()
-	if l.windows != nil {
-		e, ok := l.windows[key]
-		l.mu.RUnlock()
-		if ok {
-			return e
+	if l.windows != nil && l.maxKeys <= 0 {
+		if e, ok := l.windows[key]; ok {
+			clk, lim, win := l.clock, l.limit, l.window
+			l.mu.RUnlock()
+			return e, clk, lim, win
 		}
-	} else {
-		l.mu.RUnlock()
 	}
+	l.mu.RUnlock()
 
 	if l.preLockHook != nil {
 		l.preLockHook()
@@ -118,7 +117,10 @@ func (l *SlidingWindowLimiter) getEntry(key string) *swEntry {
 	l.maybeGC()
 
 	if e, ok := l.windows[key]; ok {
-		return e
+		if e.elem != nil {
+			l.order.MoveToBack(e.elem)
+		}
+		return e, l.clock, l.limit, l.window
 	}
 
 	if l.maxKeys > 0 && len(l.windows) >= l.maxKeys {
@@ -133,7 +135,30 @@ func (l *SlidingWindowLimiter) getEntry(key string) *swEntry {
 	}
 	e.elem = l.order.PushBack(e)
 	l.windows[key] = e
+	return e, l.clock, l.limit, l.window
+}
+
+func (l *SlidingWindowLimiter) getEntry(key string) *swEntry {
+	e, _, _, _ := l.acquireEntry(key)
 	return e
+}
+
+func (l *SlidingWindowLimiter) lookupEntry(key string) (*swEntry, clock.Clock, int, time.Duration) {
+	l.mu.RLock()
+	if l.windows != nil {
+		e := l.windows[key]
+		clk, lim, win := l.clock, l.limit, l.window
+		l.mu.RUnlock()
+		return e, clk, lim, win
+	}
+	l.mu.RUnlock()
+
+	l.mu.Lock()
+	l.initDefaults()
+	e := l.windows[key]
+	clk, lim, win := l.clock, l.limit, l.window
+	l.mu.Unlock()
+	return e, clk, lim, win
 }
 
 func (l *SlidingWindowLimiter) evictOldest() {
@@ -200,12 +225,10 @@ func (e *swEntry) retryAfter(now time.Time, window time.Duration, limit, n int) 
 
 // Limit returns the configured maximum requests per sliding window.
 func (l *SlidingWindowLimiter) Limit() int {
-	l.mu.RLock()
+	l.mu.Lock()
+	l.initDefaults()
 	lim := l.limit
-	l.mu.RUnlock()
-	if lim <= 0 {
-		return 1
-	}
+	l.mu.Unlock()
 	return lim
 }
 
@@ -231,29 +254,33 @@ func (l *SlidingWindowLimiter) AllowRemaining(key string) (allowed bool, remaini
 }
 
 func (l *SlidingWindowLimiter) allowN(key string, n int) (allowed bool, remaining int, retryAfter time.Duration) {
-	e := l.getEntry(key)
+	e, clk, lim, win := l.acquireEntry(key)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	now := l.clock.Now()
-	est := e.estimatedCount(now, l.window)
-	if int(est)+n > l.limit {
-		return false, max(0, l.limit-int(est)), e.retryAfter(now, l.window, l.limit, n)
+	now := clk.Now()
+	est := e.estimatedCount(now, win)
+	if int(est)+n > lim {
+		return false, max(0, lim-int(est)), e.retryAfter(now, win, lim, n)
 	}
 
 	e.currCount += n
-	rem := max(0, l.limit-int(est+float64(n)))
+	rem := max(0, lim-int(est+float64(n)))
 	return true, rem, 0
 }
 
-// Remaining returns the estimated number of requests remaining in the current sliding window.
+// Remaining returns the estimated number of requests remaining in the current
+// sliding window without creating or evicting state for unknown keys.
 func (l *SlidingWindowLimiter) Remaining(key string) int {
-	e := l.getEntry(key)
+	e, clk, lim, win := l.lookupEntry(key)
+	if e == nil {
+		return lim
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	est := e.estimatedCount(l.clock.Now(), l.window)
-	return max(0, l.limit-int(est))
+	est := e.estimatedCount(clk.Now(), win)
+	return max(0, lim-int(est))
 }
 
 // Reset clears the rate limit state for the specified key.

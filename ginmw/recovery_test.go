@@ -139,4 +139,19 @@ func TestRecovery_ErrAbortHandler_HeaderWritten_And_CustomErrorWriter(t *testing
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, "partial", w.Body.String())
 	})
+
+	t.Run("nil_recovery_logger_falls_back_safely", func(t *testing.T) {
+		r := gin.New()
+		r.Use(ginmw.Recovery(ginmw.WithRecoveryLogger(nil)))
+		r.GET("/nil-logger", func(_ *gin.Context) {
+			panic("nil-logger-boom")
+		})
+
+		w := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/nil-logger", nil))
+		})
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.Contains(t, w.Body.String(), "Internal Server Error")
+	})
 }

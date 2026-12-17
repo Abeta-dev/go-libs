@@ -123,7 +123,7 @@ func Middleware(opts ...Option) func(http.Handler) http.Handler {
 						return
 					}
 					if cfg.errorWriter != nil {
-						cfg.errorWriter(w, r, rec)
+						invokeErrorWriter(cfg.errorWriter, w, r, rec)
 						return
 					}
 
@@ -186,4 +186,11 @@ func invokePanicHook(hook func(r *http.Request, recovered any, stack []byte), r 
 		_ = recover()
 	}()
 	hook(r, rec, stack)
+}
+
+func invokeErrorWriter(writer ErrorWriter, w http.ResponseWriter, r *http.Request, rec any) {
+	defer func() {
+		_ = recover()
+	}()
+	writer(w, r, rec)
 }

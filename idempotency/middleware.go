@@ -5,13 +5,21 @@ package idempotency
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// DefaultHeaderName is the default HTTP header checked for idempotency keys.
-const DefaultHeaderName = "Idempotency-Key"
+const (
+	// DefaultHeaderName is the default HTTP header checked for idempotency keys.
+	DefaultHeaderName = "Idempotency-Key"
+
+	defaultCleanupTimeout = 5 * time.Second
+	maxStorageKeyLen      = 255
+)
 
 // KeyScopeFunc derives an isolation namespace from an HTTP request (for example,
 // tenant ID, authenticated actor, HTTP method, and route) so identical client
@@ -95,7 +103,12 @@ func buildStorageKey(scopeFn KeyScopeFunc, r *http.Request, rawKey string) strin
 		return rawKey
 	}
 	scope := scopeFn(r)
-	return "s:" + strconv.Itoa(len(scope)) + ":" + scope + ":" + rawKey
+	framed := "s:" + strconv.Itoa(len(scope)) + ":" + scope + ":" + rawKey
+	if len(framed) > maxStorageKeyLen {
+		sum := sha256.Sum256([]byte(framed))
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	return framed
 }
 
 type responseRecorder struct {
@@ -198,7 +211,9 @@ func Middleware(store Store, opts ...MiddlewareOption) func(http.Handler) http.H
 
 			defer func() {
 				if p := recover(); p != nil {
-					_ = store.Unlock(ctx, key)
+					cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
+					defer cancel()
+					_ = store.Unlock(cleanupCtx, key)
 					panic(p)
 				}
 			}()
@@ -227,6 +242,9 @@ func handleExistingRecord(w http.ResponseWriter, exists bool, record *Record) bo
 }
 
 func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, key string, rec *responseRecorder) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
+	defer cancel()
+
 	if !rec.overflowed && cfg.StatusCodeMatcher(rec.statusCode) {
 		headers := make(map[string][]string, len(rec.Header()))
 		for k, v := range rec.Header() {
@@ -237,11 +255,13 @@ func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, 
 			Headers:    headers,
 			Body:       rec.body.Bytes(),
 		}
-		_ = store.Save(ctx, key, resp)
+		if err := store.Save(cleanupCtx, key, resp); err != nil {
+			_ = store.Unlock(cleanupCtx, key)
+		}
 		return
 	}
 	// Server error or oversized response: release lock so client can retry
-	_ = store.Unlock(ctx, key)
+	_ = store.Unlock(cleanupCtx, key)
 }
 
 func serveCachedResponse(w http.ResponseWriter, record *Record) {

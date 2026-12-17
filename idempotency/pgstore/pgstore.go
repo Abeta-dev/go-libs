@@ -22,6 +22,8 @@ const (
 	DefaultLockTTL = idempotency.DefaultLockTTL
 	// DefaultResponseTTL is the default retention period for completed idempotent responses.
 	DefaultResponseTTL = idempotency.DefaultResponseTTL
+
+	maxLockRetries = 3
 )
 
 // SchemaDDL defines the canonical PostgreSQL table definition for distributed idempotency.
@@ -172,31 +174,42 @@ func (s *Store) Lock(ctx context.Context, key string) (bool, *idempotency.Record
 		return false, nil, errors.New("pgstore: key cannot be empty")
 	}
 
-	now := s.nowFunc()
-	lockedUntil := now.Add(s.lockTTL)
-	expiresAt := now.Add(s.responseTTL)
+	for range maxLockRetries {
+		now := s.nowFunc()
+		lockedUntil := now.Add(s.lockTTL)
+		expiresAt := now.Add(s.responseTTL)
 
-	tag, err := s.db.Exec(ctx, s.queries.insert, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now)
-	if err != nil {
-		return false, nil, fmt.Errorf("pgstore: lock insert failed: %w", err)
-	}
-	if tag.RowsAffected() == 1 {
-		return false, nil, nil
-	}
-
-	snap, err := s.fetchRow(ctx, key)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return s.Lock(ctx, key)
+		tag, err := s.db.Exec(ctx, s.queries.insert, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now)
+		if err != nil {
+			return false, nil, fmt.Errorf("pgstore: lock insert failed: %w", err)
 		}
-		return false, nil, fmt.Errorf("pgstore: lock read failed: %w", err)
+		if tag.RowsAffected() == 1 {
+			return false, nil, nil
+		}
+
+		snap, err := s.fetchRow(ctx, key)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			return false, nil, fmt.Errorf("pgstore: lock read failed: %w", err)
+		}
+
+		reclaimed, retry, err := s.tryReclaimExpired(ctx, key, snap, now, lockedUntil, expiresAt)
+		if err != nil {
+			return false, nil, err
+		}
+		if reclaimed {
+			return false, nil, nil
+		}
+		if retry {
+			continue
+		}
+
+		return true, decodeRecord(snap), nil
 	}
 
-	if s.tryReclaimExpired(ctx, key, snap, now, lockedUntil, expiresAt) {
-		return false, nil, nil
-	}
-
-	return true, decodeRecord(snap), nil
+	return false, nil, errors.New("pgstore: lock contention retry limit exceeded")
 }
 
 func (s *Store) fetchRow(ctx context.Context, key string) (rowSnapshot, error) {
@@ -212,22 +225,30 @@ func (s *Store) fetchRow(ctx context.Context, key string) (rowSnapshot, error) {
 	return snap, err
 }
 
-func (s *Store) tryReclaimExpired(ctx context.Context, key string, snap rowSnapshot, now, lockedUntil, expiresAt time.Time) bool {
+func (s *Store) tryReclaimExpired(ctx context.Context, key string, snap rowSnapshot, now, lockedUntil, expiresAt time.Time) (reclaimed, retry bool, err error) {
 	if now.After(snap.expiresAt) {
-		tag, err := s.db.Exec(ctx, s.queries.reclaimExpired, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now, snap.expiresAt)
-		if err == nil && tag.RowsAffected() == 1 {
-			return true
+		tag, execErr := s.db.Exec(ctx, s.queries.reclaimExpired, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now, snap.expiresAt)
+		if execErr != nil {
+			return false, false, fmt.Errorf("pgstore: reclaim expired record failed: %w", execErr)
 		}
+		if tag.RowsAffected() == 1 {
+			return true, false, nil
+		}
+		return false, true, nil
 	}
 
 	if idempotency.Status(snap.status) == idempotency.StatusInProgress && now.After(snap.lockedUntil) {
-		tag, err := s.db.Exec(ctx, s.queries.reclaimStaleLease, key, lockedUntil, expiresAt, now, string(idempotency.StatusInProgress), snap.lockedUntil)
-		if err == nil && tag.RowsAffected() == 1 {
-			return true
+		tag, execErr := s.db.Exec(ctx, s.queries.reclaimStaleLease, key, lockedUntil, expiresAt, now, string(idempotency.StatusInProgress), snap.lockedUntil)
+		if execErr != nil {
+			return false, false, fmt.Errorf("pgstore: reclaim stale lease failed: %w", execErr)
 		}
+		if tag.RowsAffected() == 1 {
+			return true, false, nil
+		}
+		return false, true, nil
 	}
 
-	return false
+	return false, false, nil
 }
 
 func decodeRecord(snap rowSnapshot) *idempotency.Record {

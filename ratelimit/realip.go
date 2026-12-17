@@ -103,14 +103,18 @@ func realIPWithConfig(r *http.Request, cfg realIPConfig) string {
 	}
 
 	// Direct connection is trusted: parse X-Forwarded-For right-to-left.
-	if ip := parseXFF(r, cfg.trustedProxies, cfg.strictXFFSuffix); ip != "" {
+	xffValues := r.Header.Values("X-Forwarded-For")
+	if ip := parseXFF(xffValues, cfg.trustedProxies, cfg.strictXFFSuffix); ip != "" {
 		return ip
+	}
+	if cfg.strictXFFSuffix && len(xffValues) > 0 {
+		return remoteIP
 	}
 
 	// Fall back to X-Real-IP if present, permitted, and direct connection is trusted.
 	if !cfg.ignoreXRealIP {
 		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			host := ExtractIP(trimSpace(xri))
+			host := ExtractIP(strings.TrimSpace(xri))
 			if ip := net.ParseIP(host); ip != nil {
 				return ip.String()
 			}
@@ -120,14 +124,11 @@ func realIPWithConfig(r *http.Request, cfg realIPConfig) string {
 	return remoteIP
 }
 
-func parseXFF(r *http.Request, trusted []*net.IPNet, strictSuffix bool) string {
+func parseXFF(xffValues []string, trusted []*net.IPNet, strictSuffix bool) string {
 	var xffParts []string
-	for _, h := range r.Header.Values("X-Forwarded-For") {
-		if strictSuffix && trimSpace(h) == "" {
-			continue
-		}
+	for _, h := range xffValues {
 		for _, part := range strings.Split(h, ",") {
-			trimmed := trimSpace(part)
+			trimmed := strings.TrimSpace(part)
 			if trimmed != "" || strictSuffix {
 				xffParts = append(xffParts, trimmed)
 			}
@@ -242,16 +243,4 @@ func KeyFuncWithRealIPOptions(opts ...RealIPOption) KeyFunc {
 	return func(r *http.Request) string {
 		return realIPWithConfig(r, cfg.realIP)
 	}
-}
-
-// trimSpace is a minimal whitespace trimmer.
-func trimSpace(s string) string {
-	start, end := 0, len(s)
-	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') {
-		start++
-	}
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\r' || s[end-1] == '\n') {
-		end--
-	}
-	return s[start:end]
 }
