@@ -20,7 +20,9 @@ type ImpersonationGuardConfig struct {
 	Extractor func(*http.Request) (impersonation.Session, bool)
 
 	// Policy configures the safety rules enforced for active impersonation
-	// sessions. A zero Policy defaults to impersonation.DefaultPolicy().
+	// sessions. Nil BlockedPathPrefixes or AllowedReadMethods slices inherit
+	// impersonation.DefaultPolicy() defaults (pass an explicit empty slice to
+	// opt out of default blocked prefixes).
 	Policy impersonation.Policy
 
 	// Now returns the current time used for session expiration checks.
@@ -72,8 +74,6 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 			}
 
 			r = r.WithContext(impersonation.WithSession(r.Context(), session))
-			w.Header().Set(impersonation.HeaderActive, "true")
-			w.Header().Set(impersonation.HeaderMode, impersonationModeHeader(session.Mode, policy.AllowFullMode))
 
 			decision := impersonation.EvaluateRequest(
 				r.Method,
@@ -82,6 +82,13 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 				policy,
 				nowFn(),
 			)
+			if errors.Is(decision.Err, impersonation.ErrSessionExpired) {
+				w.Header().Set(impersonation.HeaderActive, "false")
+			} else {
+				w.Header().Set(impersonation.HeaderActive, "true")
+			}
+			w.Header().Set(impersonation.HeaderMode, impersonationModeHeader(session.Mode, policy.AllowFullMode))
+
 			if !decision.Allowed {
 				if cfg.OnBlocked != nil {
 					cfg.OnBlocked(r, session, decision)
@@ -96,13 +103,19 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) Middleware {
 }
 
 func resolveImpersonationPolicy(p impersonation.Policy) impersonation.Policy {
-	if !p.AllowFullMode && len(p.BlockedPathPrefixes) == 0 && len(p.AllowedReadMethods) == 0 {
-		return impersonation.DefaultPolicy()
+	defaults := impersonation.DefaultPolicy()
+	blocked := defaults.BlockedPathPrefixes
+	if p.BlockedPathPrefixes != nil {
+		blocked = slices.Clone(p.BlockedPathPrefixes)
+	}
+	readMethods := defaults.AllowedReadMethods
+	if p.AllowedReadMethods != nil {
+		readMethods = slices.Clone(p.AllowedReadMethods)
 	}
 	return impersonation.Policy{
 		AllowFullMode:       p.AllowFullMode,
-		BlockedPathPrefixes: slices.Clone(p.BlockedPathPrefixes),
-		AllowedReadMethods:  slices.Clone(p.AllowedReadMethods),
+		BlockedPathPrefixes: blocked,
+		AllowedReadMethods:  readMethods,
 	}
 }
 

@@ -128,8 +128,8 @@ func EffectiveMode(mode Mode, allowFullMode bool) (Mode, error) {
 
 // NormalizePath percent-decodes and canonicalizes rawPath, rejecting traversal
 // segments (".."), backslashes, control characters (including null bytes),
-// invalid percent-encodings, and double-encoded path separators with
-// ErrPathTraversal.
+// invalid percent-encodings, and multi-level percent-encoded path separators
+// or traversal sequences with ErrPathTraversal.
 func NormalizePath(rawPath string) (string, error) {
 	if rawPath == "" {
 		return "/", nil
@@ -238,7 +238,8 @@ func hasDotDotSegment(p string) bool {
 
 func hasResidualEncodedTraversal(s string) bool {
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "%2e") ||
+	return strings.Contains(lower, "%25") ||
+		strings.Contains(lower, "%2e") ||
 		strings.Contains(lower, "%2f") ||
 		strings.Contains(lower, "%5c") ||
 		strings.Contains(lower, "%00")

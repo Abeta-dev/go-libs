@@ -119,6 +119,9 @@ func TestImpersonationGuard(t *testing.T) {
 	if recExpired.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on expired session, got %d", recExpired.Code)
 	}
+	if recExpired.Header().Get(impersonation.HeaderActive) != "false" {
+		t.Fatalf("expected X-Impersonation-Active=false on expired session, got %q", recExpired.Header().Get(impersonation.HeaderActive))
+	}
 	if err := json.Unmarshal(recExpired.Body.Bytes(), &errPayload); err != nil {
 		t.Fatalf("invalid JSON payload: %v", err)
 	}
@@ -153,6 +156,24 @@ func TestImpersonationGuard(t *testing.T) {
 	rFull.ServeHTTP(recSensitive, httptest.NewRequest(http.MethodGet, "/auth/password", nil))
 	if recSensitive.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on blocked path in full mode, got %d", recSensitive.Code)
+	}
+
+	// Partial Policy{AllowFullMode: true} with nil slices must still inherit DefaultPolicy blocked paths.
+	rPartialFull := gin.New()
+	rPartialFull.Use(ginmw.ImpersonationGuard(ginmw.ImpersonationGuardConfig{
+		Extractor: func(_ *gin.Context) (impersonation.Session, bool) {
+			s := readSession
+			s.Mode = impersonation.ModeFull
+			return s, true
+		},
+		Policy: impersonation.Policy{AllowFullMode: true},
+		Now:    func() time.Time { return fixedNow },
+	}))
+	rPartialFull.GET("/auth/password", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	recPartialBlocked := httptest.NewRecorder()
+	rPartialFull.ServeHTTP(recPartialBlocked, httptest.NewRequest(http.MethodGet, "/auth/password", nil))
+	if recPartialBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on /auth/password with Policy{AllowFullMode: true}, got %d", recPartialBlocked.Code)
 	}
 
 	// Direct Gin test context to cover RawPath traversal & nil URL branches deterministically.

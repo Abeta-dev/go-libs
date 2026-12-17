@@ -110,6 +110,9 @@ func TestImpersonationGuard(t *testing.T) {
 	if recExpired.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on expired session, got %d (%s)", recExpired.Code, recExpired.Body.String())
 	}
+	if recExpired.Header().Get(impersonation.HeaderActive) != "false" {
+		t.Fatalf("expected X-Impersonation-Active=false on expired session, got %q", recExpired.Header().Get(impersonation.HeaderActive))
+	}
 	if err := json.Unmarshal(recExpired.Body.Bytes(), &errPayload); err != nil {
 		t.Fatalf("invalid JSON payload: %v", err)
 	}
@@ -148,6 +151,22 @@ func TestImpersonationGuard(t *testing.T) {
 	hFull.ServeHTTP(recTraversal, reqRawTraversal)
 	if recTraversal.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on encoded traversal in RawPath, got %d", recTraversal.Code)
+	}
+
+	// Partial Policy{AllowFullMode: true} with nil slices must still inherit DefaultPolicy blocked paths.
+	hPartialFull := httpmw.ImpersonationGuard(httpmw.ImpersonationGuardConfig{
+		Extractor: func(_ *http.Request) (impersonation.Session, bool) {
+			s := activeReadSession
+			s.Mode = impersonation.ModeFull
+			return s, true
+		},
+		Policy: impersonation.Policy{AllowFullMode: true},
+		Now:    func() time.Time { return fixedNow },
+	})(okHandler)
+	recPartialBlocked := httptest.NewRecorder()
+	hPartialFull.ServeHTTP(recPartialBlocked, httptest.NewRequest(http.MethodGet, "/auth/password", nil))
+	if recPartialBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on /auth/password with Policy{AllowFullMode: true}, got %d", recPartialBlocked.Code)
 	}
 
 	// 6. Nil request URL and invalid session mode handled safely.
