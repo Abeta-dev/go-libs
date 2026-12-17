@@ -288,3 +288,152 @@ func TestKeyring_BlindIndexDomainSeparationAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestKeyring_WireCompatibilityOptions(t *testing.T) {
+	t.Parallel()
+
+	master := testMasterKey(42)
+
+	t.Run("custom_encoding_enc_info_mac_derivator_normalizer_passthrough", func(t *testing.T) {
+		hmacDerivator := func(mk []byte) ([]byte, error) {
+			h := hmac.New(sha256.New, mk)
+			h.Write([]byte("custom-blind-index-domain"))
+			return h.Sum(nil), nil
+		}
+
+		kr, err := fieldcrypto.NewKeyring(
+			master,
+			fieldcrypto.WithEncoding(nil),
+			fieldcrypto.WithEncoding(base64.RawStdEncoding),
+			fieldcrypto.WithEncInfo("  "),
+			fieldcrypto.WithEncInfo("custom-aead-v2"),
+			fieldcrypto.WithMACInfo("  "),
+			fieldcrypto.WithMACInfo("unused-because-derivator-wins"),
+			fieldcrypto.WithBlindIndexDerivator(nil),
+			fieldcrypto.WithBlindIndexDerivator(hmacDerivator),
+			fieldcrypto.WithBlindIndexNormalizer(func(s string) string {
+				return strings.ToLower(strings.TrimSpace(s))
+			}),
+			fieldcrypto.WithEmptyPassthrough(true),
+		)
+		if err != nil {
+			t.Fatalf("NewKeyring failed: %v", err)
+		}
+
+		// Empty passthrough on Encrypt, Decrypt, EncryptWithAAD, DecryptWithAAD, BlindIndex, VerifyBlindIndex
+		if ct, err := kr.Encrypt(""); err != nil || ct != "" {
+			t.Fatalf("Encrypt(\"\") with passthrough = (%q, %v), want (\"\", nil)", ct, err)
+		}
+		if pt, err := kr.Decrypt(""); err != nil || pt != "" {
+			t.Fatalf("Decrypt(\"\") with passthrough = (%q, %v), want (\"\", nil)", pt, err)
+		}
+		if kr.IsEncrypted("") {
+			t.Fatal("IsEncrypted(\"\") must be false")
+		}
+		if bi := kr.BlindIndex("   "); bi != "" {
+			t.Fatalf("BlindIndex(\"   \") with normalizer+passthrough = %q, want \"\"", bi)
+		}
+		if kr.VerifyBlindIndex("", "") || kr.VerifyBlindIndex("   ", "") {
+			t.Fatal("VerifyBlindIndex must return false for empty digests")
+		}
+
+		// Unpadded RawStdEncoding round-trip (must contain no '=' padding)
+		ct, err := kr.Encrypt("alice@example.com")
+		if err != nil {
+			t.Fatalf("Encrypt failed: %v", err)
+		}
+		if strings.Contains(ct, "=") {
+			t.Fatalf("RawStdEncoding ciphertext must not contain padding: %q", ct)
+		}
+		if !kr.IsEncrypted(ct) {
+			t.Fatalf("IsEncrypted(%q) = false, want true", ct)
+		}
+		pt, err := kr.Decrypt(ct)
+		if err != nil || pt != "alice@example.com" {
+			t.Fatalf("Decrypt = (%q, %v), want (alice@example.com, nil)", pt, err)
+		}
+
+		// Normalizer makes whitespace/case variants produce identical blind index
+		idx1 := kr.BlindIndex("  Alice@Example.COM ")
+		idx2 := kr.BlindIndex("alice@example.com")
+		if idx1 == "" || idx1 != idx2 {
+			t.Fatalf("normalized blind indexes mismatch: %q vs %q", idx1, idx2)
+		}
+		if !kr.VerifyBlindIndex("ALICE@EXAMPLE.COM", idx2) {
+			t.Fatal("VerifyBlindIndex failed for normalized variant")
+		}
+
+		// Verify derivator produced exact expected HMAC vector
+		expectedMACKey, _ := hmacDerivator(master)
+		h := hmac.New(sha256.New, expectedMACKey)
+		h.Write([]byte("alice@example.com"))
+		if idx2 != hex.EncodeToString(h.Sum(nil)) {
+			t.Fatalf("BlindIndex vector mismatch: got %q", idx2)
+		}
+	})
+
+	t.Run("custom_mac_info_and_explicit_mac_key_and_raw_url_encoding", func(t *testing.T) {
+		explicitMAC := testMasterKey(99)
+		origMAC := append([]byte(nil), explicitMAC...)
+
+		krMAC, err := fieldcrypto.NewKeyring(
+			master,
+			fieldcrypto.WithEncoding(base64.RawURLEncoding),
+			fieldcrypto.WithMACKey(explicitMAC),
+		)
+		if err != nil {
+			t.Fatalf("NewKeyring(WithMACKey): %v", err)
+		}
+		// Mutate caller slice to verify defensive copy
+		for i := range explicitMAC {
+			explicitMAC[i] = 0
+		}
+
+		h := hmac.New(sha256.New, origMAC)
+		h.Write([]byte("token-value"))
+		wantIdx := hex.EncodeToString(h.Sum(nil))
+		if got := krMAC.BlindIndex("token-value"); got != wantIdx {
+			t.Fatalf("WithMACKey BlindIndex = %q, want %q", got, wantIdx)
+		}
+
+		ct, err := krMAC.Encrypt("url-safe-payload-123456")
+		if err != nil {
+			t.Fatalf("Encrypt RawURL: %v", err)
+		}
+		if strings.ContainsAny(ct, "+/=") {
+			t.Fatalf("RawURLEncoding ciphertext must not contain +/= : %q", ct)
+		}
+		if pt, err := krMAC.Decrypt(ct); err != nil || pt != "url-safe-payload-123456" {
+			t.Fatalf("Decrypt RawURL = (%q, %v)", pt, err)
+		}
+
+		// WithMACInfo derives under explicit HKDF info label
+		krMACInfo, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithMACInfo("custom-mac-label"))
+		if err != nil {
+			t.Fatalf("NewKeyring(WithMACInfo): %v", err)
+		}
+		krDefault, err := fieldcrypto.NewKeyring(master)
+		if err != nil {
+			t.Fatalf("NewKeyring(default): %v", err)
+		}
+		if krMACInfo.BlindIndex("x") == krDefault.BlindIndex("x") {
+			t.Fatal("WithMACInfo must produce distinct MAC subkey from default")
+		}
+	})
+
+	t.Run("invalid_mac_key_and_derivator_errors", func(t *testing.T) {
+		if _, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithMACKey([]byte("too-short"))); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
+			t.Fatalf("expected ErrInvalidKey for short WithMACKey, got %v", err)
+		}
+		if _, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithBlindIndexDerivator(func([]byte) ([]byte, error) {
+			return nil, errors.New("kdf failed")
+		})); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
+			t.Fatalf("expected ErrInvalidKey for failing derivator, got %v", err)
+		}
+		if _, err := fieldcrypto.NewKeyring(master, fieldcrypto.WithBlindIndexDerivator(func([]byte) ([]byte, error) {
+			return []byte("short"), nil
+		})); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
+			t.Fatalf("expected ErrInvalidKey for short derived key, got %v", err)
+		}
+	})
+}

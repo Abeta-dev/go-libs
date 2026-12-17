@@ -1,9 +1,9 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HKDF AES-256-GCM field encryption (fieldcrypto) and multi-KID AEAD FieldCipher + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.12.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.13.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, telemetry, logger — 100.0% statement coverage).
 ---
 
-# `go-libs-data-security` Subskill (`@v0.12.0` · `100.0%` coverage)
+# `go-libs-data-security` Subskill (`@v0.13.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/db`
@@ -46,7 +46,7 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 ## 3. Field-Level AES-256-GCM Encryption, HKDF, HMAC & Password Hashing (`cryptoutil`, `fieldcrypto`)
 
 - **Multi-KID rotation (`cryptoutil.FieldCipher`)**: Encrypt sensitive database fields fail-closed under explicit KMS/Vault key IDs using `cryptoutil.DeriveKeyHKDF(ikm, salt, info)`, `cryptoutil.NewKeyring(primaryKID, keys)`, and `cryptoutil.NewFieldCipher(kr)` (`Seal(plaintext, aad)` -> `"v1:<kid>:<base64>"` with envelope-header AAD binding and strict canonical base64, `Open(sealed, aad)`, `NeedsRotation(sealed)`).
-- **Zero-dep single-master-key + blind index (`fieldcrypto.Keyring`)**: Encrypt persisted database fields with zero external dependencies and HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, and `IsEncrypted`.
+- **Zero-dep single-master-key + blind index (`fieldcrypto.Keyring`)**: Encrypt persisted database fields with zero external dependencies and HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, and `IsEncrypted`. For zero-re-encryption migration from existing encrypted databases, customize encoding, KDF labels/keys, blind-index normalization, and empty-string handling via `WithEncoding`, `WithEncInfo`, `WithMACInfo`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, and `WithEmptyPassthrough`.
 - Compare secrets and verify HMAC-SHA256 hex signatures in constant time with `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, and `cryptoutil.VerifyHMACSHA256Hex`.
 - Use `cryptoutil.HashPassword(plain)` (bcrypt cost 12) and `cryptoutil.ComparePassword(hash, plain)` / `cryptoutil.IsCorrectPassword(hash, plain)`.
 - Generate cryptographically secure temporary passwords using `cryptoutil.GenerateTempPassword(length)`.

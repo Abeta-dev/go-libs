@@ -8,7 +8,7 @@ Unified standard-library `net/http` middleware suite providing full parity with 
 - **Security & Loopback**: `SecurityHeaders`, `LoopbackGuard`, `CORS`, `CORSWithConfig`, `LimitBody`, `LimitBodyDefault`, `LimitBodyAuth`
 - **Performance & Caching**: `Compress`, `PrecompressedFileServer`, `PrecompressedFS`, `ETag`
 - **Streaming**: `SSE`
-- **Observability & Resilience**: `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RateLimit`, `GlobalRateLimit`, `AuthRateLimit`
+- **Observability & Resilience**: `RequestID`, `Logger`, `Recovery` (`WithRecoveryLogger`, `WithRecoveryErrorWriter`, `http.ErrAbortHandler` compliant & header-written guarded), `REDMetrics`, `MetricsEndpoint`, `RateLimit`, `GlobalRateLimit`, `AuthRateLimit`
 - **Multi-Tenancy, Feature Gating, Impersonation & Authorization**: `RequireTenant`, `WithTenantContext`, `TenantIDFromContext`, `RequireFeature`, `FeatureGateConfig`, `ImpersonationGuard`, `ImpersonationGuardConfig`, `RequirePermission`, `RequireAnyPermission`
 
 ## Usage

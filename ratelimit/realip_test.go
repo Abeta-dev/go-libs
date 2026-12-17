@@ -346,3 +346,69 @@ func TestParseTrustedProxies_Comprehensive(t *testing.T) {
 		}
 	}
 }
+
+func TestRealIPWithOptions_StrictXFFAndIgnoreXRealIP(t *testing.T) {
+	t.Run("ignore_x_real_ip_prevents_spoofed_fallback", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "10.0.0.1:443"
+		req.Header.Set("X-Real-IP", "198.51.100.99")
+
+		// Default RealIP accepts X-Real-IP from trusted proxy
+		if got := RealIPWithOptions(req, nil, WithTrustedProxies("10.0.0.0/8")); got != "198.51.100.99" {
+			t.Fatalf("expected X-Real-IP without opt-out, got %q", got)
+		}
+
+		// WithIgnoreXRealIP ignores X-Real-IP and falls back to RemoteAddr
+		if got := RealIPWithOptions(req, WithTrustedProxies("10.0.0.0/8"), WithIgnoreXRealIP()); got != "10.0.0.1" {
+			t.Fatalf("expected RemoteAddr 10.0.0.1 with WithIgnoreXRealIP, got %q", got)
+		}
+	})
+
+	t.Run("strict_xff_suffix_stops_fail_closed_at_malformed_hop", func(t *testing.T) {
+		opts := []RealIPOption{
+			WithTrustedProxies("10.0.0.0/8", "172.16.0.0/12"),
+			WithStrictXFFSuffix(),
+			WithIgnoreXRealIP(),
+		}
+
+		// Attacker injects spoofed IP to the left of malformed entry behind trusted edge
+		req1 := httptest.NewRequest(http.MethodGet, "/", nil)
+		req1.RemoteAddr = "10.0.0.1:443"
+		req1.Header.Set("X-Forwarded-For", "203.0.113.195, not-an-ip, 172.16.10.5")
+		if got := RealIPWithOptions(req1, opts...); got != "172.16.10.5" {
+			t.Fatalf("strict XFF must stop at malformed hop, got %q want 172.16.10.5", got)
+		}
+
+		// Malformed rightmost hop yields RemoteAddr (fail closed)
+		req2 := httptest.NewRequest(http.MethodGet, "/", nil)
+		req2.RemoteAddr = "10.0.0.1:443"
+		req2.Header.Set("X-Forwarded-For", "203.0.113.195, garbage")
+		req2.Header.Set("X-Real-IP", "1.2.3.4")
+		if got := RealIPWithOptions(req2, opts...); got != "10.0.0.1" {
+			t.Fatalf("strict XFF + IgnoreXRealIP must return RemoteAddr, got %q", got)
+		}
+
+		// Empty comma-separated element between entries stops fail-closed
+		req3 := httptest.NewRequest(http.MethodGet, "/", nil)
+		req3.RemoteAddr = "10.0.0.1:443"
+		req3.Header.Set("X-Forwarded-For", "203.0.113.195, , 172.16.10.5")
+		if got := RealIPWithOptions(req3, opts...); got != "172.16.10.5" {
+			t.Fatalf("strict XFF must stop at empty hop, got %q want 172.16.10.5", got)
+		}
+
+		// Blank X-Forwarded-For header value is skipped cleanly
+		req4 := httptest.NewRequest(http.MethodGet, "/", nil)
+		req4.RemoteAddr = "10.0.0.1:443"
+		req4.Header.Add("X-Forwarded-For", "   ")
+		req4.Header.Add("X-Forwarded-For", "203.0.113.55, 172.16.10.5")
+		if got := RealIPWithOptions(req4, opts...); got != "203.0.113.55" {
+			t.Fatalf("strict XFF valid chain = %q, want 203.0.113.55", got)
+		}
+
+		// KeyFuncWithRealIPOptions pre-compiles options
+		kf := KeyFuncWithRealIPOptions(nil, WithTrustedProxies("10.0.0.0/8", "172.16.0.0/12"), WithStrictXFFSuffix(), WithIgnoreXRealIP())
+		if got := kf(req1); got != "172.16.10.5" {
+			t.Fatalf("KeyFuncWithRealIPOptions = %q, want 172.16.10.5", got)
+		}
+	})
+}

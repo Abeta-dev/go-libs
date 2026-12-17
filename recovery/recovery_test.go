@@ -181,3 +181,92 @@ func TestMiddleware_WithPanicHookAndDisableDefaultLog(t *testing.T) {
 	})).ServeHTTP(recBadHook, httptest.NewRequest(http.MethodGet, "/bad-hook", nil))
 	assert.Equal(t, http.StatusInternalServerError, recBadHook.Code)
 }
+
+func TestMiddleware_ErrAbortHandler_HeaderWritten_And_ErrorWriter(t *testing.T) {
+	t.Run("repanics_http_ErrAbortHandler_without_logging_or_writing", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		customLog := slog.New(slog.NewJSONHandler(&logBuf, nil))
+		hookCalled := false
+		writerCalled := false
+
+		mw := recovery.Middleware(
+			recovery.WithLogger(customLog),
+			recovery.WithPanicHook(func(_ *http.Request, _ any, _ []byte) { hookCalled = true }),
+			recovery.WithErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) { writerCalled = true }),
+		)
+
+		rec := httptest.NewRecorder()
+		defer func() {
+			p := recover()
+			assert.Equal(t, http.ErrAbortHandler, p)
+			assert.False(t, hookCalled)
+			assert.False(t, writerCalled)
+			assert.Empty(t, logBuf.String())
+			assert.Empty(t, rec.Body.String())
+		}()
+
+		mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+			panic(http.ErrAbortHandler)
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/abort", nil))
+	})
+
+	t.Run("custom_error_writer_invoked_before_headers_written", func(t *testing.T) {
+		mw := recovery.Middleware(
+			recovery.WithDisableDefaultLog(),
+			recovery.WithErrorWriter(nil),
+			recovery.WithErrorWriter(func(w http.ResponseWriter, _ *http.Request, rec any) {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("custom:" + rec.(string)))
+			}),
+		)
+
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+			panic("boom")
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/custom", nil))
+
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+		assert.Equal(t, "custom:boom", rec.Body.String())
+	})
+
+	t.Run("skips_500_write_when_headers_already_written_and_preserves_unwrap_flush", func(t *testing.T) {
+		writerCalled := false
+		mw := recovery.Middleware(
+			recovery.WithDisableDefaultLog(),
+			recovery.WithErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+				writerCalled = true
+			}),
+		)
+
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+			require.True(t, ok)
+			assert.Equal(t, rec, u.Unwrap())
+			w.WriteHeader(http.StatusOK)
+			w.WriteHeader(http.StatusAccepted) // duplicate ignored
+			_, _ = w.Write([]byte("stream-chunk"))
+			rc := http.NewResponseController(w)
+			require.NoError(t, rc.Flush())
+			panic("mid-stream crash")
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+
+		assert.False(t, writerCalled, "must not write error envelope after headers committed")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "stream-chunk", rec.Body.String())
+	})
+
+	t.Run("implicit_write_marks_header_written", func(t *testing.T) {
+		mw := recovery.Middleware(recovery.WithDisableDefaultLog())
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("partial"))
+			panic("after-write")
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partial", nil))
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "partial", rec.Body.String())
+	})
+}

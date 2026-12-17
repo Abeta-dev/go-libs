@@ -53,11 +53,19 @@ var (
 )
 
 type config struct {
-	info          string
-	versionPrefix string
-	legacyKey     []byte
-	legacyKeySet  bool
-	randReader    io.Reader
+	info                string
+	encInfo             string
+	macInfo             string
+	versionPrefix       string
+	encoding            *base64.Encoding
+	legacyKey           []byte
+	legacyKeySet        bool
+	macKey              []byte
+	macKeySet           bool
+	blindIndexDerivator func(masterKey []byte) ([]byte, error)
+	normalizer          func(string) string
+	emptyPassthrough    bool
+	randReader          io.Reader
 }
 
 // Option configures a Keyring constructed by NewKeyring.
@@ -75,13 +83,93 @@ func WithLegacyKey(key []byte) Option {
 }
 
 // WithInfo sets the HKDF-SHA256 domain separation context string.
-// Encryption subkeys derive under "<info>:enc" and blind-index MAC subkeys
-// derive under "<info>:mac". Empty or whitespace-only values are ignored.
+// Encryption subkeys derive under "<info>:enc" (unless overridden via WithEncInfo)
+// and blind-index MAC subkeys derive under "<info>:mac" (unless overridden via
+// WithMACInfo, WithMACKey, or WithBlindIndexDerivator). Empty or whitespace-only
+// values are ignored.
 func WithInfo(info string) Option {
 	return func(c *config) {
 		if trimmed := strings.TrimSpace(info); trimmed != "" {
 			c.info = trimmed
 		}
+	}
+}
+
+// WithEncInfo sets an explicit HKDF-SHA256 info label for deriving the AES-256-GCM
+// encryption subkey, overriding the default "<info>:enc" label. Empty or
+// whitespace-only values are ignored.
+func WithEncInfo(info string) Option {
+	return func(c *config) {
+		if trimmed := strings.TrimSpace(info); trimmed != "" {
+			c.encInfo = trimmed
+		}
+	}
+}
+
+// WithMACInfo sets an explicit HKDF-SHA256 info label for deriving the blind-index
+// HMAC-SHA256 subkey, overriding the default "<info>:mac" label. Empty or
+// whitespace-only values are ignored.
+func WithMACInfo(info string) Option {
+	return func(c *config) {
+		if trimmed := strings.TrimSpace(info); trimmed != "" {
+			c.macInfo = trimmed
+		}
+	}
+}
+
+// WithMACKey configures an explicit blind-index HMAC-SHA256 key directly instead
+// of deriving it from masterKey via HKDF-SHA256. key must be at least
+// MinKeyLength (32) bytes and is defensively copied.
+func WithMACKey(key []byte) Option {
+	copied := append([]byte(nil), key...)
+	return func(c *config) {
+		c.macKey = copied
+		c.macKeySet = true
+		c.blindIndexDerivator = nil
+	}
+}
+
+// WithBlindIndexDerivator sets a custom key-derivation strategy for computing
+// the blind-index HMAC-SHA256 key from masterKey. The returned key must be at
+// least MinKeyLength (32) bytes. Nil functions are ignored.
+func WithBlindIndexDerivator(fn func(masterKey []byte) ([]byte, error)) Option {
+	return func(c *config) {
+		if fn != nil {
+			c.blindIndexDerivator = fn
+			c.macKeySet = false
+			c.macKey = nil
+		}
+	}
+}
+
+// WithBlindIndexNormalizer sets an optional canonicalization strategy applied to
+// input values before computing or verifying blind-index digests (for example,
+// trimming whitespace and lowercasing email addresses).
+func WithBlindIndexNormalizer(fn func(string) string) Option {
+	return func(c *config) {
+		c.normalizer = fn
+	}
+}
+
+// WithEncoding overrides the base64 encoding used for Encrypt, Decrypt, and
+// IsEncrypted (defaults to base64.StdEncoding). Supports base64.RawStdEncoding,
+// base64.RawURLEncoding, and custom encodings; strict decoding is always enforced.
+// Nil values are ignored.
+func WithEncoding(enc *base64.Encoding) Option {
+	return func(c *config) {
+		if enc != nil {
+			c.encoding = enc
+		}
+	}
+}
+
+// WithEmptyPassthrough controls whether empty strings pass through Encrypt,
+// Decrypt, and BlindIndex unchanged instead of encrypting empty ciphertexts or
+// returning ErrInvalidCiphertext. When enabled, VerifyBlindIndex returns false
+// for empty digests. Defaults to false.
+func WithEmptyPassthrough(enabled bool) Option {
+	return func(c *config) {
+		c.emptyPassthrough = enabled
 	}
 }
 
@@ -97,16 +185,19 @@ func WithVersionPrefix(prefix string) Option {
 // authenticated decryption with optional legacy fallback, and cryptographically
 // domain-separated HMAC-SHA256 blind indexing.
 type Keyring struct {
-	encAEAD    cipher.AEAD
-	macKey     []byte
-	legacyAEAD cipher.AEAD
-	prefix     string
-	randReader io.Reader
+	encAEAD          cipher.AEAD
+	macKey           []byte
+	legacyAEAD       cipher.AEAD
+	prefix           string
+	encoding         *base64.Encoding
+	normalizer       func(string) string
+	emptyPassthrough bool
+	randReader       io.Reader
 }
 
 // NewKeyring derives isolated AES-256-GCM encryption and HMAC-SHA256 blind-index
-// subkeys from masterKey using HKDF-SHA256. masterKey must be at least
-// MinKeyLength (32) bytes. Error messages never include raw key material.
+// subkeys from masterKey using HKDF-SHA256 (or configured options). masterKey must
+// be at least MinKeyLength (32) bytes. Error messages never include raw key material.
 func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
 	if len(masterKey) < MinKeyLength {
 		return nil, ErrInvalidKey
@@ -115,6 +206,7 @@ func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
 	cfg := config{
 		info:          DefaultInfo,
 		versionPrefix: DefaultVersionPrefix,
+		encoding:      base64.StdEncoding,
 		randReader:    defaultRandReader,
 	}
 	for _, opt := range opts {
@@ -127,39 +219,95 @@ func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
 		return nil, ErrInvalidPrefix
 	}
 
-	encKey, err := deriveSubkey(masterKey, cfg.info+":enc")
+	encAEAD, err := resolveEncAEAD(masterKey, &cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	macKey, err := resolveMACKey(masterKey, &cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	legacyAEAD, err := resolveLegacyAEAD(&cfg)
+	if err != nil {
+		clear(macKey)
+		return nil, err
+	}
+
+	return &Keyring{
+		encAEAD:          encAEAD,
+		macKey:           macKey,
+		legacyAEAD:       legacyAEAD,
+		prefix:           cfg.versionPrefix,
+		encoding:         cfg.encoding,
+		normalizer:       cfg.normalizer,
+		emptyPassthrough: cfg.emptyPassthrough,
+		randReader:       cfg.randReader,
+	}, nil
+}
+
+func resolveEncAEAD(masterKey []byte, cfg *config) (cipher.AEAD, error) {
+	encInfo := cfg.encInfo
+	if encInfo == "" {
+		encInfo = cfg.info + ":enc"
+	}
+	encKey, err := deriveSubkey(masterKey, encInfo)
 	if err != nil {
 		return nil, ErrInvalidKey
 	}
 	defer clear(encKey)
-	macKey, err := deriveSubkey(masterKey, cfg.info+":mac")
-	if err != nil {
-		return nil, ErrInvalidKey
-	}
 
 	encAEAD, err := newAESGCM(encKey)
 	if err != nil {
 		return nil, ErrInvalidKey
 	}
+	return encAEAD, nil
+}
 
-	var legacyAEAD cipher.AEAD
-	if cfg.legacyKeySet {
-		if !isValidAESKeySize(len(cfg.legacyKey)) {
+func resolveMACKey(masterKey []byte, cfg *config) ([]byte, error) {
+	switch {
+	case cfg.macKeySet:
+		if len(cfg.macKey) < MinKeyLength {
 			return nil, ErrInvalidKey
 		}
-		legacyAEAD, err = newAESGCM(cfg.legacyKey)
+		return append([]byte(nil), cfg.macKey...), nil
+	case cfg.blindIndexDerivator != nil:
+		masterCopy := append([]byte(nil), masterKey...)
+		derived, err := cfg.blindIndexDerivator(masterCopy)
+		clear(masterCopy)
+		if err != nil || len(derived) < MinKeyLength {
+			clear(derived)
+			return nil, ErrInvalidKey
+		}
+		out := append([]byte(nil), derived...)
+		clear(derived)
+		return out, nil
+	default:
+		macInfo := cfg.macInfo
+		if macInfo == "" {
+			macInfo = cfg.info + ":mac"
+		}
+		macKey, err := deriveSubkey(masterKey, macInfo)
 		if err != nil {
 			return nil, ErrInvalidKey
 		}
+		return macKey, nil
 	}
+}
 
-	return &Keyring{
-		encAEAD:    encAEAD,
-		macKey:     macKey,
-		legacyAEAD: legacyAEAD,
-		prefix:     cfg.versionPrefix,
-		randReader: cfg.randReader,
-	}, nil
+func resolveLegacyAEAD(cfg *config) (cipher.AEAD, error) {
+	if !cfg.legacyKeySet {
+		return nil, nil
+	}
+	if !isValidAESKeySize(len(cfg.legacyKey)) {
+		return nil, ErrInvalidKey
+	}
+	legacyAEAD, err := newAESGCM(cfg.legacyKey)
+	if err != nil {
+		return nil, ErrInvalidKey
+	}
+	return legacyAEAD, nil
 }
 
 func isValidAESKeySize(n int) bool {
@@ -176,13 +324,16 @@ func (k *Keyring) Encrypt(plaintext string) (string, error) {
 // additional authenticated data (AAD) and returns a version-prefixed base64
 // ciphertext.
 func (k *Keyring) EncryptWithAAD(plaintext string, aad []byte) (string, error) {
+	if k.emptyPassthrough && plaintext == "" {
+		return "", nil
+	}
 	nonceSize := k.encAEAD.NonceSize()
 	nonce := make([]byte, nonceSize, nonceSize+len(plaintext)+k.encAEAD.Overhead())
 	if _, err := io.ReadFull(k.randReader, nonce); err != nil {
 		return "", err
 	}
 	sealed := k.encAEAD.Seal(nonce, nonce, []byte(plaintext), aad)
-	return k.prefix + base64.StdEncoding.EncodeToString(sealed), nil
+	return k.prefix + k.encoding.EncodeToString(sealed), nil
 }
 
 // Decrypt decrypts a versioned ciphertext (or an unversioned legacy ciphertext
@@ -194,27 +345,43 @@ func (k *Keyring) Decrypt(ciphertext string) (string, error) {
 // DecryptWithAAD decrypts a versioned ciphertext (or an unversioned legacy
 // ciphertext when WithLegacyKey is configured) verifying the provided AAD.
 func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) {
+	if k.emptyPassthrough && ciphertext == "" {
+		return "", nil
+	}
 	if encoded, hasPrefix := strings.CutPrefix(ciphertext, k.prefix); hasPrefix {
-		return openBase64GCM(k.encAEAD, encoded, aad)
+		return openBase64GCM(k.encAEAD, k.encoding, encoded, aad)
 	}
 	if k.legacyAEAD == nil {
 		return "", ErrInvalidCiphertext
 	}
-	return openBase64GCM(k.legacyAEAD, ciphertext, aad)
+	return openBase64GCM(k.legacyAEAD, k.encoding, ciphertext, aad)
 }
 
 // BlindIndex returns a deterministic lowercase hex-encoded HMAC-SHA256 digest
-// of value computed with the keyring's HKDF-separated MAC subkey.
+// of value (canonicalized via WithBlindIndexNormalizer if configured) computed
+// with the keyring's MAC subkey. When WithEmptyPassthrough(true) is enabled,
+// an empty post-normalized value returns "".
 func (k *Keyring) BlindIndex(value string) string {
+	if k.normalizer != nil {
+		value = k.normalizer(value)
+	}
+	if k.emptyPassthrough && value == "" {
+		return ""
+	}
 	mac := hmac.New(sha256.New, k.macKey)
 	mac.Write([]byte(value))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // VerifyBlindIndex reports in constant time whether expected matches the
-// keyring's lowercase hex-encoded BlindIndex digest for value.
+// keyring's lowercase hex-encoded BlindIndex digest for value. Returns false
+// when the computed digest is empty (such as under WithEmptyPassthrough(true)).
 func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
-	return hmac.Equal([]byte(k.BlindIndex(value)), []byte(expected))
+	digest := k.BlindIndex(value)
+	if digest == "" {
+		return false
+	}
+	return hmac.Equal([]byte(digest), []byte(expected))
 }
 
 // IsEncrypted reports whether value carries the keyring's current version
@@ -224,22 +391,22 @@ func (k *Keyring) IsEncrypted(value string) bool {
 	if !hasPrefix || encoded == "" {
 		return false
 	}
-	raw, err := decodeStrictBase64(encoded)
+	raw, err := decodeStrictBase64(k.encoding, encoded)
 	if err != nil {
 		return false
 	}
 	return len(raw) >= k.encAEAD.NonceSize()+k.encAEAD.Overhead()
 }
 
-func decodeStrictBase64(encoded string) ([]byte, error) {
+func decodeStrictBase64(enc *base64.Encoding, encoded string) ([]byte, error) {
 	if strings.ContainsAny(encoded, "\r\n") {
 		return nil, ErrInvalidCiphertext
 	}
-	return base64.StdEncoding.Strict().DecodeString(encoded)
+	return enc.Strict().DecodeString(encoded)
 }
 
-func openBase64GCM(aead cipher.AEAD, encoded string, aad []byte) (string, error) {
-	raw, err := decodeStrictBase64(encoded)
+func openBase64GCM(aead cipher.AEAD, enc *base64.Encoding, encoded string, aad []byte) (string, error) {
+	raw, err := decodeStrictBase64(enc, encoded)
 	if err != nil {
 		return "", ErrInvalidCiphertext
 	}

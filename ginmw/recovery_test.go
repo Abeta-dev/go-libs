@@ -91,3 +91,52 @@ func TestRecovery_PanicString_UnmatchedRoute(t *testing.T) {
 	assert.Equal(t, "panic: panic with string payload", span.errors[0].Error())
 	assert.Equal(t, "unmatched", span.attrs["http.route"].AsString())
 }
+
+func TestRecovery_ErrAbortHandler_HeaderWritten_And_CustomErrorWriter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("repanics_http_ErrAbortHandler", func(t *testing.T) {
+		r := gin.New()
+		r.Use(ginmw.Recovery())
+		r.GET("/abort", func(_ *gin.Context) {
+			panic(http.ErrAbortHandler)
+		})
+
+		defer func() {
+			assert.Equal(t, http.ErrAbortHandler, recover())
+		}()
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/abort", nil))
+	})
+
+	t.Run("custom_error_writer", func(t *testing.T) {
+		r := gin.New()
+		r.Use(ginmw.Recovery(
+			ginmw.WithRecoveryErrorWriter(nil),
+			ginmw.WithRecoveryErrorWriter(func(c *gin.Context, rec any) {
+				c.String(http.StatusInternalServerError, "custom:%v", rec)
+			}),
+		))
+		r.GET("/custom", func(_ *gin.Context) {
+			panic("gin-boom")
+		})
+
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/custom", nil))
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.Equal(t, "custom:gin-boom", w.Body.String())
+	})
+
+	t.Run("mid_stream_panic_skips_duplicate_500", func(t *testing.T) {
+		r := gin.New()
+		r.Use(ginmw.Recovery())
+		r.GET("/stream", func(c *gin.Context) {
+			c.String(http.StatusOK, "partial")
+			panic("after-write")
+		})
+
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/stream", nil))
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "partial", w.Body.String())
+	})
+}

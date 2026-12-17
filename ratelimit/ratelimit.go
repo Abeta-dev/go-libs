@@ -20,7 +20,6 @@ package ratelimit
 import (
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/abeta-dev/go-libs/clock"
@@ -29,19 +28,28 @@ import (
 
 // ── Metrics & Options ─────────────────────────────────────────────────────────
 
-// Metrics holds optional metrics collectors for rate limiter observability.
+// Metrics holds optional metrics collectors and lifecycle observer callbacks
+// for rate limiter observability.
 type Metrics struct {
 	Allowed metrics.Counter
 	Blocked metrics.Counter
+	// OnAllow is an optional callback invoked whenever a request is permitted.
+	OnAllow func(r *http.Request, key string, remaining int)
+	// OnLimit is an optional callback invoked whenever a request is rate-limited.
+	OnLimit func(r *http.Request, key string, retryAfter time.Duration)
 }
 
 type options struct {
 	metrics        Metrics
-	trustedProxies []*net.IPNet
+	realIP         realIPConfig
 	clock          clock.Clock
+	keyFunc        KeyFunc
+	onLimitHandler OnLimitHandler
+	limitHeaders   bool
+	maxKeys        int
 }
 
-// Option configures rate limiting middleware.
+// Option configures rate limiting middleware, limiters, and real-IP extraction.
 type Option func(*options)
 
 // WithClock sets an abstract time source for the rate limiter.
@@ -54,7 +62,7 @@ func WithClock(c clock.Clock) Option {
 	}
 }
 
-// WithMetrics attaches metrics instrumentation to the rate limiter.
+// WithMetrics attaches metrics instrumentation and optional observer hooks to the rate limiter.
 func WithMetrics(m Metrics) Option {
 	return func(o *options) {
 		o.metrics = m
@@ -65,20 +73,59 @@ func WithMetrics(m Metrics) Option {
 func WithTrustedProxies(cidrs ...string) Option {
 	proxies := ParseTrustedProxies(cidrs...)
 	return func(o *options) {
-		o.trustedProxies = append(o.trustedProxies, proxies...)
+		o.realIP.trustedProxies = append(o.realIP.trustedProxies, proxies...)
 	}
 }
 
 // WithTrustedIPNets configures trusted reverse proxy *net.IPNet ranges directly.
 func WithTrustedIPNets(nets ...*net.IPNet) Option {
 	return func(o *options) {
-		o.trustedProxies = append(o.trustedProxies, nets...)
+		o.realIP.trustedProxies = append(o.realIP.trustedProxies, nets...)
 	}
 }
 
 // WithDefaultTrustedProxies configures standard private and loopback networks as trusted proxies.
 func WithDefaultTrustedProxies() Option {
 	return WithTrustedProxies(DefaultTrustedCIDRs...)
+}
+
+// WithKeyFunc sets a custom rate-limit key extraction strategy (e.g. user ID,
+// tenant ID, or composite route+IP key) overriding default client IP extraction.
+func WithKeyFunc(fn func(*http.Request) string) Option {
+	return func(o *options) {
+		if fn != nil {
+			o.keyFunc = fn
+		}
+	}
+}
+
+// WithOnLimitHandler overrides the default HTTP 429 JSON response writer when a
+// request is rejected by the rate limiter.
+func WithOnLimitHandler(fn func(w http.ResponseWriter, r *http.Request, retryAfter time.Duration)) Option {
+	return func(o *options) {
+		if fn != nil {
+			o.onLimitHandler = fn
+		}
+	}
+}
+
+// WithLimitHeaders controls whether standard RateLimit-* / X-RateLimit-* and
+// Retry-After headers are emitted by the rate-limiting middleware (default true).
+func WithLimitHeaders(enabled bool) Option {
+	return func(o *options) {
+		o.limitHeaders = enabled
+	}
+}
+
+// WithMaxKeys bounds the maximum number of active per-key buckets retained in
+// memory by TokenBucketLimiter and SlidingWindowLimiter using deterministic FIFO
+// eviction to prevent OOM under distributed IP floods. Non-positive values are ignored.
+func WithMaxKeys(n int) Option {
+	return func(o *options) {
+		if n > 0 {
+			o.maxKeys = n
+		}
+	}
 }
 
 // ── Middleware constructor ─────────────────────────────────────────────────────
@@ -92,20 +139,7 @@ type Middleware = func(http.Handler) http.Handler
 //
 // Example: New(200, time.Minute) → 200 requests per minute per IP
 func New(capacity int, window time.Duration, opts ...Option) Middleware {
-	var cfg options
-	for _, opt := range opts {
-		opt(&cfg)
-	}
-	if cfg.metrics.Allowed == nil {
-		cfg.metrics.Allowed = metrics.NoopCounter{}
-	}
-	if cfg.metrics.Blocked == nil {
-		cfg.metrics.Blocked = metrics.NoopCounter{}
-	}
-
-	if cfg.clock == nil {
-		cfg.clock = clock.NewReal()
-	}
+	cfg := applyOptions(opts)
 
 	if capacity <= 0 {
 		capacity = 1
@@ -117,28 +151,8 @@ func New(capacity int, window time.Duration, opts ...Option) Middleware {
 	if refillRate <= 0 {
 		refillRate = time.Nanosecond
 	}
-	limiter := NewTokenBucket(capacity, refillRate, WithClock(cfg.clock))
-
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := RealIP(r, cfg.trustedProxies...)
-			if !limiter.Allow(ip) {
-				cfg.metrics.Blocked.Inc()
-				w.Header().Set("RateLimit-Limit", strconv.Itoa(capacity))
-				w.Header().Set("RateLimit-Remaining", "0")
-				w.Header().Set("RateLimit-Reset", strconv.FormatInt(cfg.clock.Now().Add(window).Unix(), 10))
-				w.Header().Set("Retry-After", "60")
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte(`{"error":"too many requests","code":"RATE_LIMITED"}`))
-				return
-			}
-			cfg.metrics.Allowed.Inc()
-			w.Header().Set("RateLimit-Limit", strconv.Itoa(capacity))
-			w.Header().Set("RateLimit-Remaining", strconv.Itoa(limiter.Remaining(ip)))
-			next.ServeHTTP(w, r)
-		})
-	}
+	limiter := NewTokenBucket(capacity, refillRate, WithClock(cfg.clock), WithMaxKeys(cfg.maxKeys))
+	return buildLimiterMiddleware(limiter, cfg)
 }
 
 // NewGlobal returns a middleware with the standard global API limit: 200 req/min per IP.

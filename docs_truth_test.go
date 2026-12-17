@@ -33,7 +33,27 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "idempotency",
 			document:    "README.md",
-			exports:     []string{"NewMemoryStore", "NewPGStore", "Store"},
+			exports:     []string{"NewMemoryStore", "NewPGStore", "Store", "WithKeyScope", "WithMaxResponseBytes"},
+		},
+		{
+			packageName: "idempotency/pgstore",
+			document:    "README.md",
+			exports:     []string{"New", "Store", "DBTX", "Option", "WithLockTTL", "WithResponseTTL", "WithTableName", "WithNowFunc", "SchemaDDL"},
+		},
+		{
+			packageName: "idempotency/pgstore",
+			document:    "idempotency/pgstore/README.md",
+			exports:     []string{"New", "Store", "DBTX", "Option", "WithLockTTL", "WithResponseTTL", "WithTableName", "WithNowFunc", "SchemaDDL"},
+		},
+		{
+			packageName: "ratelimit",
+			document:    "README.md",
+			exports:     []string{"RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+		},
+		{
+			packageName: "recovery",
+			document:    "README.md",
+			exports:     []string{"Middleware", "WithLogger", "WithPanicHook", "WithErrorWriter", "WithDisableDefaultLog"},
 		},
 		{
 			packageName: "piimask",
@@ -108,22 +128,22 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fieldcrypto",
 			document:    "README.md",
-			exports:     []string{"Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix"},
+			exports:     []string{"Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "WithVersionPrefix"},
 		},
 		{
 			packageName: "fieldcrypto",
 			document:    "fieldcrypto/README.md",
-			exports:     []string{"NewKeyring", "WithLegacyKey", "WithInfo", "WithVersionPrefix"},
+			exports:     []string{"NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "WithVersionPrefix"},
 		},
 		{
 			packageName: "urlguard",
 			document:    "README.md",
-			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "WithResolver", "WithMaxRedirects"},
+			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeDialFunc", "ResolveAndValidateIPs", "SafeCheckRedirect", "WithAllowSingleLabelHost", "WithStripSensitiveHeadersOnRedirect", "WithResolver", "WithMaxRedirects"},
 		},
 		{
 			packageName: "urlguard",
 			document:    "urlguard/README.md",
-			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeCheckRedirect", "WithResolver", "WithMaxRedirects"},
+			exports:     []string{"Validate", "Clean", "IsBlockedIP", "SafeDialContext", "SafeDialFunc", "ResolveAndValidateIPs", "SafeCheckRedirect", "WithAllowSingleLabelHost", "WithStripSensitiveHeadersOnRedirect", "WithResolver", "WithMaxRedirects"},
 		},
 		{
 			packageName: "markdownutil",
@@ -198,12 +218,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httpmw",
 			document:    "README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
 		},
 		{
 			packageName: "httpmw",
 			document:    "httpmw/README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
 		},
 		{
 			packageName: "ginmw",

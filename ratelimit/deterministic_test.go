@@ -160,4 +160,33 @@ func TestDeterministic_SlidingWindow_AllBranches(t *testing.T) {
 	if eDet == nil {
 		t.Fatal("expected non-nil entry from double-checked lock")
 	}
+
+	// 10. Atomic AllowRemaining on SlidingWindowLimiter (current-window full vs prev-window decay)
+	sw2 := NewSlidingWindow(2, 10*time.Second, WithClock(fc))
+	fc.Set(time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC))
+	ok1, rem1, retry1 := sw2.AllowRemaining("atomic")
+	if !ok1 || rem1 != 1 || retry1 != 0 {
+		t.Fatalf("1st AllowRemaining = (%v, %d, %v), want (true, 1, 0)", ok1, rem1, retry1)
+	}
+	ok2, rem2, retry2 := sw2.AllowRemaining("atomic")
+	if !ok2 || rem2 != 0 || retry2 != 0 {
+		t.Fatalf("2nd AllowRemaining = (%v, %d, %v), want (true, 0, 0)", ok2, rem2, retry2)
+	}
+	// Current window exhausted at +3s -> retryAfter = 7s
+	fc.Add(3 * time.Second)
+	ok3, rem3, retry3 := sw2.AllowRemaining("atomic")
+	if ok3 || rem3 != 0 || retry3 != 7*time.Second {
+		t.Fatalf("3rd AllowRemaining = (%v, %d, %v), want (false, 0, 7s)", ok3, rem3, retry3)
+	}
+	// Roll into next window (+7s => 10s mark): prevCount=2, currCount=0, elapsed=0 -> need 5s decay
+	fc.Add(7 * time.Second)
+	ok4, rem4, retry4 := sw2.AllowRemaining("atomic")
+	if ok4 || rem4 != 0 || retry4 != 5*time.Second {
+		t.Fatalf("4th AllowRemaining = (%v, %d, %v), want (false, 0, 5s)", ok4, rem4, retry4)
+	}
+	fc.Add(5 * time.Second)
+	ok5, rem5, retry5 := sw2.AllowRemaining("atomic")
+	if !ok5 || rem5 != 0 || retry5 != 0 {
+		t.Fatalf("5th AllowRemaining = (%v, %d, %v), want (true, 0, 0)", ok5, rem5, retry5)
+	}
 }

@@ -6,7 +6,8 @@ The `fieldcrypto` package provides zero-dependency (Depth-0 pure stdlib), versio
 
 ## Features
 
-- **HKDF-SHA256 Domain Separation (`NewKeyring`, `WithInfo`)**: Derives independent 256-bit encryption (`<info>:enc`) and blind-index MAC (`<info>:mac`) subkeys from a master key using Go standard library `crypto/hkdf`.
+- **HKDF-SHA256 Domain Separation (`NewKeyring`, `WithInfo`, `WithEncInfo`, `WithMACInfo`)**: Derives independent 256-bit encryption (`<info>:enc` or custom `WithEncInfo`) and blind-index MAC (`<info>:mac` or custom `WithMACInfo`) subkeys from a master key using Go standard library `crypto/hkdf`.
+- **Wire-Compatibility Strategies (`WithEncoding`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, `WithEmptyPassthrough`)**: Customize base64 encoding (`base64.RawStdEncoding`, `base64.RawURLEncoding`), explicit or custom-derived blind-index keys, pre-hash input normalization, and empty-string passthrough to interoperate with existing encrypted databases without re-encryption.
 - **Versioned Authenticated Encryption (`Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `WithVersionPrefix`)**: Prepends a version marker (`v2:` by default) to random-nonce AES-256-GCM ciphertexts with optional AAD context binding.
 - **Deterministic Blind Indexing (`BlindIndex`, `VerifyBlindIndex`)**: Computes deterministic lowercase hex HMAC-SHA256 digests using the isolated MAC subkey and verifies digests in constant time via `hmac.Equal` so encrypted fields remain queryable without exposing raw values or reusing the encryption key.
 - **Transparent Legacy Fallback (`WithLegacyKey`, `IsEncrypted`)**: Decrypts unversioned legacy AES-GCM ciphertexts seamlessly during key migration while `IsEncrypted` identifies values already upgraded to the active prefix.

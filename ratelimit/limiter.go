@@ -5,6 +5,10 @@ package ratelimit
 import (
 	"net/http"
 	"strconv"
+	"time"
+
+	"github.com/abeta-dev/go-libs/clock"
+	"github.com/abeta-dev/go-libs/metrics"
 )
 
 // Limiter is the universal interface implemented by all rate limiting algorithms.
@@ -19,8 +23,24 @@ type Limiter interface {
 	Reset(key string)
 }
 
+// ResultLimiter is an optional extension of Limiter that atomically evaluates a
+// request and returns the remaining budget and retry-after duration without TOCTOU races.
+type ResultLimiter interface {
+	Limiter
+	AllowRemaining(key string) (allowed bool, remaining int, retryAfter time.Duration)
+}
+
+// LimitReporter is an optional interface implemented by limiters that expose
+// their configured request capacity for RateLimit-Limit / X-RateLimit-Limit headers.
+type LimitReporter interface {
+	Limit() int
+}
+
 // KeyFunc extracts a rate limit identifier from an HTTP request.
 type KeyFunc func(r *http.Request) string
+
+// OnLimitHandler handles rate-limited HTTP requests with the computed retry-after duration.
+type OnLimitHandler func(w http.ResponseWriter, r *http.Request, retryAfter time.Duration)
 
 // DefaultKeyFunc extracts the client IP address from the request.
 func DefaultKeyFunc(r *http.Request) string {
@@ -29,26 +49,134 @@ func DefaultKeyFunc(r *http.Request) string {
 
 // NewWithLimiter creates standard net/http middleware using any Limiter implementation.
 func NewWithLimiter(limiter Limiter, keyFunc ...KeyFunc) func(http.Handler) http.Handler {
-	kf := DefaultKeyFunc
+	var opts []Option
 	if len(keyFunc) > 0 && keyFunc[0] != nil {
-		kf = keyFunc[0]
+		opts = append(opts, WithKeyFunc(keyFunc[0]))
 	}
+	return NewWithLimiterOptions(limiter, opts...)
+}
+
+// NewWithLimiterOptions creates standard net/http middleware using any Limiter
+// implementation configured with functional options (WithKeyFunc, WithMetrics,
+// WithOnLimitHandler, WithLimitHeaders, WithClock, WithTrustedProxies,
+// WithIgnoreXRealIP, WithStrictXFFSuffix).
+func NewWithLimiterOptions(limiter Limiter, opts ...Option) Middleware {
+	cfg := applyOptions(opts)
+	return buildLimiterMiddleware(limiter, cfg)
+}
+
+func applyOptions(opts []Option) options {
+	cfg := options{
+		limitHeaders: true,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if cfg.metrics.Allowed == nil {
+		cfg.metrics.Allowed = metrics.NoopCounter{}
+	}
+	if cfg.metrics.Blocked == nil {
+		cfg.metrics.Blocked = metrics.NoopCounter{}
+	}
+	if cfg.clock == nil {
+		cfg.clock = clock.NewReal()
+	}
+	return cfg
+}
+
+func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
+	kf := cfg.keyFunc
+	if kf == nil {
+		realIPCfg := cfg.realIP
+		kf = func(r *http.Request) string {
+			return realIPWithConfig(r, realIPCfg)
+		}
+	}
+
+	limit := 0
+	if lr, ok := limiter.(LimitReporter); ok {
+		limit = lr.Limit()
+	}
+
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := kf(r)
-			if !limiter.Allow(key) {
-				w.Header().Set("RateLimit-Remaining", "0")
-				w.Header().Set("X-RateLimit-Remaining", "0")
-				w.Header().Set("Retry-After", "1")
+			allowed, remaining, retryAfter := evaluateLimiter(limiter, key)
+			if !allowed {
+				cfg.metrics.Blocked.Inc()
+				if cfg.metrics.OnLimit != nil {
+					cfg.metrics.OnLimit(r, key, retryAfter)
+				}
+				if cfg.limitHeaders {
+					writeBlockedHeaders(w.Header(), limit, cfg.clock.Now(), retryAfter)
+				}
+				if cfg.onLimitHandler != nil {
+					cfg.onLimitHandler(w, r, retryAfter)
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(`{"error":"too many requests","code":"RATE_LIMITED"}`))
 				return
 			}
-			rem := limiter.Remaining(key)
-			w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
-			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(rem))
+
+			cfg.metrics.Allowed.Inc()
+			if cfg.metrics.OnAllow != nil {
+				cfg.metrics.OnAllow(r, key, remaining)
+			}
+			if cfg.limitHeaders {
+				writeAllowedHeaders(w.Header(), limit, remaining)
+			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func evaluateLimiter(limiter Limiter, key string) (allowed bool, remaining int, retryAfter time.Duration) {
+	if rl, ok := limiter.(ResultLimiter); ok {
+		return rl.AllowRemaining(key)
+	}
+	if !limiter.Allow(key) {
+		return false, 0, time.Second
+	}
+	return true, limiter.Remaining(key), 0
+}
+
+func retryAfterSeconds(d time.Duration) int64 {
+	if d <= 0 {
+		return 1
+	}
+	secs := int64(d / time.Second)
+	if d%time.Second != 0 {
+		secs++
+	}
+	return max(int64(1), secs)
+}
+
+func writeBlockedHeaders(h http.Header, limit int, now time.Time, retryAfter time.Duration) {
+	if limit > 0 {
+		limitStr := strconv.Itoa(limit)
+		h.Set("RateLimit-Limit", limitStr)
+		h.Set("X-RateLimit-Limit", limitStr)
+	}
+	secs := retryAfterSeconds(retryAfter)
+	resetUnix := strconv.FormatInt(now.Add(time.Duration(secs)*time.Second).Unix(), 10)
+	h.Set("RateLimit-Remaining", "0")
+	h.Set("X-RateLimit-Remaining", "0")
+	h.Set("RateLimit-Reset", resetUnix)
+	h.Set("X-RateLimit-Reset", resetUnix)
+	h.Set("Retry-After", strconv.FormatInt(secs, 10))
+}
+
+func writeAllowedHeaders(h http.Header, limit, remaining int) {
+	if limit > 0 {
+		limitStr := strconv.Itoa(limit)
+		h.Set("RateLimit-Limit", limitStr)
+		h.Set("X-RateLimit-Limit", limitStr)
+	}
+	remStr := strconv.Itoa(remaining)
+	h.Set("RateLimit-Remaining", remStr)
+	h.Set("X-RateLimit-Remaining", remStr)
 }

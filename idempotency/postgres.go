@@ -24,6 +24,8 @@ const (
 )
 
 // IdempotencySchemaDDL defines the canonical PostgreSQL table definition for distributed idempotency.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.SchemaDDL instead.
 const IdempotencySchemaDDL = `CREATE TABLE IF NOT EXISTS idempotency_keys (
     key VARCHAR(255) PRIMARY KEY,
     status VARCHAR(32) NOT NULL,
@@ -43,6 +45,8 @@ var tableNameRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 // PGStore is a PostgreSQL-backed distributed implementation of Store.
 // It leverages atomic SQL operations (INSERT ON CONFLICT, conditional UPDATE)
 // ensuring distributed consistency across multi-replica services without race conditions.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.Store instead.
 type PGStore struct {
 	db          db.DBTX
 	tableName   string
@@ -52,9 +56,13 @@ type PGStore struct {
 }
 
 // PGOption configures PGStore.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.Option instead.
 type PGOption func(*PGStore)
 
 // WithPGLockTTL configures the maximum duration an in-progress operation holds the lock before expiration.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.WithLockTTL instead.
 func WithPGLockTTL(ttl time.Duration) PGOption {
 	return func(s *PGStore) {
 		if ttl > 0 {
@@ -64,6 +72,8 @@ func WithPGLockTTL(ttl time.Duration) PGOption {
 }
 
 // WithPGResponseTTL configures the retention duration for completed responses.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.WithResponseTTL instead.
 func WithPGResponseTTL(ttl time.Duration) PGOption {
 	return func(s *PGStore) {
 		if ttl > 0 {
@@ -73,6 +83,8 @@ func WithPGResponseTTL(ttl time.Duration) PGOption {
 }
 
 // WithPGTableName configures a custom table name for idempotency keys.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.WithTableName instead.
 func WithPGTableName(name string) PGOption {
 	return func(s *PGStore) {
 		s.tableName = name
@@ -80,6 +92,8 @@ func WithPGTableName(name string) PGOption {
 }
 
 // NewPGStore creates a new PostgreSQL-backed Store.
+//
+// Deprecated: Since v0.13.0 (remove in >= v0.15.0). Use github.com/abeta-dev/go-libs/idempotency/pgstore.New instead.
 func NewPGStore(dbtx db.DBTX, opts ...PGOption) (*PGStore, error) {
 	if dbtx == nil {
 		return nil, errors.New("idempotency: db connection is required")

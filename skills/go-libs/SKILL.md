@@ -1,15 +1,15 @@
 ---
 name: go-libs
-description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.12.0, 55 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with strict CORS, AEAD/HKDF field encryption, request timeouts, feature-flag gates, RFC 8693 impersonation safety guards, SLI metrics & quantiles, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, featureflag, impersonation, markdownutil, geoutil, csvimport, spacedrep, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
+description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.13.0, 56 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with strict CORS, AEAD/HKDF field encryption, request timeouts, feature-flag gates, RFC 8693 impersonation safety guards, SLI metrics & quantiles, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, featureflag, impersonation, markdownutil, geoutil, csvimport, spacedrep, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
 ---
 
-# `go-libs` Umbrella Skill (`v0.12.0`)
+# `go-libs` Umbrella Skill (`v0.13.0`)
 
-Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.12.0`, `Go 1.26.0`, **100.0% statement coverage**)
+Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.13.0`, `Go 1.26.0`, **100.0% statement coverage**)
 
 ## When to Use
 
-- Choosing which of the **55 packages** in `github.com/abeta-dev/go-libs` solves a backend engineering requirement
+- Choosing which of the **56 packages** in `github.com/abeta-dev/go-libs` solves a backend engineering requirement
 - Wiring a production HTTP/Gin or zero-Gin stdlib `net/http` desktop/edge BFF with SSRF `urlguard`, SSE streaming/pub-sub, ETag/304, loopback CSRF guards, HKDF field encryption, layered config, structured logging, OpenTelemetry, resilience, PostgreSQL/SQLite, and RBAC
 - Maintaining or contributing to `go-libs` and passing `./scripts/check_secrets.sh`, `./scripts/check_version.sh`, `./scripts/check_leaf_imports.sh`, `./scripts/check_deprecation.sh`, and `./scripts/check_coverage.sh`
 
@@ -18,11 +18,11 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.12.0`, `Go 1
 | Domain | Subskill | Covered Packages |
 | :--- | :--- | :--- |
 | **Resilience & Concurrency** | [`go-libs-resilience`](../go-libs-resilience/SKILL.md) | `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics` |
-| **HTTP, Gin & Edge Middleware** | [`go-libs-http-gin`](../go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `urlguard`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `validation` |
+| **HTTP, Gin & Edge Middleware** | [`go-libs-http-gin`](../go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `urlguard`, `httpclient`, `httputil`, `pagination`, `idempotency`, `idempotency/pgstore`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `validation` |
 | **Data, Security & Observability** | [`go-libs-data-security`](../go-libs-data-security/SKILL.md) | `db`, `sqlite`, `rbac`, `rbaccontext`, `hmacauth`, `jwks`, `cryptoutil`, `fieldcrypto`, `telemetry`, `logger` |
 | **Foundation & Type-Safe Utilities** | [`go-libs-foundation`](../go-libs-foundation/SKILL.md) | `apperror`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `impersonation`, `markdownutil`, `piimask`, `sliceutil`, `spacedrep`, `maputil`, `stringutil`, `timeutil`, `uuidutil` |
 
-## Complete 55-Package Inventory
+## Complete 56-Package Inventory
 
 1. `apperror` — Canonical error codes and structured domain errors (`Error`, `Code`, `New`, `Wrap`, `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `Internal`).
 2. `async` — Panic-safe goroutines and bounded concurrency orchestration (`Go`, `GoCtx`, `Parallel`, `ParallelLimit`).
@@ -48,42 +48,43 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.12.0`, `Go 1
 22. `httpclient` — Resilient composed HTTP client (`DefaultTransport`, `NewInstrumented`, `New`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker`, `WithRateLimiter`, `WithPerAttemptTimeout`).
 23. `httpmw` — Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite (`Chain`, `Use`, `Timeout`, `WithTimeoutExemptPaths`, `RequestID`, `LimitBodyDefault`, `Compress`, `PrecompressedFileServer`, `ETag`, `SecurityHeaders`, `LoopbackGuard`, `CORS`, `Recovery`, `Logger`, `REDMetrics`, `MetricsEndpoint`, `GlobalRateLimit`, `RequirePermission`, `RequireTenant`, `FeatureGateConfig`, `RequireFeature`, `ImpersonationGuardConfig`, `ImpersonationGuard`, `SSE`).
 24. `httputil` — Standardized JSON response envelopes, hardened CORS (`CORS`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`), safe URL validation (`ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`), and RFC 6266 filenames (`SanitizeFilename`, `FormatContentDisposition`).
-25. `idempotency` — Two-phase atomic HTTP request deduplication (`Store`, `MemoryStore`, `PGStore`, `NewMemoryStore`, `NewPGStore`, `Middleware`).
-26. `impersonation` — Zero-dependency RFC 8693 actor-subject impersonation safety guard with fail-closed path traversal normalization, sensitive prefix blocking, and read-only default request evaluation (`Mode`, `ModeReadOnly`, `ModeFull`, `HeaderActive`, `HeaderMode`, `Session`, `Policy`, `Decision`, `WithSession`, `SessionFromContext`, `DefaultPolicy`, `EffectiveMode`, `NormalizePath`, `EvaluateRequest`, `ErrMutationBlocked`, `ErrPathBlocked`, `ErrSessionExpired`, `ErrInvalidMode`, `ErrPathTraversal`).
-27. `jwks` — Thread-safe cached ECDSA P-256 JWKS public key resolver (`Resolver`, `NewResolver`, `GetECPublicKey`).
-28. `logger` — Request-context aware structured `slog` logging with sampling, sensitive field redaction, pluggable value scrubbers, and zero-OTel trace correlation (`Default`, `WithContext`, `FromContext`, `NewRedactingHandler`, `WithValueScrubber`, `NewTraceContextHandler`, `NewSamplingHandler`).
-29. `loopbackguard` — Local-first loopback address validator, DNS-rebinding `Host` allowlist, `Sec-Fetch-Site` / `Origin` / `Referer` Same-Origin guard, and constant-time CSRF middleware (`ValidateLoopbackAddr`, `New`, `Guard.Middleware`, `GenerateCSRFToken`, `WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass`).
-30. `maputil` — Generic type-safe map transformations (`Merge`, `Filter`).
-31. `markdownutil` — Zero-dependency single-pass `O(n)` safe Markdown inline link sanitizer and extractor (`Link`, `LinkValidator`, `DefaultLinkValidator`, `SanitizeLinks`, `ExtractLinks`).
-32. `metrics` — Framework-agnostic `Counter`, `Gauge`, and `Histogram` interfaces with atomic/noop implementations.
-33. `pagination` — Clamped offset and cursor pagination parsers and response envelopes (`Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor`).
-34. `piimask` — Rune-safe person name/identifier masking, salted SHA-256 client IP digests, OTP/secret scrubbing, configurable free-text PII scrubbing, and recursive map redaction (`MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets`, `ScrubText`, `ScrubOption`, `ScrubMap`).
-35. `ratelimit` — IP rate limiters (`TokenBucketLimiter`, `SlidingWindowLimiter`, `NewTokenBucket`, `NewSlidingWindow`, `NewPGRateLimiter`) with CIDR proxy parsing.
-36. `rbac` — Multi-segment wildcard Role-Based Access Control evaluator (`Engine`, `NewEngine`, `Match`, `HasPermission`, `HasAnyPermission`, `HasAllPermissions`).
-37. `rbaccontext` — Context-bound permission lookup helpers (`WithPermissions`, `Permissions`, `Can`, `CanAny`, `CanAll`).
-38. `recovery` — Panic-to-JSON-500 middleware with structured logging and custom panic hooks (`Middleware`, `WithLogger`, `WithPanicHook`, `WithDisableDefaultLog`).
-39. `requestid` — Correlation ID generator and context propagator (`Middleware`, `FromContext`, `GetRequestID`).
-40. `retry` — Context-aware backoff and retry execution algorithms (`Do`, `DoWithResult`, `Constant`, `ExponentialJitter`).
-41. `reverseproxy` — Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, strict header allowlisting, and SSE flushing (`Route`, `Config`, `Proxy`, `New`).
-42. `securityheaders` — OWASP defensive security headers middleware (`New`, `Default`, `WithDisableHSTS`, `WithCacheControl`, `WithCSPResolver`).
-43. `shutdown` — Coordinated graceful OS signal teardown manager (`Manager`, `New`, `Register`, `Wait`).
-44. `sliceutil` — Generic slice algorithms (`Reduce`, `GroupBy`, `Chunk`, `Unique`, `Flatten`, `First`).
-45. `spacedrep` — Zero-dependency pure-math FSRS v4.5 spaced-repetition memory scheduling algorithm (`Rating`, `State`, `CardState`, `Config`, `DefaultConfig`, `Retrievability`, `Next`).
-46. `sqlite` — Driver-agnostic embedded SQLite WAL helper (`Open`, `Wrap`, `WithImmediateTx`, `Migrate`, `Backup`, `Checkpoint`, `WithBusyTimeout`).
-47. `sse` — First-class Server-Sent Events (`text/event-stream`) streaming, upstream relay, and sharded pub/sub `Hub` (`NewStream`, `Handler`, `RelayStream`, `WithRelayHeartbeat`, `Hub`, `NewHub`, `Subscribe`, `Publish`, `PublishJSON`, `WithSilent`, `Event`, `WithHeartbeat`, `WithRetry`).
-48. `stringutil` — Sensitive info masking, truncation, blank-string helpers, CSPRNG string helpers, and validated prefixed IDs (`MaskEmail`, `MaskPhone`, `Truncate`, `FirstNonEmpty`, `NullIfBlank`, `RandomAlphanumeric`, `RandomSecureString`, `PrefixedID`, `PrefixedIDFromReader`).
-49. `telemetry` — OpenTelemetry distributed tracing provider and span helpers (`InitProvider`, `NewTracerProvider`, `WithTracerProvider`, `TraceAndSpanID`, `StartSpan`).
-50. `tenantguard` — Zero-dependency `net/http` cross-tenant IDOR membership guard enforcing fail-closed `400`/`403` tenant isolation (`RequireTenant`, `Config`, `Principal`, `MembershipChecker`, `MembershipResolver`, `MembershipResolverFunc`, `WithMembershipResolver`, `MembershipResolverFromContext`, `WithTenantID`, `TenantIDFromContext`).
-51. `timeutil` — UTC normalization, strict ISO date parsing, DST-safe calendar day diffs, parametric fiscal-year bounds, RFC parsing, business days, and day boundaries (`NowIn`, `FormatIn`, `DateOnly`, `ParseISODate`, `CalendarDaysBetween`, `FiscalYearRange`, `AddBusinessDays`, `BusinessDays`, `StartOfDay`, `EndOfDay`).
-52. `urlguard` — Zero-dependency SSRF-safe outbound URL validator, private/metadata IP classifier, DNS-rebinding-resistant dialer, and redirect guard (`Validate`, `Clean`, `IsBlockedIP`, `SafeDialContext`, `SafeCheckRedirect`, `Resolver`, `WithResolver`, `WithAllowHTTP`, `WithAllowPrivateIPs`, `WithMaxRedirects`).
-53. `uuidutil` — Centralized RFC 4122 / RFC 9562 UUID v4 & v7 operations and validation (`New`, `NewString`, `NewV7`, `NewV7String`, `Parse`, `IsValid`, `Nil`).
-54. `validation` — Declarative `validator/v10` error formatter (`FormatErrors`, `FieldError`).
-55. `workerpool` — Bounded panic-safe concurrent worker pool (`Pool`, `New`, `Submit`, `SubmitContext`, `Stop`).
+25. `idempotency` — Two-phase atomic HTTP request deduplication with tenant-scoped `WithKeyScope`, bounded `WithMaxResponseBytes`, and `MemoryStore` (`Store`, `MemoryStore`, `NewMemoryStore`, `Middleware`, `WithKeyScope`, `WithMaxResponseBytes`; root `PGStore`/`NewPGStore` deprecated since `v0.13.0`).
+26. `idempotency/pgstore` — Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` (`New`, `Store`, `DBTX`, `Option`, `WithLockTTL`, `WithResponseTTL`, `WithTableName`, `WithNowFunc`, `SchemaDDL`).
+27. `impersonation` — Zero-dependency RFC 8693 actor-subject impersonation safety guard with fail-closed path traversal normalization, sensitive prefix blocking, and read-only default request evaluation (`Mode`, `ModeReadOnly`, `ModeFull`, `HeaderActive`, `HeaderMode`, `Session`, `Policy`, `Decision`, `WithSession`, `SessionFromContext`, `DefaultPolicy`, `EffectiveMode`, `NormalizePath`, `EvaluateRequest`, `ErrMutationBlocked`, `ErrPathBlocked`, `ErrSessionExpired`, `ErrInvalidMode`, `ErrPathTraversal`).
+28. `jwks` — Thread-safe cached ECDSA P-256 JWKS public key resolver (`Resolver`, `NewResolver`, `GetECPublicKey`).
+29. `logger` — Request-context aware structured `slog` logging with sampling, sensitive field redaction, pluggable value scrubbers, and zero-OTel trace correlation (`Default`, `WithContext`, `FromContext`, `NewRedactingHandler`, `WithValueScrubber`, `NewTraceContextHandler`, `NewSamplingHandler`).
+30. `loopbackguard` — Local-first loopback address validator, DNS-rebinding `Host` allowlist, `Sec-Fetch-Site` / `Origin` / `Referer` Same-Origin guard, and constant-time CSRF middleware (`ValidateLoopbackAddr`, `New`, `Guard.Middleware`, `GenerateCSRFToken`, `WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass`).
+31. `maputil` — Generic type-safe map transformations (`Merge`, `Filter`).
+32. `markdownutil` — Zero-dependency single-pass `O(n)` safe Markdown inline link sanitizer and extractor (`Link`, `LinkValidator`, `DefaultLinkValidator`, `SanitizeLinks`, `ExtractLinks`).
+33. `metrics` — Framework-agnostic `Counter`, `Gauge`, and `Histogram` interfaces with atomic/noop implementations.
+34. `pagination` — Clamped offset and cursor pagination parsers and response envelopes (`Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor`).
+35. `piimask` — Rune-safe person name/identifier masking, salted SHA-256 client IP digests, OTP/secret scrubbing, configurable free-text PII scrubbing, and recursive map redaction (`MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets`, `ScrubText`, `ScrubOption`, `ScrubMap`).
+36. `ratelimit` — Bounded IP/keyed rate limiters (`TokenBucketLimiter`, `SlidingWindowLimiter`, `NewTokenBucket`, `NewSlidingWindow`, `NewWithLimiterOptions`, `RealIPWithOptions`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler`, `AllowRemaining`) with strict CIDR proxy parsing and dynamic `Retry-After`.
+37. `rbac` — Multi-segment wildcard Role-Based Access Control evaluator (`Engine`, `NewEngine`, `Match`, `HasPermission`, `HasAnyPermission`, `HasAllPermissions`).
+38. `rbaccontext` — Context-bound permission lookup helpers (`WithPermissions`, `Permissions`, `Can`, `CanAny`, `CanAll`).
+39. `recovery` — `http.ErrAbortHandler`-compliant, header-guarded panic-to-JSON-500 middleware with structured logging, custom error writer, and panic hooks (`Middleware`, `ErrorWriter`, `WithLogger`, `WithPanicHook`, `WithErrorWriter`, `WithDisableDefaultLog`).
+40. `requestid` — Correlation ID generator and context propagator (`Middleware`, `FromContext`, `GetRequestID`).
+41. `retry` — Context-aware backoff and retry execution algorithms (`Do`, `DoWithResult`, `Constant`, `ExponentialJitter`).
+42. `reverseproxy` — Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, strict header allowlisting, and SSE flushing (`Route`, `Config`, `Proxy`, `New`).
+43. `securityheaders` — OWASP defensive security headers middleware (`New`, `Default`, `WithDisableHSTS`, `WithCacheControl`, `WithCSPResolver`).
+44. `shutdown` — Coordinated graceful OS signal teardown manager (`Manager`, `New`, `Register`, `Wait`).
+45. `sliceutil` — Generic slice algorithms (`Reduce`, `GroupBy`, `Chunk`, `Unique`, `Flatten`, `First`).
+46. `spacedrep` — Zero-dependency pure-math FSRS v4.5 spaced-repetition memory scheduling algorithm (`Rating`, `State`, `CardState`, `Config`, `DefaultConfig`, `Retrievability`, `Next`).
+47. `sqlite` — Driver-agnostic embedded SQLite WAL helper (`Open`, `Wrap`, `WithImmediateTx`, `Migrate`, `Backup`, `Checkpoint`, `WithBusyTimeout`).
+48. `sse` — First-class Server-Sent Events (`text/event-stream`) streaming, upstream relay, and sharded pub/sub `Hub` (`NewStream`, `Handler`, `RelayStream`, `WithRelayHeartbeat`, `Hub`, `NewHub`, `Subscribe`, `Publish`, `PublishJSON`, `WithSilent`, `Event`, `WithHeartbeat`, `WithRetry`).
+49. `stringutil` — Sensitive info masking, truncation, blank-string helpers, CSPRNG string helpers, and validated prefixed IDs (`MaskEmail`, `MaskPhone`, `Truncate`, `FirstNonEmpty`, `NullIfBlank`, `RandomAlphanumeric`, `RandomSecureString`, `PrefixedID`, `PrefixedIDFromReader`).
+50. `telemetry` — OpenTelemetry distributed tracing provider and span helpers (`InitProvider`, `NewTracerProvider`, `WithTracerProvider`, `TraceAndSpanID`, `StartSpan`).
+51. `tenantguard` — Zero-dependency `net/http` cross-tenant IDOR membership guard enforcing fail-closed `400`/`403` tenant isolation (`RequireTenant`, `Config`, `Principal`, `MembershipChecker`, `MembershipResolver`, `MembershipResolverFunc`, `WithMembershipResolver`, `MembershipResolverFromContext`, `WithTenantID`, `TenantIDFromContext`).
+52. `timeutil` — UTC normalization, strict ISO date parsing, DST-safe calendar day diffs, parametric fiscal-year bounds, RFC parsing, business days, and day boundaries (`NowIn`, `FormatIn`, `DateOnly`, `ParseISODate`, `CalendarDaysBetween`, `FiscalYearRange`, `AddBusinessDays`, `BusinessDays`, `StartOfDay`, `EndOfDay`).
+53. `urlguard` — Zero-dependency SSRF-safe outbound URL validator, single-label host defense, private/metadata IP classifier, cross-origin credential-stripping redirect guard, `SafeDialFunc`, and `ResolveAndValidateIPs` (`Validate`, `Clean`, `IsBlockedIP`, `SafeDialContext`, `SafeDialFunc`, `ResolveAndValidateIPs`, `SafeCheckRedirect`, `WithAllowSingleLabelHost`, `WithStripSensitiveHeadersOnRedirect`, `Resolver`, `WithResolver`, `WithAllowHTTP`, `WithAllowPrivateIPs`, `WithMaxRedirects`).
+54. `uuidutil` — Centralized RFC 4122 / RFC 9562 UUID v4 & v7 operations and validation (`New`, `NewString`, `NewV7`, `NewV7String`, `Parse`, `IsValid`, `Nil`).
+55. `validation` — Declarative `validator/v10` error formatter (`FormatErrors`, `FieldError`).
+56. `workerpool` — Bounded panic-safe concurrent worker pool (`Pool`, `New`, `Submit`, `SubmitContext`, `Stop`).
 
 ## Truth Gates & Verification (`./scripts/check_*.sh`)
 
 - **`./scripts/check_secrets.sh`**: Scans git commit history and the working tree with TruffleHog (`--results=verified,unknown --fail`) to ensure zero leaked credentials or keys.
-- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=55`, `@v0.12.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
+- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=56`, `@v0.13.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
 - **`./scripts/check_deprecation.sh`**: Enforces strict `N + 2` minor-release deprecation windows on any `// Deprecated:` annotations.
-- **`./scripts/check_coverage.sh`**: Verifies **100.0% statement coverage** across all 55 packages and zero drift against `README.md`, `docs/VERSIONING.md`, and `.github/badges/coverage.json`.
+- **`./scripts/check_coverage.sh`**: Verifies **100.0% statement coverage** across all 56 packages and zero drift against `README.md`, `docs/VERSIONING.md`, and `.github/badges/coverage.json`.
 - **`./scripts/check_leaf_imports.sh`**: Verifies that all **42 Depth-0 pure internal leaves** have 0 internal imports and all **49 minimal-footprint leaf packages** never pull heavy frameworks (`gin`, `pgx`, `opentelemetry`).
