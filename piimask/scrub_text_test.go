@@ -193,3 +193,28 @@ func TestScrubTextWithOptions_PlaceholderAndContactLinks(t *testing.T) {
 		t.Fatalf("nonLinks = (%q, %v), want unchanged with no categories", gotNon, catsNon)
 	}
 }
+
+func TestScrubTextWithOptions_Round2LinearSentinelAndWhatsAppSendQuery(t *testing.T) {
+	t.Parallel()
+
+	// 1. Adversarial 64 KiB PUA sentinel-poisoned input must finish in linear O(N) time
+	//    without O(N^2) CPU/memory amplification.
+	poisoned := "\uE000" + strings.Repeat("\uE001", 65536) + " email alice@example.com and \uE000"
+	start := time.Now()
+	got, cats := piimask.ScrubTextWithOptions(poisoned, piimask.WithPlaceholder("[masked]"))
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("ScrubTextWithOptions(64 KiB PUA poisoned) took %v, expected linear O(N)", elapsed)
+	}
+	want := "\uE000" + strings.Repeat("\uE001", 65536) + " email [masked] and \uE000"
+	if got != want || !slices.Equal(cats, []string{"email"}) {
+		t.Fatalf("poisoned scrub mismatch: len=%d wantLen=%d cats=%v", len(got), len(want), cats)
+	}
+
+	// 2. Real-world WhatsApp click-to-chat query links (api.whatsapp.com/send?phone=... and web.whatsapp.com/send?phone=...).
+	waInput := "Chat https://api.whatsapp.com/send?phone=919876543210 or https://web.whatsapp.com/send?phone=919876543210&text=hi or api.whatsapp.com/send/?phone=919876543210."
+	gotWA, catsWA := piimask.ScrubTextWithOptions(waInput, piimask.WithRedactContactLinks(true))
+	wantWA := "Chat [REDACTED_CONTACT_LINK] or [REDACTED_CONTACT_LINK] or [REDACTED_CONTACT_LINK]."
+	if gotWA != wantWA || !slices.Equal(catsWA, []string{"contact_link"}) {
+		t.Fatalf("WhatsApp links = (%q, %v), want (%q, [contact_link])", gotWA, catsWA, wantWA)
+	}
+}

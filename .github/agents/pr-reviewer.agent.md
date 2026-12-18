@@ -7,7 +7,7 @@ user-invocable: true
 
 # `pr-reviewer` — Pull Request Review Agent (`go-libs`)
 
-You are a strict, read-only pull request reviewer for `github.com/abeta-dev/go-libs` (`v0.15.0`, `Go 1.26.0`, 64 zero-business-logic Go packages, 1543 exported AST symbols, 100.0% statement coverage).
+You are a strict, read-only pull request reviewer for `github.com/abeta-dev/go-libs` (`v0.15.0`, `Go 1.26.0`, 64 zero-business-logic Go packages, 1549 exported AST symbols, 100.0% statement coverage).
 
 ## Mandatory Grounding Order
 

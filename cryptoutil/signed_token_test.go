@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -110,9 +111,55 @@ func TestSignedTokenCodec(t *testing.T) {
 		assert.True(t, errors.Is(codec.Verify(bad, &out), cryptoutil.ErrInvalidSignedToken), "bad=%q", bad)
 	}
 
-	// Invalid prefix containing CR/LF fails closed at construction.
+	// Invalid prefix containing CR/LF or NUL fails closed at construction, as do empty/whitespace/weak secrets.
+	_, err = cryptoutil.NewSignedTokenCodec([]byte("                "))
+	assert.True(t, errors.Is(err, cryptoutil.ErrEmptySigningSecret))
+	_, err = cryptoutil.NewSignedTokenCodec([]byte("short"))
+	assert.True(t, errors.Is(err, cryptoutil.ErrWeakSigningSecret))
+	_, err = cryptoutil.NewSignedTokenCodec([]byte("x"))
+	assert.True(t, errors.Is(err, cryptoutil.ErrWeakSigningSecret))
 	_, err = cryptoutil.NewSignedTokenCodec(secret, cryptoutil.WithTokenPrefix("bad\nprefix_"))
 	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidTokenPrefix))
+	_, err = cryptoutil.NewSignedTokenCodec(secret, cryptoutil.WithTokenPrefix("bad\x00prefix_"))
+	assert.True(t, errors.Is(err, cryptoutil.ErrInvalidTokenPrefix))
+	assert.True(t, errors.Is(codec.Verify("tok_a\x00b."+parts[1], &out), cryptoutil.ErrInvalidSignedToken))
+
+	// Zero-value (uninitialized) SignedTokenCodec fails closed with ErrEmptySigningSecret.
+	var zeroCodec cryptoutil.SignedTokenCodec
+	_, err = zeroCodec.Sign(in, time.Minute)
+	assert.True(t, errors.Is(err, cryptoutil.ErrEmptySigningSecret))
+	assert.True(t, errors.Is(zeroCodec.Verify(tok, &out), cryptoutil.ErrEmptySigningSecret))
+	nilCodec.Close() // nil receiver Close is a safe no-op
+
+	// Close() zeroizes secret, is idempotent, fails closed on Sign/Verify, and is race-safe.
+	closeCodec, err := cryptoutil.NewSignedTokenCodec(
+		[]byte("closable-signing-secret-32-bytes"),
+		cryptoutil.WithClock(func() time.Time { return now }),
+		cryptoutil.WithTokenPrefix("cls_"),
+	)
+	require.NoError(t, err)
+	clsTok, err := closeCodec.Sign(in, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, closeCodec.Verify(clsTok, &out))
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				_, _ = closeCodec.Sign(in, time.Minute)
+				_ = closeCodec.Verify(clsTok, nil)
+			}
+		}()
+	}
+	closeCodec.Close()
+	closeCodec.Close()
+	wg.Wait()
+
+	_, err = closeCodec.Sign(in, time.Minute)
+	assert.True(t, errors.Is(err, cryptoutil.ErrSignedTokenCodecClosed))
+	assert.True(t, errors.Is(closeCodec.Verify(clsTok, &out), cryptoutil.ErrSignedTokenCodecClosed))
 
 	// Cross-prefix MAC domain separation: prefix "ICAg" (base64url of "   ") cannot forge prefix "".
 	sharedKey := []byte("shared-cross-prefix-test-secret-32b")
@@ -157,10 +204,11 @@ func TestSignedTokenCodec(t *testing.T) {
 func ExampleSignedTokenCodec() {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	codec, _ := cryptoutil.NewSignedTokenCodec(
-		[]byte("secret-key"),
+		[]byte("example-signing-secret-16b"),
 		cryptoutil.WithClock(func() time.Time { return now }),
 		cryptoutil.WithTokenPrefix("s1_"),
 	)
+	defer codec.Close()
 	tok, _ := codec.Sign(map[string]string{"sub": "u1"}, 5*time.Minute)
 	var out map[string]string
 	_ = codec.Verify(tok, &out)

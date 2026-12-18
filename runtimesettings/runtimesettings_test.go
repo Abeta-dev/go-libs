@@ -361,6 +361,89 @@ func TestStore_InvalidateInflightPanicRecoveryBackoffAndDetachedCancel(t *testin
 	}
 }
 
+func TestStore_Round2PanicSafeOnErrorAndTimeoutBackoff(t *testing.T) {
+	t.Parallel()
+
+	// 1. Panicking onError hook in background runReload goroutine must NEVER crash process.
+	var failFirst atomic.Bool
+	failFirst.Store(true)
+	errHookDone := make(chan struct{})
+	panicHookStore, err := runtimesettings.New(
+		runtimesettings.FuncSource(func(_ context.Context) (map[string]string, error) {
+			if failFirst.Swap(false) {
+				return nil, errors.New("transient failure")
+			}
+			return map[string]string{"status": "recovered"}, nil
+		}),
+		runtimesettings.WithOnError(func(error) {
+			defer close(errHookDone)
+			panic("onError observer exploded")
+		}),
+		runtimesettings.WithInitial(map[string]string{"status": "seed"}),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := panicHookStore.Refresh(context.Background()); err == nil {
+		t.Fatal("expected initial Refresh failure")
+	}
+	<-errHookDone
+	if err := panicHookStore.Refresh(context.Background()); err != nil || panicHookStore.String("status", "") != "recovered" {
+		t.Fatalf("post-panic onError Refresh = (%v, %q), want recovered", err, panicHookStore.String("status", ""))
+	}
+
+	// 2. WithLoadTimeout expiration MUST engage WithErrorBackoff instead of hammering hung backend,
+	//    while explicit Invalidate() immediately clears backoff.
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	var calls atomic.Int32
+	var hang atomic.Bool
+	hang.Store(true)
+	timeoutStore, err := runtimesettings.New(
+		runtimesettings.FuncSource(func(ctx context.Context) (map[string]string, error) {
+			calls.Add(1)
+			if hang.Load() {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return map[string]string{"mode": "fresh"}, nil
+		}),
+		runtimesettings.WithTTL(30*time.Second),
+		runtimesettings.WithLoadTimeout(20*time.Millisecond),
+		runtimesettings.WithErrorBackoff(5*time.Second),
+		runtimesettings.WithClock(clockFn),
+		runtimesettings.WithInitial(map[string]string{"mode": "fallback"}),
+	)
+	if err != nil {
+		t.Fatalf("New timeoutStore: %v", err)
+	}
+
+	// Three consecutive reads against a hung backend must hit Source.Load ONLY ONCE due to backoff.
+	for i := range 3 {
+		if got := timeoutStore.String("mode", ""); got != "fallback" {
+			t.Fatalf("read[%d] = %q, want fallback", i, got)
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("load calls after timeout backoff = %d, want 1", got)
+	}
+
+	// Explicit Invalidate() clears backoff immediately and allows fresh load.
+	hang.Store(false)
+	timeoutStore.Invalidate()
+	if got := timeoutStore.String("mode", ""); got != "fresh" {
+		t.Fatalf("post-Invalidate String = %q, want fresh", got)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("load calls after Invalidate = %d, want 2", got)
+	}
+}
+
 func ExampleStore() {
 	src := runtimesettings.NewMapSource(map[string]string{
 		"max_concurrency": "250",

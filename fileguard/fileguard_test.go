@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/abeta-dev/go-libs/fileguard"
@@ -325,6 +326,133 @@ func TestVerify_CraftedZipHeaderSpoofAndCorruptEntries(t *testing.T) {
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+func TestVerify_Round2UTF16HTML5EventHandlersAndOOXMLMacros(t *testing.T) {
+	t.Parallel()
+
+	encodeUTF16 := func(s string, le, withBOM bool) []byte {
+		var out []byte
+		if withBOM {
+			if le {
+				out = append(out, 0xFF, 0xFE)
+			} else {
+				out = append(out, 0xFE, 0xFF)
+			}
+		}
+		for i := 0; i < len(s); i++ {
+			if le {
+				out = append(out, s[i], 0x00)
+			} else {
+				out = append(out, 0x00, s[i])
+			}
+		}
+		return out
+	}
+
+	// 1. UTF-16LE/BE BOM & NUL-interleaved payloads MUST be rejected.
+	utf16Payloads := [][]byte{
+		encodeUTF16("<script>alert(1)</script>", true, true),
+		encodeUTF16("<script>alert(1)</script>", false, true),
+		encodeUTF16("<svg onload=alert(1)>", true, false),
+		encodeUTF16("<svg onload=alert(1)>", false, false),
+		append([]byte{'x'}, encodeUTF16("<svg onload=alert(1)>", true, false)...),
+		append([]byte{'x'}, encodeUTF16("<script>alert(1)</script>", false, false)...),
+		[]byte("<\x00s\x00c\x00r\x00i\x00p\x00t\x00>"),
+	}
+	for i, p := range utf16Payloads {
+		if _, err := fileguard.Verify(p, "application/octet-stream"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("utf16Payloads[%d] err = %v, want ErrUnsafeContent", i, err)
+		}
+	}
+
+	// 2. HTML5 active tags, attributes, and inline on[a-z]+= event handlers MUST be rejected.
+	html5Payloads := [][]byte{
+		[]byte("<details open ontoggle=alert(1)>x</details>"),
+		[]byte("<input onfocus=alert(1) autofocus>"),
+		[]byte("<video><source onerror=alert(1)></video>"),
+		[]byte("<audio src=x onerror=alert(1)>"),
+		[]byte(`<form><button formaction="https://evil.example">go</button></form>`),
+		[]byte(`<link rel="stylesheet" href="https://evil.example/a.css">`),
+		[]byte(`<meta http-equiv="refresh" content="0;url=https://evil.example">`),
+		[]byte(`<base href="https://evil.example/">`),
+		[]byte(`<marquee onstart=alert(1)>hi</marquee>`),
+		[]byte(`<applet code="Evil.class">`),
+		[]byte(`<frameset></frameset>`),
+		[]byte(`<!doctype>`),
+		[]byte(`click javascript:alert(1)`),
+		[]byte(`formaction = "https://evil.example"`),
+		[]byte(`<x xlink:href="https://evil.example">`),
+		append(bytes.Repeat([]byte("a"), 600), []byte(`<div onpointerenter=alert(1)>hi</div>`)...),
+		append(bytes.Repeat([]byte("a"), 600), []byte(`<span onanimationstart = "alert(1)">hi</span>`)...),
+		append(bytes.Repeat([]byte("a"), 600), []byte(`<div title="a>b" onfocus=alert(1)>hi</div>`)...),
+		append(bytes.Repeat([]byte("a"), 600), []byte(`<div title="a<b" onfocus=alert(1)>hi</div>`)...),
+		append(bytes.Repeat([]byte("a"), 600), []byte(`<div title='a"b' ontoggle=alert(1)>hi</div>`)...),
+	}
+	for i, p := range html5Payloads {
+		if _, err := fileguard.Verify(p, "text/plain"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("html5Payloads[%d] (%q) err = %v, want ErrUnsafeContent", i, string(p), err)
+		}
+	}
+
+	// 3. Benign text with non-event "on=" / "online=" / "out=" / "formaction" prose must NOT false-positive.
+	benign := append(bytes.Repeat([]byte("hello "), 120), []byte(`online=true formaction info <note title="ok" out=1 on=1 on1=2 one_two=3>done</note>`)...)
+	if res, err := fileguard.Verify(benign, "text/plain"); err != nil || res.DetectedMIME != "text/plain" {
+		t.Fatalf("benign text = (%+v, %v), want text/plain", res, err)
+	}
+
+	// 4. OOXML international macro sheets (xl/intlMacroSheets/) -> ErrMacroDetected.
+	intlMacroZip := buildZip(t, map[string][]byte{
+		"[Content_Types].xml":           []byte(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`),
+		"xl/workbook.xml":               []byte("<workbook/>"),
+		"xl/intlMacroSheets/sheet1.xml": []byte("<xm:macrosheet/>"),
+	})
+	if _, err := fileguard.Verify(intlMacroZip, "application/zip"); !errors.Is(err, fileguard.ErrMacroDetected) {
+		t.Fatalf("xl/intlMacroSheets err = %v, want ErrMacroDetected", err)
+	}
+	if _, err := fileguard.Verify(intlMacroZip, "application/zip", fileguard.WithAllowMacros(true)); err != nil {
+		t.Fatalf("xl/intlMacroSheets with WithAllowMacros(true) err = %v", err)
+	}
+
+	// 5. [Content_Types].xml macro-enabled content types -> ErrMacroDetected.
+	macroContentTypes := []string{
+		"application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+		"application/vnd.ms-word.document.macroEnabled.main+xml",
+		"application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml",
+		"application/vnd.ms-office.vbaProject",
+		"application/vnd.ms-excel.macrosheet+xml",
+		"application/vnd.ms-excel.intlmacrosheet+xml",
+	}
+	for _, ct := range macroContentTypes {
+		ctXML := fmt.Sprintf(
+			`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">%s<Override PartName="/xl/workbook.xml" ContentType="%s"/></Types>`,
+			strings.Repeat(" ", 160),
+			ct,
+		)
+		z := buildZip(t, map[string][]byte{
+			"[Content_Types].xml": []byte(ctXML),
+			"xl/workbook.xml":     []byte("<workbook/>"),
+		})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrMacroDetected) {
+			t.Fatalf("Content_Types macro %q err = %v, want ErrMacroDetected", ct, err)
+		}
+		if _, err := fileguard.Verify(z, "application/zip", fileguard.WithAllowMacros(true)); err != nil {
+			t.Fatalf("Content_Types macro %q with WithAllowMacros(true) err = %v", ct, err)
+		}
+	}
+
+	// 6. Clean >128B [Content_Types].xml exercises streaming overlap window cleanly.
+	cleanCT := fmt.Sprintf(
+		`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">%s<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>`,
+		strings.Repeat(" ", 200),
+	)
+	cleanXLSX := buildZip(t, map[string][]byte{
+		"[Content_Types].xml": []byte(cleanCT),
+		"xl/workbook.xml":     []byte("<workbook/>"),
+	})
+	if res, err := fileguard.Verify(cleanXLSX, "application/zip"); err != nil || res.DetectedMIME != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" {
+		t.Fatalf("cleanXLSX = (%+v, %v)", res, err)
+	}
+}
 
 func ExampleVerify() {
 	pdf := []byte("%PDF-1.7\n%sample")

@@ -395,6 +395,157 @@ func TestMemoryBackend_PruneMonotonicAndCheckerNegativeRace(t *testing.T) {
 	}
 }
 
+type controlledSubjectBackend struct {
+	onSubjectAt func(ctx context.Context, subjectID string) (time.Time, bool, error)
+	onIsRevoked func(ctx context.Context, kind revocation.Kind, key string) (bool, error)
+}
+
+func (b *controlledSubjectBackend) IsRevoked(ctx context.Context, kind revocation.Kind, key string) (bool, error) {
+	if b.onIsRevoked != nil {
+		return b.onIsRevoked(ctx, kind, key)
+	}
+	return false, nil
+}
+
+func (b *controlledSubjectBackend) Revoke(context.Context, revocation.Kind, string, time.Time) error {
+	return nil
+}
+
+func (b *controlledSubjectBackend) SubjectRevokedAt(ctx context.Context, subjectID string) (time.Time, bool, error) {
+	return b.onSubjectAt(ctx, subjectID)
+}
+
+func (b *controlledSubjectBackend) RevokeSubjectAt(context.Context, string, time.Time, time.Time) error {
+	return nil
+}
+
+func TestChecker_Round2PositiveGenCheckMonotonicRevokedAtAndPanicHook(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time { return now }
+
+	// 1. Concurrent Invalidate() during slow SubjectRevokedAt positive lookup must NOT cache stale result.
+	invEntered := make(chan struct{})
+	invRelease := make(chan struct{})
+	var invLookupCount atomic.Int32
+	invBackend := &controlledSubjectBackend{
+		onSubjectAt: func(_ context.Context, _ string) (time.Time, bool, error) {
+			if invLookupCount.Add(1) == 1 {
+				close(invEntered)
+				<-invRelease
+				return now.Add(-time.Minute), true, nil
+			}
+			return time.Time{}, false, nil
+		},
+	}
+	invChk, err := revocation.NewChecker(invBackend, revocation.WithClock(clockFn), revocation.WithPositiveTTL(5*time.Minute))
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+	slowDone := make(chan struct{})
+	go func() {
+		defer close(slowDone)
+		_, _ = invChk.IsSubjectRevokedBefore(ctx, "usr-inv", now.Add(-2*time.Minute))
+	}()
+	<-invEntered
+	invChk.Invalidate(revocation.KindSubject, "usr-inv")
+	close(invRelease)
+	<-slowDone
+
+	if invChk.CacheLen() != 0 {
+		t.Fatalf("stale positive lookup cached after Invalidate: CacheLen = %d, want 0", invChk.CacheLen())
+	}
+	if rev, err := invChk.IsSubjectRevokedBefore(ctx, "usr-inv", now.Add(-2*time.Minute)); err != nil || rev {
+		t.Fatalf("post-invalidate lookup = (%v, %v), want (false, nil)", rev, err)
+	}
+
+	// 2. Out-of-order concurrent SubjectRevokedAt lookups at same gen must preserve newer revokedAt monotonically.
+	olderT := now.Add(-5 * time.Minute)
+	newerT := now.Add(-1 * time.Minute)
+	betweenT := now.Add(-3 * time.Minute)
+	monoEntered := make(chan struct{})
+	monoRelease := make(chan struct{})
+	var monoCall atomic.Int32
+	monoBackend := &controlledSubjectBackend{
+		onSubjectAt: func(_ context.Context, _ string) (time.Time, bool, error) {
+			if monoCall.Add(1) == 1 {
+				close(monoEntered)
+				<-monoRelease
+				return olderT, true, nil
+			}
+			return newerT, true, nil
+		},
+	}
+	monoChk, err := revocation.NewChecker(monoBackend, revocation.WithClock(clockFn), revocation.WithPositiveTTL(5*time.Minute))
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+	olderDone := make(chan struct{})
+	go func() {
+		defer close(olderDone)
+		_, _ = monoChk.IsSubjectRevokedBefore(ctx, "usr-mono", now.Add(-10*time.Minute))
+	}()
+	<-monoEntered
+	// Fast lookup caches newerT first (same gen).
+	if rev, err := monoChk.IsSubjectRevokedBefore(ctx, "usr-mono", betweenT); err != nil || !rev {
+		t.Fatalf("newerT check = (%v, %v), want (true, nil)", rev, err)
+	}
+	// Release slow lookup returning olderT; it must NOT downgrade cached newerT!
+	close(monoRelease)
+	<-olderDone
+	if rev, err := monoChk.IsSubjectRevokedBefore(ctx, "usr-mono", betweenT); err != nil || !rev {
+		t.Fatalf("after out-of-order olderT lookup, token at betweenT = (%v, %v), want (true, nil)", rev, err)
+	}
+
+	// 3. Out-of-order stale negative lookup at same gen must NOT overwrite an unexpired positive decision.
+	negEntered := make(chan struct{})
+	negRelease := make(chan struct{})
+	var negCall atomic.Int32
+	negBackend := &controlledSubjectBackend{
+		onIsRevoked: func(_ context.Context, _ revocation.Kind, _ string) (bool, error) {
+			if negCall.Add(1) == 1 {
+				close(negEntered)
+				<-negRelease
+				return false, nil
+			}
+			return true, nil
+		},
+	}
+	negChk, err := revocation.NewChecker(negBackend, revocation.WithClock(clockFn), revocation.WithPositiveTTL(5*time.Minute), revocation.WithNegativeTTL(time.Minute))
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+	negDone := make(chan struct{})
+	go func() {
+		defer close(negDone)
+		_, _ = negChk.IsTokenRevoked(ctx, "jti-mono")
+	}()
+	<-negEntered
+	if rev, err := negChk.IsTokenRevoked(ctx, "jti-mono"); err != nil || !rev {
+		t.Fatalf("fast positive check = (%v, %v), want (true, nil)", rev, err)
+	}
+	close(negRelease)
+	<-negDone
+	if rev, err := negChk.IsTokenRevoked(ctx, "jti-mono"); err != nil || !rev {
+		t.Fatalf("stale negative overwrote positive decision: (%v, %v)", rev, err)
+	}
+
+	// 4. Panicking onBackendError observer must NOT crash caller and preserves fail-closed semantics.
+	boom := errors.New("backend offline")
+	panicChk, err := revocation.NewChecker(
+		failingSubjectBackend{err: boom},
+		revocation.WithOnBackendError(func(error) { panic("observer panic") }),
+	)
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+	if rev, err := panicChk.IsTokenRevoked(ctx, "jti-boom"); !rev || !errors.Is(err, boom) {
+		t.Fatalf("panic observer fail-closed = (%v, %v), want (true, boom)", rev, err)
+	}
+}
+
 func ExampleChecker() {
 	backend := revocation.NewMemoryBackend()
 	checker, _ := revocation.NewChecker(backend)

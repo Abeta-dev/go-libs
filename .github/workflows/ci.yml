@@ -157,6 +157,7 @@ jobs:
           go test -fuzz=^FuzzJWTExtract$ -fuzztime=100000x ./ginmw
           go test -fuzz=^FuzzErrorChain$ -fuzztime=100000x ./apperror
           go test -fuzz=^FuzzDuration$ -fuzztime=100000x ./env
+          go test -fuzz=^FuzzParseDotEnv$ -fuzztime=100000x ./env
           go test -fuzz=^FuzzMaskEmail$ -fuzztime=100000x ./stringutil
           go test -fuzz=^FuzzParseTime$ -fuzztime=100000x ./timeutil
           go test -fuzz=^FuzzAddBusinessDays$ -fuzztime=100000x ./timeutil
@@ -170,6 +171,11 @@ jobs:
           go test -fuzz=^FuzzValidateOrigin$ -fuzztime=100000x ./loopbackguard
           go test -fuzz=^FuzzMatchPath$ -fuzztime=100000x ./impersonation
           go test -fuzz=^FuzzEvaluateRequest$ -fuzztime=100000x ./impersonation
+          go test -fuzz=^FuzzVerify$ -fuzztime=100000x ./fileguard
+          go test -fuzz=^FuzzScrubText$ -fuzztime=100000x ./piimask
+          go test -fuzz=^FuzzParse$ -fuzztime=100000x ./csvimport
+          go test -fuzz=^FuzzSignedToken$ -fuzztime=100000x ./cryptoutil
+          go test -fuzz=^FuzzSealerAndPKCE$ -fuzztime=100000x ./oauthstate
 
   security:
     name: Supply Chain & Vulnerability Scanner

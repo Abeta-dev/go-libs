@@ -134,6 +134,21 @@ func TestMergeShortCommitAppVersionAndMaps(t *testing.T) {
 	if asym.ShortCommit() != "ééééééé" {
 		t.Fatalf("UTF-8 ShortCommit() = %q", asym.ShortCommit())
 	}
+	// Whitespace-only overrides.Extra[k] must NOT wipe a non-blank base.Extra[k].
+	preserved := buildinfo.Merge(
+		buildinfo.Info{Extra: map[string]string{"env": "prod", "tier": "core"}},
+		buildinfo.Info{Extra: map[string]string{"env": "   ", "tier": "\t\n"}},
+	)
+	if preserved.Extra["env"] != "prod" || preserved.Extra["tier"] != "core" {
+		t.Fatalf("whitespace override wiped base.Extra: %+v", preserved.Extra)
+	}
+	if pm := preserved.Map(); pm["env"] != "prod" || pm["tier"] != "core" {
+		t.Fatalf("preserved.Map() = %+v", pm)
+	}
+	// Direct Info.Map() skips blank values without Merge.
+	if bm := base.Map(); bm["env"] != "staging" || bm["blank"] != "" {
+		t.Fatalf("base.Map() = %+v", bm)
+	}
 }
 
 func ExampleMerge() {

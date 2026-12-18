@@ -15,10 +15,14 @@ const (
 	redactedPhone       = "[REDACTED_PHONE]"
 	redactedID          = "[REDACTED_ID]"
 	redactedTaxID       = "[REDACTED_TAX_ID]"
+
+	sentinelPrefix   = "\uE000"
+	defaultSentinel  = "\uE000\uE001"
+	sentinelTagRunes = 7
 )
 
 var (
-	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:(?:%2[bB]|\+)?(?:[\d().\-]|%20|[ \t]+[\d(]){4,}|(?:https?://)?(?:www\.)?(?:wa\.me|api\.whatsapp\.com/send|web\.whatsapp\.com/send|t\.me|telegram\.me)/[^\s<>()\[\]"']*)`)
+	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:(?:%2[bB]|\+)?(?:[\d().\-]|%20|[ \t]+[\d(]){4,}|(?:https?://)?(?:www\.)?(?:(?:wa\.me|t\.me|telegram\.me)/[^\s<>()\[\]"']*|(?:api|web)\.whatsapp\.com/send[/?][^\s<>()\[\]"']*))`)
 	reEmail       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	reTaxID       = regexp.MustCompile(`\b[A-Z]{5}\d{4}[A-Z]\b`)
 	rePhoneE164   = regexp.MustCompile(`\+[1-9](?:\d{0,2}[ \t\-]?\(\d{2,4}\)(?:[ \t\-]?\d){5,10}|(?:[ \t\-]?\d){7,14})\b`)
@@ -167,11 +171,53 @@ func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []
 }
 
 func makeScrubSentinel(text string) string {
-	s := "\uE000\uE001"
-	for strings.Contains(text, s) {
-		s += "\uE001"
+	if !strings.Contains(text, sentinelPrefix) {
+		return defaultSentinel
 	}
-	return s
+	used := make(map[uint64]struct{})
+	for pos := 0; pos < len(text); {
+		idx := strings.Index(text[pos:], sentinelPrefix)
+		if idx < 0 {
+			break
+		}
+		pos += idx + len(sentinelPrefix)
+		if tag, ok := decodePUATag(text[pos:]); ok {
+			used[tag] = struct{}{}
+		}
+	}
+	for k := uint64(0); ; k++ {
+		if _, exists := used[k]; !exists {
+			return encodePUASentinel(k)
+		}
+	}
+}
+
+func encodePUASentinel(k uint64) string {
+	var buf [3 + sentinelTagRunes*3]byte
+	buf[0], buf[1], buf[2] = 0xEE, 0x80, 0x80
+	for i := sentinelTagRunes - 1; i >= 0; i-- {
+		off := 3 + i*3
+		buf[off] = 0xEE
+		buf[off+1] = 0x80
+		buf[off+2] = byte(0x81 + (k & 0x1F))
+		k >>= 5
+	}
+	return string(buf[:])
+}
+
+func decodePUATag(s string) (uint64, bool) {
+	if len(s) < sentinelTagRunes*3 {
+		return 0, false
+	}
+	var k uint64
+	for i := range sentinelTagRunes {
+		off := i * 3
+		if s[off] != 0xEE || s[off+1] != 0x80 || s[off+2] < 0x81 || s[off+2] > 0xA0 {
+			return 0, false
+		}
+		k = (k << 5) | uint64(s[off+2]-0x81)
+	}
+	return k, true
 }
 
 func resolvePlaceholder(custom, fallback string) string {

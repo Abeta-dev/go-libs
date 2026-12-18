@@ -164,11 +164,13 @@ func WithInitial(values map[string]string) Option {
 }
 
 type reloadFlight struct {
-	done        chan struct{}
-	cancel      context.CancelFunc
-	waiters     int
-	invalidated bool
-	err         error
+	done              chan struct{}
+	cancel            context.CancelFunc
+	waiters           int
+	gen               uint64
+	invalidated       bool
+	canceledByWaiters bool
+	err               error
 }
 
 // Store provides TTL-cached, singleflight-reloaded, fail-safe runtime settings
@@ -182,6 +184,7 @@ type Store struct {
 	onError      func(error)
 
 	mu         sync.Mutex
+	gen        uint64
 	values     map[string]string
 	loadedAt   time.Time
 	hasLoaded  bool
@@ -243,6 +246,7 @@ func (s *Store) Refresh(ctx context.Context) error {
 		done:    make(chan struct{}),
 		cancel:  cancel,
 		waiters: 1,
+		gen:     s.gen,
 	}
 	s.flight = flight
 	s.mu.Unlock()
@@ -257,8 +261,8 @@ func (s *Store) runReload(loadCtx context.Context, flight *reloadFlight) {
 	loaded, err := s.invokeLoad(loadCtx)
 
 	s.mu.Lock()
-	if !flight.invalidated {
-		if err == nil {
+	if !flight.invalidated && flight.gen == s.gen {
+		if err == nil && !flight.canceledByWaiters {
 			cp := make(map[string]string, len(loaded))
 			maps.Copy(cp, loaded)
 			s.values = cp
@@ -266,7 +270,8 @@ func (s *Store) runReload(loadCtx context.Context, flight *reloadFlight) {
 			s.hasLoaded = true
 			s.stale = false
 			s.hasFailed = false
-		} else {
+			s.gen++
+		} else if err != nil {
 			s.lastFailAt = s.nowFn()
 			s.hasFailed = true
 		}
@@ -278,9 +283,19 @@ func (s *Store) runReload(loadCtx context.Context, flight *reloadFlight) {
 	close(flight.done)
 	s.mu.Unlock()
 
-	if err != nil && s.onError != nil {
-		s.onError(err)
+	if err != nil {
+		s.notifyError(err)
 	}
+}
+
+func (s *Store) notifyError(err error) {
+	if s.onError == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	s.onError(err)
 }
 
 func (s *Store) invokeLoad(ctx context.Context) (loaded map[string]string, err error) {
@@ -301,10 +316,14 @@ func (s *Store) awaitReload(ctx context.Context, flight *reloadFlight) error {
 		s.mu.Lock()
 		flight.waiters--
 		if flight.waiters == 0 {
-			flight.invalidated = true
+			flight.canceledByWaiters = true
 			flight.cancel()
 			if s.flight == flight {
 				s.flight = nil
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && !flight.invalidated && flight.gen == s.gen {
+				s.lastFailAt = s.nowFn()
+				s.hasFailed = true
 			}
 		}
 		s.mu.Unlock()
@@ -317,6 +336,7 @@ func (s *Store) awaitReload(ctx context.Context, flight *reloadFlight) error {
 // last-known-good values as a fallback on error.
 func (s *Store) Invalidate() {
 	s.mu.Lock()
+	s.gen++
 	s.stale = true
 	s.hasFailed = false
 	if s.flight != nil {

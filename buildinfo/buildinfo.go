@@ -87,8 +87,10 @@ func Merge(base, overrides Info) Info {
 
 func copyTrimmedExtra(dst, src map[string]string) {
 	for k, v := range src {
-		if tk := strings.TrimSpace(k); tk != "" {
-			dst[tk] = v
+		tk := strings.TrimSpace(k)
+		tv := strings.TrimSpace(v)
+		if tk != "" && tv != "" {
+			dst[tk] = tv
 		}
 	}
 }

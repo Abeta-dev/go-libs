@@ -368,6 +368,12 @@ func (b *Batcher[T]) run() {
 			return
 		default:
 		}
+		select {
+		case req := <-b.manualFlushCh:
+			req.done <- b.drainSnapshot(req.ctx)
+			continue
+		default:
+		}
 
 		select {
 		case <-b.sizeSig:
@@ -406,6 +412,12 @@ func (b *Batcher[T]) drainBackgroundSnapshot() error {
 	remaining := b.Len()
 	var firstErr error
 	for remaining > 0 && !b.isClosing() {
+		select {
+		case req := <-b.manualFlushCh:
+			req.done <- b.drainSnapshot(req.ctx)
+			return firstErr
+		default:
+		}
 		batch, _ := b.popBatch(min(b.flushSize, remaining), false)
 		remaining -= len(batch)
 		if err := b.flushBackground(batch); err != nil && firstErr == nil {
@@ -419,6 +431,12 @@ func (b *Batcher[T]) drainSnapshot(ctx context.Context) error {
 	remaining := b.Len()
 	var firstErr error
 	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return firstErr
+		}
 		batch, _ := b.popBatch(min(b.flushSize, remaining), false)
 		remaining -= len(batch)
 		if err := b.invokeFlush(ctx, batch); err != nil && firstErr == nil {

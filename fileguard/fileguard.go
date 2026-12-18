@@ -93,22 +93,51 @@ var dangerousDeclaredMIMEs = map[string]struct{}{
 	"application/x-shellscript": {},
 }
 
-var activeMarkupTokens = []string{
-	"<svg",
-	"<!doctype html",
-	"<html",
-	"<script",
-	"<?xml",
-	"<iframe",
-	"<object",
-	"<embed",
-	"<body",
-	"<img",
-	"<style",
-	"<math",
-	"javascript:",
-	"vbscript:",
-	"data:text/html",
+const contentTypesTailKeep = 128
+
+var activeTagNames = []string{
+	"svg",
+	"!doctype",
+	"html",
+	"script",
+	"?xml",
+	"iframe",
+	"object",
+	"embed",
+	"body",
+	"img",
+	"style",
+	"math",
+	"details",
+	"input",
+	"video",
+	"audio",
+	"source",
+	"form",
+	"button",
+	"link",
+	"meta",
+	"base",
+	"marquee",
+	"applet",
+	"frameset",
+}
+
+var macroContentTypeSignatures = [][]byte{
+	[]byte("vnd.ms-excel.sheet.macroenabled"),
+	[]byte("vnd.ms-excel.template.macroenabled"),
+	[]byte("vnd.ms-excel.addin.macroenabled"),
+	[]byte("vnd.ms-excel.sheet.binary.macroenabled"),
+	[]byte("vnd.ms-excel.macrosheet"),
+	[]byte("vnd.ms-excel.intlmacrosheet"),
+	[]byte("vnd.ms-word.document.macroenabled"),
+	[]byte("vnd.ms-word.template.macroenabled"),
+	[]byte("vnd.ms-powerpoint.presentation.macroenabled"),
+	[]byte("vnd.ms-powerpoint.template.macroenabled"),
+	[]byte("vnd.ms-powerpoint.slideshow.macroenabled"),
+	[]byte("vnd.ms-powerpoint.addin.macroenabled"),
+	[]byte("vnd.ms-office.vbaproject"),
+	[]byte("vnd.ms-office.activex"),
 }
 
 var dangerousArchiveExts = []string{
@@ -344,37 +373,167 @@ func matchBinaryMagic(data []byte) string {
 
 func hasActiveMarkup(data []byte) bool {
 	body := bytes.TrimPrefix(data, utf8BOM)
-	for _, token := range activeMarkupTokens {
-		if containsFoldASCII(body, token) {
+	if scanActiveMarkup(body) {
+		return true
+	}
+	if len(body) >= 2 && bytes.IndexByte(body, 0) >= 0 {
+		buf := make([]byte, 0, len(body)/2+1)
+		for _, le := range [2]bool{true, false} {
+			for offset := range 2 {
+				folded := foldUTF16(body, buf, offset, le)
+				if scanActiveMarkup(folded) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func foldUTF16(src, dst []byte, offset int, littleEndian bool) []byte {
+	out := dst[:0]
+	for i := offset; i+1 < len(src); i += 2 {
+		var lo, hi byte
+		if littleEndian {
+			lo, hi = src[i], src[i+1]
+		} else {
+			hi, lo = src[i], src[i+1]
+		}
+		if hi == 0 && lo > 0 && lo < 0x80 {
+			out = append(out, lo)
+		} else {
+			out = append(out, 0xFF)
+		}
+	}
+	return out
+}
+
+func scanActiveMarkup(data []byte) bool {
+	inTag := false
+	var quote byte
+	for i := 0; i < len(data); i++ {
+		b := data[i]
+		switch asciiLower(b) {
+		case '<':
+			if matchActiveTag(data[i:]) {
+				return true
+			}
+			if quote == 0 && i+1 < len(data) && isASCIIAlpha(data[i+1]) {
+				inTag = true
+				quote = 0
+			}
+		case '"', '\'':
+			if inTag {
+				updateQuote(&quote, b)
+			}
+		case '>':
+			if inTag && quote == 0 {
+				inTag = false
+			}
+		case 'j', 'v', 'd', 'x', 'f', 'o':
+			if matchActiveAttrOrScheme(data, i, inTag && quote == 0) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func updateQuote(quote *byte, b byte) {
+	switch *quote {
+	case 0:
+		*quote = b
+	case b:
+		*quote = 0
+	}
+}
+
+func matchActiveTag(s []byte) bool {
+	rest := s[1:]
+	for _, tag := range activeTagNames {
+		if hasPrefixFoldASCII(rest, tag) && (len(rest) == len(tag) || !isASCIIAlphaNum(rest[len(tag)])) {
 			return true
 		}
 	}
 	return false
 }
 
-func containsFoldASCII(haystack []byte, lowerNeedle string) bool {
-	nLen := len(lowerNeedle)
-	if len(haystack) < nLen {
+func matchActiveAttrOrScheme(data []byte, i int, inTagAttr bool) bool {
+	tail := data[i:]
+	switch asciiLower(data[i]) {
+	case 'j':
+		return hasPrefixFoldASCII(tail, "javascript:")
+	case 'v':
+		return hasPrefixFoldASCII(tail, "vbscript:")
+	case 'd':
+		return hasPrefixFoldASCII(tail, "data:text/html")
+	case 'x':
+		return hasPrefixFoldASCII(tail, "xlink:href")
+	case 'f':
+		return isAttrBoundaryBefore(data, i) && matchAttrAssign(tail, "formaction")
+	default:
+		return inTagAttr && isAttrBoundaryBefore(data, i) && matchInlineEventHandler(tail)
+	}
+}
+
+func matchAttrAssign(tail []byte, lowerName string) bool {
+	if !hasPrefixFoldASCII(tail, lowerName) {
 		return false
 	}
-	first := lowerNeedle[0]
-	limit := len(haystack) - nLen
-	for i := 0; i <= limit; i++ {
-		if asciiLower(haystack[i]) != first {
-			continue
-		}
-		matched := true
-		for j := 1; j < nLen; j++ {
-			if asciiLower(haystack[i+j]) != lowerNeedle[j] {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return true
+	j := len(lowerName)
+	for j < len(tail) && isASCIIWhitespace(tail[j]) {
+		j++
+	}
+	return j < len(tail) && tail[j] == '='
+}
+
+func matchInlineEventHandler(tail []byte) bool {
+	if len(tail) < 4 || asciiLower(tail[0]) != 'o' || asciiLower(tail[1]) != 'n' {
+		return false
+	}
+	j := 2
+	for j < len(tail) && isASCIIAlpha(tail[j]) {
+		j++
+	}
+	if j == 2 {
+		return false
+	}
+	for j < len(tail) && isASCIIWhitespace(tail[j]) {
+		j++
+	}
+	return j < len(tail) && tail[j] == '='
+}
+
+func hasPrefixFoldASCII(data []byte, lowerPrefix string) bool {
+	if len(data) < len(lowerPrefix) {
+		return false
+	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		if asciiLower(data[i]) != lowerPrefix[i] {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+func isAttrBoundaryBefore(data []byte, i int) bool {
+	if i == 0 {
+		return true
+	}
+	prev := data[i-1]
+	return !isASCIIAlphaNum(prev) && prev != '_' && prev != '-'
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return isASCIIAlpha(b) || (b >= '0' && b <= '9')
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
 }
 
 func asciiLower(b byte) byte {
@@ -382,6 +541,58 @@ func asciiLower(b byte) byte {
 		return b + ('a' - 'A')
 	}
 	return b
+}
+
+type macroContentTypesWriter struct {
+	buf      []byte
+	detected bool
+}
+
+func (w *macroContentTypesWriter) Write(p []byte) (int, error) {
+	if !w.detected {
+		start := len(w.buf)
+		w.buf = append(w.buf, p...)
+		for i := start; i < len(w.buf); i++ {
+			w.buf[i] = asciiLower(w.buf[i])
+		}
+		if hasMacroContentType(w.buf) {
+			w.detected = true
+			w.buf = nil
+		} else if len(w.buf) > contentTypesTailKeep {
+			copy(w.buf, w.buf[len(w.buf)-contentTypesTailKeep:])
+			w.buf = w.buf[:contentTypesTailKeep]
+		}
+	}
+	return len(p), nil
+}
+
+func hasMacroContentType(lower []byte) bool {
+	for _, sig := range macroContentTypeSignatures {
+		if bytes.Contains(lower, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+type ooxmlParts struct {
+	contentTypes bool
+	word         bool
+	xl           bool
+	ppt          bool
+}
+
+func (p *ooxmlParts) record(cleanLower string) {
+	switch cleanLower {
+	case "[content_types].xml":
+		p.contentTypes = true
+	case "word/document.xml":
+		p.word = true
+	case "xl/workbook.xml":
+		p.xl = true
+	case "ppt/presentation.xml":
+		p.ppt = true
+	}
 }
 
 func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, totalUncompressed int64, err error) {
@@ -393,44 +604,52 @@ func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, tot
 		return "", 0, 0, fmt.Errorf("%w: entry count %d exceeds limit %d", ErrZipBomb, len(zr.File), cfg.maxZipEntries)
 	}
 
-	var hasContentTypes, hasWord, hasXL, hasPPT bool
+	var parts ooxmlParts
 	for _, f := range zr.File {
-		if f.Mode()&fs.ModeSymlink != 0 {
-			return "", 0, 0, fmt.Errorf("%w: symlink entry %q", ErrPathTraversal, f.Name)
-		}
-		if isUnsafeArchivePath(f.Name) {
-			return "", 0, 0, fmt.Errorf("%w: %q", ErrPathTraversal, f.Name)
-		}
-		if !cfg.allowMacros && isDangerousArchiveEntry(f.Name) {
-			return "", 0, 0, fmt.Errorf("%w: %q", ErrMacroDetected, f.Name)
-		}
-
-		inflated, readErr := readArchiveEntryBounded(f, cfg.maxUncompressedBytes-totalUncompressed)
-		if readErr != nil {
-			return "", 0, 0, readErr
+		inflated, cleanLower, entryErr := inspectArchiveEntry(f, cfg, cfg.maxUncompressedBytes-totalUncompressed)
+		if entryErr != nil {
+			return "", 0, 0, entryErr
 		}
 		totalUncompressed += inflated
-
 		if float64(totalUncompressed)/float64(len(data)) > cfg.maxCompressionRatio {
 			return "", 0, 0, fmt.Errorf("%w: compression ratio exceeds %.1f", ErrZipBomb, cfg.maxCompressionRatio)
 		}
-
-		switch strings.ToLower(path.Clean(f.Name)) {
-		case "[content_types].xml":
-			hasContentTypes = true
-		case "word/document.xml":
-			hasWord = true
-		case "xl/workbook.xml":
-			hasXL = true
-		case "ppt/presentation.xml":
-			hasPPT = true
-		}
+		parts.record(cleanLower)
 	}
 
-	return resolveOOXMLMIME(hasContentTypes, hasWord, hasXL, hasPPT), len(zr.File), totalUncompressed, nil
+	return resolveOOXMLMIME(parts.contentTypes, parts.word, parts.xl, parts.ppt), len(zr.File), totalUncompressed, nil
 }
 
-func readArchiveEntryBounded(f *zip.File, remaining int64) (int64, error) {
+func inspectArchiveEntry(f *zip.File, cfg config, remaining int64) (inflated int64, cleanLower string, err error) {
+	if f.Mode()&fs.ModeSymlink != 0 {
+		return 0, "", fmt.Errorf("%w: symlink entry %q", ErrPathTraversal, f.Name)
+	}
+	if isUnsafeArchivePath(f.Name) {
+		return 0, "", fmt.Errorf("%w: %q", ErrPathTraversal, f.Name)
+	}
+	if !cfg.allowMacros && isDangerousArchiveEntry(f.Name) {
+		return 0, "", fmt.Errorf("%w: %q", ErrMacroDetected, f.Name)
+	}
+
+	cleanLower = strings.ToLower(path.Clean(f.Name))
+	var ctScanner *macroContentTypesWriter
+	dst := io.Discard
+	if !cfg.allowMacros && cleanLower == "[content_types].xml" {
+		ctScanner = &macroContentTypesWriter{}
+		dst = ctScanner
+	}
+
+	inflated, err = readArchiveEntryBounded(f, remaining, dst)
+	if err != nil {
+		return 0, "", err
+	}
+	if ctScanner != nil && ctScanner.detected {
+		return 0, "", fmt.Errorf("%w: macro content type declared in %q", ErrMacroDetected, f.Name)
+	}
+	return inflated, cleanLower, nil
+}
+
+func readArchiveEntryBounded(f *zip.File, remaining int64, dst io.Writer) (int64, error) {
 	if f.UncompressedSize64 > math.MaxInt64 || int64(f.UncompressedSize64) > remaining {
 		return 0, fmt.Errorf("%w: entry %q exceeds uncompressed byte budget", ErrZipBomb, f.Name)
 	}
@@ -440,15 +659,15 @@ func readArchiveEntryBounded(f *zip.File, remaining int64) (int64, error) {
 	}
 	defer func() { _ = rc.Close() }()
 
-	return copyBoundedEntry(rc, f.Name, remaining)
+	return copyBoundedEntry(rc, dst, f.Name, remaining)
 }
 
-func copyBoundedEntry(rc io.Reader, name string, remaining int64) (int64, error) {
+func copyBoundedEntry(rc io.Reader, dst io.Writer, name string, remaining int64) (int64, error) {
 	limit := remaining
 	if limit < math.MaxInt64 {
 		limit++
 	}
-	n, err := io.Copy(io.Discard, io.LimitReader(rc, limit))
+	n, err := io.Copy(dst, io.LimitReader(rc, limit))
 	if err != nil {
 		return 0, fmt.Errorf("%w: corrupt archive entry %q: %w", ErrUnsafeContent, name, err)
 	}
@@ -502,6 +721,7 @@ func isDangerousArchiveEntry(name string) bool {
 		strings.Contains(lower, "/embeddings/") ||
 		strings.HasPrefix(lower, "embeddings/") ||
 		strings.Contains(lower, "xl/macrosheets/") ||
+		strings.Contains(lower, "xl/intlmacrosheets/") ||
 		strings.Contains(lower, "xl/dialogsheets/") ||
 		strings.Contains(lower, "oleobject") {
 		return true

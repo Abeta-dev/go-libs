@@ -235,8 +235,11 @@ func TestBatcher_OverflowPoliciesAndCancellation(t *testing.T) {
 	}
 
 	close(gate3)
-	if err := bBlock.Close(ctx); err != nil {
-		t.Fatalf("final Close err = %v", err)
+	if err := bBlock.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("final Close err = %v, want context.DeadlineExceeded", err)
+	}
+	if bBlock.Len() != 1 {
+		t.Fatalf("unpopped item should remain preserved after timed-out Close, Len() = %d", bBlock.Len())
 	}
 }
 
@@ -413,6 +416,8 @@ func TestBatcher_ClosePreservesErrOnTimeoutPanicOnErrorAndMultiBatchDrain(t *tes
 	tickCh := make(chan time.Time, 2)
 	drainStarted := make(chan struct{})
 	drainRelease := make(chan struct{})
+	closeFlushEntered := make(chan struct{})
+	closeFlushRelease := make(chan struct{})
 	drainBoom := errors.New("final drain failed")
 
 	// 1. Close timeout must NOT lose closeErr for subsequent Close calls,
@@ -425,6 +430,8 @@ func TestBatcher_ClosePreservesErrOnTimeoutPanicOnErrorAndMultiBatchDrain(t *tes
 				return nil
 			}
 			if items[0] == 2 {
+				close(closeFlushEntered)
+				<-closeFlushRelease
 				return drainBoom
 			}
 			return nil
@@ -449,20 +456,26 @@ func TestBatcher_ClosePreservesErrOnTimeoutPanicOnErrorAndMultiBatchDrain(t *tes
 	}()
 	time.Sleep(15 * time.Millisecond)
 
-	// Enqueue item 2 to be drained by Close (which returns drainBoom and panics in onError).
+	// Enqueue item 2 to be drained by Close (which blocks in-flight past shortCtx, returns drainBoom, and panics in onError).
 	_ = b.Enqueue(ctx, 2)
 
-	shortCtx, cancel := context.WithTimeout(ctx, 15*time.Millisecond)
+	shortCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	if err := b.Close(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("first Close timeout err = %v, want DeadlineExceeded", err)
-	}
+	closeErrCh := make(chan error, 1)
+	go func() {
+		closeErrCh <- b.Close(shortCtx)
+	}()
 	if err := <-flushErrCh; !errors.Is(err, batcher.ErrClosed) {
 		t.Fatalf("blocked Flush on Close err = %v, want ErrClosed", err)
 	}
-
-	// Release worker and verify subsequent Close observes the real drain error.
 	close(drainRelease)
+	<-closeFlushEntered
+	if err := <-closeErrCh; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first Close timeout err = %v, want DeadlineExceeded", err)
+	}
+
+	// Release final drain and verify subsequent Close observes the real drain error.
+	close(closeFlushRelease)
 	if err := b.Close(ctx); !errors.Is(err, drainBoom) {
 		t.Fatalf("second Close err = %v, want drainBoom", err)
 	}
@@ -528,6 +541,131 @@ func TestBatcher_ClosePreservesErrOnTimeoutPanicOnErrorAndMultiBatchDrain(t *tes
 	}
 	if err := b3.Close(ctx); err != nil {
 		t.Fatalf("b3.Close: %v", err)
+	}
+}
+
+func TestBatcher_Round2DrainCtxCheckAndYieldToManualFlush(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	// 1. drainSnapshot checks ctx.Err() BEFORE popBatch so canceled Flush preserves remaining batches.
+	type cancelCtxKey struct{}
+	tickCh1 := make(chan time.Time, 1)
+	bgEntered := make(chan struct{})
+	bgRelease := make(chan struct{})
+	var flushedDuringCanceled atomic.Int32
+	var cancelFlush context.CancelFunc
+	firstBatchErr := errors.New("batch1 err")
+
+	bCancel, err := batcher.New[int](
+		func(fCtx context.Context, items []int) error {
+			if items[0] == 0 {
+				close(bgEntered)
+				<-bgRelease
+				return nil
+			}
+			if fCtx.Value(cancelCtxKey{}) == "cancel-test" {
+				if flushedDuringCanceled.Add(1) == 1 {
+					cancelFlush()
+					return firstBatchErr
+				}
+			}
+			return nil
+		},
+		batcher.WithFlushSize(2),
+		batcher.WithMaxBuffer(10),
+		batcher.WithTicker(func(time.Duration) (<-chan time.Time, func()) { return tickCh1, func() {} }),
+	)
+	if err != nil {
+		t.Fatalf("New bCancel: %v", err)
+	}
+	_ = bCancel.Enqueue(ctx, 0)
+	tickCh1 <- time.Now()
+	<-bgEntered
+
+	// Buffer 6 items (3 batches of size 2) while worker is paused.
+	for i := 1; i <= 6; i++ {
+		_ = bCancel.Enqueue(ctx, i)
+	}
+	fCtx, fCancel := context.WithCancel(context.WithValue(ctx, cancelCtxKey{}, "cancel-test"))
+	cancelFlush = fCancel
+	flushDone := make(chan error, 1)
+	go func() {
+		flushDone <- bCancel.Flush(fCtx)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	close(bgRelease)
+	if err := <-flushDone; err == nil {
+		t.Fatal("expected canceled Flush to return error")
+	}
+	if err := bCancel.Close(ctx); err != nil {
+		t.Fatalf("bCancel.Close: %v", err)
+	}
+	if flushedDuringCanceled.Load() != 1 {
+		t.Fatalf("flushed batches during canceled drainSnapshot = %d, want 1", flushedDuringCanceled.Load())
+	}
+
+	// 2. drainBackgroundSnapshot yields to manualFlushCh between batches instead of starving Flush(ctx).
+	type ctxKey struct{}
+	var yielded atomic.Bool
+	for attempt := 0; attempt < 20 && !yielded.Load(); attempt++ {
+		t4 := make(chan time.Time, 1)
+		enter1 := make(chan struct{})
+		rel1 := make(chan struct{})
+		enter2 := make(chan struct{})
+		rel2 := make(chan struct{})
+		var c atomic.Int32
+		var manualHit atomic.Bool
+		bT, err := batcher.New[int](
+			func(fCtx context.Context, _ []int) error {
+				if fCtx.Value(ctxKey{}) == "manual" {
+					manualHit.Store(true)
+					return nil
+				}
+				switch c.Add(1) {
+				case 1:
+					close(enter1)
+					<-rel1
+				case 2:
+					close(enter2)
+					<-rel2
+				}
+				return nil
+			},
+			batcher.WithFlushSize(2),
+			batcher.WithMaxBuffer(20),
+			batcher.WithTicker(func(time.Duration) (<-chan time.Time, func()) { return t4, func() {} }),
+		)
+		if err != nil {
+			t.Fatalf("New bT: %v", err)
+		}
+		_ = bT.Enqueue(ctx, 1)
+		t4 <- time.Now()
+		<-enter1
+		for i := 0; i < 6; i++ {
+			_ = bT.Enqueue(ctx, i+2)
+		}
+		t4 <- time.Now()
+		close(rel1)
+		<-enter2
+		mCtx := context.WithValue(ctx, ctxKey{}, "manual")
+		mDone := make(chan error, 1)
+		go func() {
+			mDone <- bT.Flush(mCtx)
+		}()
+		time.Sleep(10 * time.Millisecond)
+		close(rel2)
+		if err := <-mDone; err != nil {
+			t.Fatalf("manual Flush err = %v", err)
+		}
+		if manualHit.Load() {
+			yielded.Store(true)
+		}
+		_ = bT.Close(ctx)
+	}
+	if !yielded.Load() {
+		t.Fatal("expected manual Flush to execute promptly with caller context")
 	}
 }
 

@@ -430,9 +430,9 @@ func (c *Checker) IsTokenRevoked(ctx context.Context, jti string) (bool, error) 
 		return c.handleBackendError(err)
 	}
 	if revoked {
-		c.setCache(ck, true, time.Time{}, c.positiveTTL, false, 0)
+		c.setCache(ck, true, time.Time{}, c.positiveTTL, startGen)
 	} else {
-		c.setCache(ck, false, time.Time{}, c.tokenNegativeTTL, true, startGen)
+		c.setCache(ck, false, time.Time{}, c.tokenNegativeTTL, startGen)
 	}
 	return revoked, nil
 }
@@ -458,9 +458,9 @@ func (c *Checker) IsSubjectRevokedBefore(ctx context.Context, subjectID string, 
 			return c.handleBackendError(err)
 		}
 		if revoked {
-			c.setCache(ck, true, revokedAt, c.positiveTTL, false, 0)
+			c.setCache(ck, true, revokedAt, c.positiveTTL, startGen)
 		} else {
-			c.setCache(ck, false, time.Time{}, c.negativeTTL, true, startGen)
+			c.setCache(ck, false, time.Time{}, c.negativeTTL, startGen)
 		}
 		return evaluateSubjectDecision(revoked, revokedAt, issuedAt), nil
 	}
@@ -470,9 +470,9 @@ func (c *Checker) IsSubjectRevokedBefore(ctx context.Context, subjectID string, 
 		return c.handleBackendError(err)
 	}
 	if revoked {
-		c.setCache(ck, true, time.Time{}, c.positiveTTL, false, 0)
+		c.setCache(ck, true, time.Time{}, c.positiveTTL, startGen)
 	} else {
-		c.setCache(ck, false, time.Time{}, c.negativeTTL, true, startGen)
+		c.setCache(ck, false, time.Time{}, c.negativeTTL, startGen)
 	}
 	return revoked, nil
 }
@@ -552,13 +552,21 @@ func evaluateSubjectDecision(revoked bool, revokedAt, issuedAt time.Time) bool {
 }
 
 func (c *Checker) handleBackendError(err error) (bool, error) {
-	if c.onBackendError != nil {
-		c.onBackendError(err)
-	}
+	c.notifyBackendError(err)
 	if c.failOpen {
 		return false, nil
 	}
 	return true, err
+}
+
+func (c *Checker) notifyBackendError(err error) {
+	if c.onBackendError == nil {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	c.onBackendError(err)
 }
 
 func (c *Checker) effectivePositiveTTL(expiresAt time.Time) time.Duration {
@@ -595,6 +603,7 @@ func (c *Checker) getCache(ck cacheKey) (cachedDecision, uint64, bool) {
 }
 
 func (c *Checker) recordRevocation(ck cacheKey, revokedAt time.Time, ttl time.Duration) {
+	now := c.nowFn()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -603,21 +612,22 @@ func (c *Checker) recordRevocation(ck cacheKey, revokedAt time.Time, ttl time.Du
 		c.deleteLocked(ck)
 		return
 	}
-	c.upsertLocked(ck, true, revokedAt, c.nowFn().Add(ttl))
+	c.upsertLocked(ck, true, revokedAt, now, now.Add(ttl))
 }
 
-func (c *Checker) setCache(ck cacheKey, revoked bool, revokedAt time.Time, ttl time.Duration, checkGen bool, expectedGen uint64) {
+func (c *Checker) setCache(ck cacheKey, revoked bool, revokedAt time.Time, ttl time.Duration, expectedGen uint64) {
 	if ttl <= 0 {
 		return
 	}
-	expiresAt := c.nowFn().Add(ttl)
+	now := c.nowFn()
+	expiresAt := now.Add(ttl)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if checkGen && c.gen != expectedGen {
+	if c.gen != expectedGen {
 		return
 	}
-	c.upsertLocked(ck, revoked, revokedAt, expiresAt)
+	c.upsertLocked(ck, revoked, revokedAt, now, expiresAt)
 }
 
 func (c *Checker) deleteLocked(ck cacheKey) {
@@ -627,9 +637,17 @@ func (c *Checker) deleteLocked(ck cacheKey) {
 	}
 }
 
-func (c *Checker) upsertLocked(ck cacheKey, revoked bool, revokedAt, expiresAt time.Time) {
+func (c *Checker) upsertLocked(ck cacheKey, revoked bool, revokedAt, now, expiresAt time.Time) {
 	if elem, ok := c.entries[ck]; ok {
 		dec := elem.Value.(*cachedDecision)
+		if now.Before(dec.expiresAt) && dec.revoked {
+			if !revoked {
+				return
+			}
+			if dec.revokedAt.IsZero() || (!revokedAt.IsZero() && dec.revokedAt.After(revokedAt)) {
+				revokedAt = dec.revokedAt
+			}
+		}
 		dec.revoked = revoked
 		dec.revokedAt = revokedAt
 		dec.expiresAt = expiresAt
