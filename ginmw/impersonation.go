@@ -29,8 +29,13 @@ type ImpersonationGuardConfig struct {
 	Now func() time.Time
 
 	// OnBlocked is invoked whenever an impersonated request is denied before
-	// aborting with the JSON error response.
+	// aborting with the error response.
 	OnBlocked func(*gin.Context, impersonation.Session, impersonation.Decision)
+
+	// OnDeniedWriter optionally overrides the default JSON error response written
+	// when an impersonated request is denied. The middleware always calls c.Abort()
+	// after invoking OnDeniedWriter so downstream handlers never execute.
+	OnDeniedWriter func(c *gin.Context, session impersonation.Session, decision impersonation.Decision)
 }
 
 // ImpersonationGuard enforces RFC 8693 impersonation safety policies on Gin
@@ -62,8 +67,6 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 			return
 		}
 
-		c.Request = c.Request.WithContext(impersonation.WithSession(c.Request.Context(), session))
-
 		decision := impersonation.EvaluateRequest(
 			c.Request.Method,
 			impersonation.RequestRawPath(c.Request.URL),
@@ -83,6 +86,11 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 			if cfg.OnBlocked != nil {
 				cfg.OnBlocked(c, session, decision)
 			}
+			if cfg.OnDeniedWriter != nil {
+				cfg.OnDeniedWriter(c, session, decision)
+				c.Abort()
+				return
+			}
 			status := http.StatusForbidden
 			code := impersonation.ErrorCodeBlocked
 			if isExpired {
@@ -98,6 +106,7 @@ func ImpersonationGuard(cfg ImpersonationGuardConfig) gin.HandlerFunc {
 			return
 		}
 
+		c.Request = c.Request.WithContext(impersonation.WithSession(c.Request.Context(), session))
 		c.Next()
 	}
 }

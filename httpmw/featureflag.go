@@ -29,6 +29,10 @@ type FeatureGateConfig struct {
 	// OnErrorFailOpen permits the request when Evaluator returns a non-nil error.
 	// Defaults to false (fail-closed with HTTP 403 FEATURE_DISABLED).
 	OnErrorFailOpen bool
+
+	// ErrorWriter optionally overrides the default HTTP 403 JSON error envelope
+	// written when flagKey is disabled or evaluation fails closed.
+	ErrorWriter ErrorWriter
 }
 
 type featureDisabledEnvelope struct {
@@ -42,7 +46,8 @@ type featureDisabledError struct {
 
 // RequireFeature gates downstream net/http handlers behind flagKey.
 // When disabled (or when evaluation fails and OnErrorFailOpen is false), it
-// responds with HTTP 403 JSON {"error":{"code":"FEATURE_DISABLED","message":"..."}}.
+// responds with HTTP 403 JSON {"error":{"code":"FEATURE_DISABLED","message":"..."}}
+// (or delegates to FeatureGateConfig.ErrorWriter when configured).
 func RequireFeature(flagKey string, cfg FeatureGateConfig) Middleware {
 	key := strings.TrimSpace(flagKey)
 	return func(next http.Handler) http.Handler {
@@ -52,14 +57,14 @@ func RequireFeature(flagKey string, cfg FeatureGateConfig) Middleware {
 				return
 			}
 			if cfg.Evaluator == nil {
-				writeFeatureDisabled(w, key)
+				writeFeatureDisabled(w, r, cfg.ErrorWriter, key)
 				return
 			}
 			var tenantID string
 			if cfg.TenantExtractor != nil {
 				tenantID = strings.TrimSpace(cfg.TenantExtractor(r))
 			} else {
-				tenantID = defaultFeatureTenantExtractor(r)
+				tenantID = tenantguard.TenantIDFromContext(r.Context())
 			}
 			enabled, err := cfg.Evaluator(r.Context(), tenantID, key)
 			if err != nil {
@@ -67,11 +72,11 @@ func RequireFeature(flagKey string, cfg FeatureGateConfig) Middleware {
 					next.ServeHTTP(w, r)
 					return
 				}
-				writeFeatureDisabled(w, key)
+				writeFeatureDisabled(w, r, cfg.ErrorWriter, key)
 				return
 			}
 			if !enabled {
-				writeFeatureDisabled(w, key)
+				writeFeatureDisabled(w, r, cfg.ErrorWriter, key)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -79,17 +84,14 @@ func RequireFeature(flagKey string, cfg FeatureGateConfig) Middleware {
 	}
 }
 
-func defaultFeatureTenantExtractor(r *http.Request) string {
-	if id := tenantguard.TenantIDFromContext(r.Context()); id != "" {
-		return id
-	}
-	return TenantIDFromContext(r.Context())
-}
-
-func writeFeatureDisabled(w http.ResponseWriter, flagKey string) {
+func writeFeatureDisabled(w http.ResponseWriter, r *http.Request, custom ErrorWriter, flagKey string) {
 	msg := "feature is disabled"
 	if flagKey != "" {
 		msg = "feature " + flagKey + " is disabled"
+	}
+	if custom != nil {
+		custom(w, r, http.StatusForbidden, "FEATURE_DISABLED", msg)
+		return
 	}
 	body, _ := json.Marshal(featureDisabledEnvelope{
 		Error: featureDisabledError{

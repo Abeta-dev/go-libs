@@ -94,6 +94,27 @@ func TestHTTPClient_InternalBranches(t *testing.T) {
 		Strategy:    retry.ExponentialJitter,
 	}, 2000)
 	_ = w3
+
+	// 5. ExponentialJitter clamps maxWait to MaxWait BEFORE multiplying by rand.Float64()
+	//    so high attempts spread across [0, MaxWait] instead of thundering-herd clamping at MaxWait.
+	const samples = 200
+	belowHalf := 0
+	for range samples {
+		w := computeRetryWait(retry.Config{
+			InitialWait: time.Second,
+			MaxWait:     5 * time.Second,
+			Strategy:    retry.ExponentialJitter,
+		}, 10)
+		if w < 0 || w > 5*time.Second {
+			t.Fatalf("jitter out of [0, 5s]: %v", w)
+		}
+		if w < 2500*time.Millisecond {
+			belowHalf++
+		}
+	}
+	if belowHalf < 40 {
+		t.Fatalf("ExponentialJitter collapsed near MaxWait (only %d/%d samples < 2.5s)", belowHalf, samples)
+	}
 }
 
 func TestDefaultTransportAndNewInstrumented(t *testing.T) {

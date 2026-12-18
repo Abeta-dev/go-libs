@@ -3,10 +3,15 @@
 package sse
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"hash/maphash"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -23,10 +28,27 @@ var (
 	ErrHubClosed = errors.New("sse: hub is closed")
 )
 
+// SlowConsumerPolicy controls how Hub handles a subscriber whose buffered event
+// channel is full during Publish or PublishAll.
+type SlowConsumerPolicy int
+
+const (
+	// SlowConsumerDrop drops the event for the saturated subscriber without blocking (default).
+	SlowConsumerDrop SlowConsumerPolicy = iota
+	// SlowConsumerClose evicts and closes the saturated subscriber cleanly so
+	// clients detect the disconnect and resynchronize.
+	SlowConsumerClose
+)
+
 type hubConfig struct {
-	shards     int
-	maxPerKey  int
-	bufferSize int
+	shards             int
+	maxPerKey          int
+	bufferSize         int
+	evictOldest        bool
+	onEvict            func(clientID string)
+	evictEvent         *Event
+	slowConsumerPolicy SlowConsumerPolicy
+	monotonicEventIDs  bool
 }
 
 // HubOption configures a Hub created by NewHub.
@@ -62,8 +84,49 @@ func WithBufferSize(n int) HubOption {
 	}
 }
 
+// WithEvictOldest switches per-key stream cap enforcement from rejecting new
+// subscriptions with ErrTooManyStreams to cleanly evicting the oldest active
+// subscription(s) for that key. If onEvict is non-nil, it is invoked outside
+// internal shard locks with each evicted subscription's client ID.
+func WithEvictOldest(onEvict func(clientID string)) HubOption {
+	return func(c *hubConfig) {
+		c.evictOldest = true
+		c.onEvict = onEvict
+	}
+}
+
+// WithEvictEvent configures a best-effort non-blocking Event (for example,
+// Event{Event: "stream.replaced"}) enqueued to an evicted subscription right
+// before its channels are closed under WithEvictOldest.
+func WithEvictEvent(ev Event) HubOption {
+	return func(c *hubConfig) {
+		cp := ev
+		c.evictEvent = &cp
+	}
+}
+
+// WithSlowConsumerPolicy configures how Hub responds when a subscriber's channel
+// buffer is full during Publish or PublishAll (SlowConsumerDrop or SlowConsumerClose).
+func WithSlowConsumerPolicy(policy SlowConsumerPolicy) HubOption {
+	return func(c *hubConfig) {
+		if policy == SlowConsumerDrop || policy == SlowConsumerClose {
+			c.slowConsumerPolicy = policy
+		}
+	}
+}
+
+// WithMonotonicEventIDs enables lock-free atomic monotonic event ID assignment
+// ("1", "2", ...) for published events whose Event.ID field is empty.
+func WithMonotonicEventIDs() HubOption {
+	return func(c *hubConfig) {
+		c.monotonicEventIDs = true
+	}
+}
+
 type subConfig struct {
-	silent bool
+	silent    bool
+	maxForKey int
+	clientID  string
 }
 
 // SubscribeOption configures an individual Subscription registered via Hub.Subscribe.
@@ -77,13 +140,46 @@ func WithSilent() SubscribeOption {
 	}
 }
 
+// WithMaxForKey overrides the per-key stream limit for this Subscribe call
+// (taking precedence over Hub's WithMaxPerKey when n > 0).
+func WithMaxForKey(n int) SubscribeOption {
+	return func(c *subConfig) {
+		if n > 0 {
+			c.maxForKey = n
+		}
+	}
+}
+
+// WithClientID assigns an explicit client identifier to the Subscription (returned
+// by Subscription.ID and passed to WithEvictOldest callbacks). When omitted, a
+// unique monotonic ID ("sub-<seq>") is generated automatically.
+func WithClientID(id string) SubscribeOption {
+	return func(c *subConfig) {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			c.clientID = trimmed
+		}
+	}
+}
+
 // Subscription represents a single subscriber stream registered in a Hub.
 type Subscription struct {
+	id        string
 	key       string
+	seq       uint64
 	events    chan Event
 	done      chan struct{}
 	silent    bool
 	closeOnce sync.Once
+}
+
+// ID returns the subscription's client identifier.
+func (s *Subscription) ID() string {
+	return s.id
+}
+
+// Key returns the subscription key registered in the Hub.
+func (s *Subscription) Key() string {
+	return s.key
 }
 
 // Events returns the read-only channel delivering published Event frames.
@@ -116,13 +212,21 @@ type hubShard struct {
 }
 
 // Hub is a thread-safe, lock-striped in-memory SSE pub/sub broker supporting
-// per-key fan-out, non-blocking backpressure drops, silent observers, and
-// bounded per-key stream quotas.
+// per-key fan-out, broadcast PublishAll, non-blocking or slow-consumer-evicting
+// backpressure, oldest-stream eviction, monotonic event IDs, silent observers,
+// and bounded per-key stream quotas.
 type Hub struct {
-	seed       maphash.Seed
-	shards     []hubShard
-	maxPerKey  int
-	bufferSize int
+	seed               maphash.Seed
+	shards             []hubShard
+	maxPerKey          int
+	bufferSize         int
+	evictOldest        bool
+	onEvict            func(clientID string)
+	evictEvent         *Event
+	slowConsumerPolicy SlowConsumerPolicy
+	monotonicEventIDs  bool
+	subSeq             atomic.Uint64
+	eventSeq           atomic.Uint64
 }
 
 // NewHub creates a new sharded in-memory SSE Hub configured with opts.
@@ -143,10 +247,15 @@ func NewHub(opts ...HubOption) *Hub {
 	}
 
 	return &Hub{
-		seed:       maphash.MakeSeed(),
-		shards:     shards,
-		maxPerKey:  cfg.maxPerKey,
-		bufferSize: cfg.bufferSize,
+		seed:               maphash.MakeSeed(),
+		shards:             shards,
+		maxPerKey:          cfg.maxPerKey,
+		bufferSize:         cfg.bufferSize,
+		evictOldest:        cfg.evictOldest,
+		onEvict:            cfg.onEvict,
+		evictEvent:         cfg.evictEvent,
+		slowConsumerPolicy: cfg.slowConsumerPolicy,
+		monotonicEventIDs:  cfg.monotonicEventIDs,
 	}
 }
 
@@ -157,8 +266,9 @@ func (h *Hub) shardFor(key string) *hubShard {
 }
 
 // Subscribe registers a new subscriber for key and returns its Subscription.
-// Returns ErrHubClosed after CloseAll, or ErrTooManyStreams if the per-key cap
-// configured by WithMaxPerKey has been reached.
+// Returns ErrHubClosed after CloseAll, or ErrTooManyStreams if the effective
+// per-key cap (WithMaxForKey or Hub's WithMaxPerKey) has been reached and
+// WithEvictOldest is not enabled.
 func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, error) {
 	var cfg subConfig
 	for _, opt := range opts {
@@ -167,45 +277,95 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 		}
 	}
 
+	limit := h.maxPerKey
+	if cfg.maxForKey > 0 {
+		limit = cfg.maxForKey
+	}
+
 	shard := h.shardFor(key)
 	shard.mu.Lock()
-	defer shard.mu.Unlock()
-
 	if shard.closed {
+		shard.mu.Unlock()
 		return nil, ErrHubClosed
 	}
 
 	group := shard.subs[key]
-	if h.maxPerKey > 0 && len(group) >= h.maxPerKey {
-		return nil, ErrTooManyStreams
+	var evictedIDs []string
+	if limit > 0 && len(group) >= limit {
+		if !h.evictOldest {
+			shard.mu.Unlock()
+			return nil, ErrTooManyStreams
+		}
+		evictedIDs = h.evictOldestLocked(group, len(group)-limit+1)
 	}
 	if group == nil {
 		group = make(map[*Subscription]struct{})
 		shard.subs[key] = group
 	}
 
+	seq := h.subSeq.Add(1)
+	clientID := cfg.clientID
+	if clientID == "" {
+		clientID = "sub-" + strconv.FormatUint(seq, 10)
+	}
 	sub := &Subscription{
+		id:     clientID,
 		key:    key,
+		seq:    seq,
 		events: make(chan Event, h.bufferSize),
 		done:   make(chan struct{}),
 		silent: cfg.silent,
 	}
 	group[sub] = struct{}{}
+	shard.mu.Unlock()
+
+	if h.onEvict != nil {
+		for _, id := range evictedIDs {
+			h.onEvict(id)
+		}
+	}
 	return sub, nil
 }
 
-// Unsubscribe removes sub from the hub and closes its channels cleanly.
-// Calling Unsubscribe multiple times, with a nil subscription, or with a
-// subscription belonging to another hub is a safe no-op.
-func (h *Hub) Unsubscribe(sub *Subscription) {
-	if sub == nil {
-		return
+func (h *Hub) evictOldestLocked(group map[*Subscription]struct{}, count int) []string {
+	victims := selectOldestSubs(group, count)
+	evicted := make([]string, 0, len(victims))
+	for _, oldest := range victims {
+		delete(group, oldest)
+		if h.evictEvent != nil {
+			ev := h.stampEventID(*h.evictEvent)
+			select {
+			case oldest.events <- ev:
+			default:
+			}
+		}
+		oldest.close()
+		evicted = append(evicted, oldest.id)
 	}
+	return evicted
+}
 
-	shard := h.shardFor(sub.key)
-	shard.mu.Lock()
-	defer shard.mu.Unlock()
+func selectOldestSubs(group map[*Subscription]struct{}, count int) []*Subscription {
+	if count == 1 {
+		var oldest *Subscription
+		for sub := range group {
+			if oldest == nil || sub.seq < oldest.seq {
+				oldest = sub
+			}
+		}
+		return []*Subscription{oldest}
+	}
+	ordered := make([]*Subscription, 0, len(group))
+	for sub := range group {
+		ordered = append(ordered, sub)
+	}
+	slices.SortFunc(ordered, func(a, b *Subscription) int {
+		return cmp.Compare(a.seq, b.seq)
+	})
+	return ordered[:min(count, len(ordered))]
+}
 
+func removeSubLocked(shard *hubShard, sub *Subscription) {
 	group, ok := shard.subs[sub.key]
 	if !ok {
 		return
@@ -220,27 +380,99 @@ func (h *Hub) Unsubscribe(sub *Subscription) {
 	sub.close()
 }
 
-// Publish delivers ev to every active subscriber of key without blocking.
-// Subscribers whose buffers are full have the frame dropped; returns the number
-// of subscribers that received the event.
-func (h *Hub) Publish(key string, ev Event) int {
-	shard := h.shardFor(key)
-	shard.mu.RLock()
-	defer shard.mu.RUnlock()
-
-	if shard.closed {
-		return 0
+// Unsubscribe removes sub from the hub and closes its channels cleanly.
+// Calling Unsubscribe multiple times, with a nil subscription, or with a
+// subscription belonging to another hub is a safe no-op.
+func (h *Hub) Unsubscribe(sub *Subscription) {
+	if sub == nil {
+		return
 	}
 
+	shard := h.shardFor(sub.key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	removeSubLocked(shard, sub)
+}
+
+func (h *Hub) stampEventID(ev Event) Event {
+	if h.monotonicEventIDs && ev.ID == "" {
+		ev.ID = strconv.FormatUint(h.eventSeq.Add(1), 10)
+	}
+	return ev
+}
+
+// Publish delivers ev to every active subscriber of key without blocking.
+// Subscribers whose buffers are full are handled according to WithSlowConsumerPolicy
+// (dropped by default, or evicted and closed under SlowConsumerClose).
+// Returns the number of subscribers that received the event.
+func (h *Hub) Publish(key string, ev Event) int {
+	shard := h.shardFor(key)
+
+	shard.mu.RLock()
+	if shard.closed {
+		shard.mu.RUnlock()
+		return 0
+	}
+	ev = h.stampEventID(ev)
+	delivered, slow := h.deliverGroupLocked(shard.subs[key], ev)
+	shard.mu.RUnlock()
+
+	if len(slow) > 0 {
+		h.evictSlowSubscribers(shard, slow)
+	}
+	return delivered
+}
+
+// PublishAll broadcasts ev to every active subscriber across all shards without
+// blocking. When WithMonotonicEventIDs is enabled and ev.ID is empty, a single
+// monotonic ID is stamped once for the broadcast. Returns total deliveries.
+func (h *Hub) PublishAll(ev Event) int {
+	ev = h.stampEventID(ev)
+	totalDelivered := 0
+	for i := range h.shards {
+		shard := &h.shards[i]
+		shard.mu.RLock()
+		if shard.closed {
+			shard.mu.RUnlock()
+			continue
+		}
+		var slow []*Subscription
+		for _, group := range shard.subs {
+			n, groupSlow := h.deliverGroupLocked(group, ev)
+			totalDelivered += n
+			slow = append(slow, groupSlow...)
+		}
+		shard.mu.RUnlock()
+
+		if len(slow) > 0 {
+			h.evictSlowSubscribers(shard, slow)
+		}
+	}
+	return totalDelivered
+}
+
+func (h *Hub) deliverGroupLocked(group map[*Subscription]struct{}, ev Event) (int, []*Subscription) {
 	delivered := 0
-	for sub := range shard.subs[key] {
+	var slow []*Subscription
+	for sub := range group {
 		select {
 		case sub.events <- ev:
 			delivered++
 		default:
+			if h.slowConsumerPolicy == SlowConsumerClose {
+				slow = append(slow, sub)
+			}
 		}
 	}
-	return delivered
+	return delivered, slow
+}
+
+func (h *Hub) evictSlowSubscribers(shard *hubShard, slow []*Subscription) {
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	for _, sub := range slow {
+		removeSubLocked(shard, sub)
+	}
 }
 
 // PublishJSON marshals payload as compact JSON and publishes it under eventType

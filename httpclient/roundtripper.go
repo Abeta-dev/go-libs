@@ -11,6 +11,8 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/abeta-dev/go-libs/circuitbreaker"
@@ -20,7 +22,11 @@ import (
 )
 
 // DefaultMaxRetryBodySize defines the maximum request body size (10MB) buffered into memory for retry rewind.
-const DefaultMaxRetryBodySize = 10 * 1024 * 1024 // 10MB
+const (
+	DefaultMaxRetryBodySize = 10 * 1024 * 1024 // 10MB
+	defaultMaxRetryAfter    = 60 * time.Second
+	maxRetryDrainBytes      = 64 << 10 // 64 KiB keep-alive drain cap before closing retryable response bodies
+)
 
 type multiReadCloser struct {
 	io.Reader
@@ -57,30 +63,52 @@ type resilientTransport struct {
 }
 
 func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := prepareRequestBody(req); err != nil {
-		return nil, err
-	}
-
 	// Layer 1 (Outermost): Rate Limiting
-	// Drop excess requests immediately before spending circuit breaker or retry budget.
+	// Drop excess requests immediately before buffering bodies or spending circuit breaker/retry budget.
 	if err := rt.checkRateLimit(req); err != nil {
 		return nil, err
 	}
 
-	ctx := req.Context()
+	workReq := *req
+	if rt.canRetry(&workReq) {
+		if err := prepareRequestBody(&workReq); err != nil {
+			return nil, err
+		}
+	}
+
+	ctx := workReq.Context()
 	var totalCancel context.CancelFunc
 	if rt.opts.totalTimeout > 0 {
 		ctx, totalCancel = context.WithTimeout(ctx, rt.opts.totalTimeout)
 	}
 
 	//nolint:bodyclose // response body ownership transfers to caller (wrapped with totalCancel)
-	resp, err := rt.dispatch(ctx, req)
+	resp, err := rt.dispatch(ctx, &workReq)
 	if err != nil {
 		attachCancelToResponse(nil, totalCancel)
 		return nil, err
 	}
 	attachCancelToResponse(resp, totalCancel)
 	return resp, nil
+}
+
+func (rt *resilientTransport) canRetry(req *http.Request) bool {
+	if rt.opts.retryCfg.Attempts <= 1 {
+		return false
+	}
+	if rt.opts.idempotentRetryOnly && !isIdempotentMethod(req.Method) {
+		return false
+	}
+	return true
+}
+
+func isIdempotentMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodPut, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 func (rt *resilientTransport) dispatch(ctx context.Context, req *http.Request) (*http.Response, error) {
@@ -161,14 +189,19 @@ func (rt *resilientTransport) roundTripCircuitBreaker(ctx context.Context, req *
 	return resp, nil
 }
 
-func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Request) (*http.Response, error) {
+func (rt *resilientTransport) effectiveAttempts(req *http.Request) int {
 	attempts := rt.opts.retryCfg.Attempts
-	if attempts <= 0 {
-		attempts = 1
+	if attempts <= 0 || (rt.opts.idempotentRetryOnly && !isIdempotentMethod(req.Method)) {
+		return 1
 	}
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
-		attempts = 1
+		return 1
 	}
+	return attempts
+}
+
+func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Request) (*http.Response, error) {
+	attempts := rt.effectiveAttempts(req)
 
 	var lastResp *http.Response
 	var lastErr error
@@ -178,29 +211,41 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 			return nil, err
 		}
 
-		resp, retryable, err := rt.performAttempt(ctx, req, attempt)
+		resp, retryable, duration, err := rt.performAttempt(ctx, req, attempt)
+		willRetry := retryable && attempt < attempts-1 &&
+			(rt.opts.retryCfg.ShouldRetry == nil || rt.opts.retryCfg.ShouldRetry(err))
+
+		if rt.opts.onAttempt != nil {
+			rt.opts.onAttempt(AttemptInfo{
+				Request:   req,
+				Response:  resp,
+				Err:       err,
+				Attempt:   attempt + 1,
+				Duration:  duration,
+				WillRetry: willRetry,
+			})
+		}
+
 		if !retryable {
-			return resp, nil
+			return resp, err
 		}
 
 		lastResp = resp
 		lastErr = err
 
-		if rt.opts.retryCfg.ShouldRetry != nil && !rt.opts.retryCfg.ShouldRetry(lastErr) {
+		if !willRetry {
 			break
 		}
 
-		if attempt == attempts-1 {
-			break
-		}
-
+		retryAfter := extractRetryAfter(lastResp)
 		if lastResp != nil && lastResp.Body != nil {
+			_, _ = io.CopyN(io.Discard, lastResp.Body, maxRetryDrainBytes)
 			_ = lastResp.Body.Close()
 			lastResp = nil
 		}
 
-		if err := rt.backoffWait(ctx, attempt); err != nil {
-			return nil, err
+		if waitErr := rt.backoffWait(ctx, attempt, retryAfter); waitErr != nil {
+			return nil, waitErr
 		}
 	}
 
@@ -210,7 +255,14 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 	return nil, lastErr
 }
 
-func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Request, attempt int) (*http.Response, bool, error) {
+func extractRetryAfter(resp *http.Response) string {
+	if resp == nil || (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
+		return ""
+	}
+	return resp.Header.Get("Retry-After")
+}
+
+func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Request, attempt int) (*http.Response, bool, time.Duration, error) {
 	attemptCtx := ctx
 	var cancel context.CancelFunc
 	if rt.opts.perAttemptTimeout > 0 {
@@ -228,9 +280,11 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 	attemptReq := req.Clone(attemptCtx)
 	if attempt > 0 && req.GetBody != nil {
 		body, err := req.GetBody()
-		if err == nil {
-			attemptReq.Body = body
+		if err != nil {
+			attachCancelToResponse(nil, cancel)
+			return nil, false, 0, fmt.Errorf("httpclient: rewind request body: %w", err)
 		}
+		attemptReq.Body = body
 	}
 
 	if rt.opts.tracer != nil {
@@ -241,7 +295,8 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 	rt.opts.metrics.Requests.Inc()
 
 	resp, err := rt.opts.transport.RoundTrip(attemptReq)
-	rt.opts.metrics.Duration.Observe(rt.opts.clock.Since(startTime).Seconds())
+	duration := rt.opts.clock.Since(startTime)
+	rt.opts.metrics.Duration.Observe(duration.Seconds())
 
 	if span != nil && err != nil {
 		span.RecordError(err)
@@ -252,21 +307,37 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 		attachCancelToResponse(nil, cancel)
 		rt.opts.metrics.Failures.Inc()
 		if attemptCtx.Err() != nil && ctx.Err() == nil {
-			return nil, true, ErrAttemptTimeout
+			return nil, true, duration, ErrAttemptTimeout
 		}
-		return nil, true, err
+		return nil, true, duration, err
+	case resp.StatusCode == http.StatusTooManyRequests:
+		attachCancelToResponse(resp, cancel)
+		rt.opts.metrics.Failures.Inc()
+		return resp, true, duration, fmt.Errorf("httpclient: rate limited HTTP %d", resp.StatusCode)
 	case resp.StatusCode >= 500:
 		attachCancelToResponse(resp, cancel)
 		rt.opts.metrics.Failures.Inc()
-		return resp, true, fmt.Errorf("httpclient: server error HTTP %d", resp.StatusCode)
+		return resp, true, duration, fmt.Errorf("httpclient: server error HTTP %d", resp.StatusCode)
 	default:
 		attachCancelToResponse(resp, cancel)
-		return resp, false, nil
+		return resp, false, duration, nil
 	}
 }
 
-func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int) error {
+func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int, retryAfterHeader string) error {
 	wait := computeRetryWait(rt.opts.retryCfg, attempt)
+	if retryAfterHeader != "" {
+		if ra, ok := parseRetryAfter(retryAfterHeader, rt.opts.clock.Now()); ok {
+			wait = ra
+			maxCap := rt.opts.retryCfg.MaxWait
+			if maxCap <= 0 {
+				maxCap = defaultMaxRetryAfter
+			}
+			if wait > maxCap {
+				wait = maxCap
+			}
+		}
+	}
 	if wait <= 0 {
 		return nil
 	}
@@ -278,6 +349,39 @@ func (rt *resilientTransport) backoffWait(ctx context.Context, attempt int) erro
 	case <-timer.C():
 		return nil
 	}
+}
+
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0, true
+		}
+		const maxSecs = int64(math.MaxInt64 / time.Second)
+		if secs > maxSecs {
+			secs = maxSecs
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if ts, err := http.ParseTime(v); err == nil {
+		delta := ts.Sub(now)
+		if delta <= 0 {
+			return 0, true
+		}
+		return delta, true
+	}
+	return 0, false
+}
+
+func safeDurationMul(d time.Duration, factor float64) time.Duration {
+	prod := float64(d) * factor
+	if prod >= float64(math.MaxInt64) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(prod)
 }
 
 func computeRetryWait(cfg retry.Config, attempt int) time.Duration {
@@ -292,15 +396,16 @@ func computeRetryWait(cfg retry.Config, attempt int) time.Duration {
 	var wait time.Duration
 	switch cfg.Strategy {
 	case retry.Linear:
-		wait = cfg.InitialWait * time.Duration(attempt+1)
+		wait = safeDurationMul(cfg.InitialWait, float64(attempt+1))
 	case retry.Exponential:
-		mult := math.Pow(2, float64(expAttempt))
-		wait = time.Duration(float64(cfg.InitialWait) * mult)
+		wait = safeDurationMul(cfg.InitialWait, math.Pow(2, float64(expAttempt)))
 	case retry.ExponentialJitter:
-		mult := math.Pow(2, float64(expAttempt))
-		maxWait := float64(cfg.InitialWait) * mult
+		maxWait := safeDurationMul(cfg.InitialWait, math.Pow(2, float64(expAttempt)))
+		if cfg.MaxWait > 0 && maxWait > cfg.MaxWait {
+			maxWait = cfg.MaxWait
+		}
 		//nolint:gosec // G404: pseudo-random jitter is appropriate for network retry backoff
-		wait = time.Duration(rand.Float64() * maxWait)
+		return time.Duration(rand.Float64() * float64(maxWait))
 	case retry.Constant:
 		wait = cfg.InitialWait
 	default:

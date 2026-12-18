@@ -15,8 +15,8 @@ func TestMetricsTracker_QuantileInterpolationAndOverflow(t *testing.T) {
 	// 1. Two observations across distinct buckets: 2ms (<= 0.005) and 200ms (0.1 < x <= 0.25).
 	tr := NewMetricsTracker(WithServiceName("checkout-api"))
 	tr.RequestsTotal.Add(2)
-	tr.recordObservation(http.StatusOK, 2*time.Millisecond)
-	tr.recordObservation(http.StatusOK, 200*time.Millisecond)
+	tr.RecordObservation(http.StatusOK, 2*time.Millisecond)
+	tr.RecordObservation(http.StatusOK, 200*time.Millisecond)
 
 	// p50 -> rank = 1.0 -> upper edge of [0, 0.005] = 0.005s (5ms).
 	if got := tr.Quantile(0.50); math.Abs(got-0.005) > 1e-9 {
@@ -34,7 +34,7 @@ func TestMetricsTracker_QuantileInterpolationAndOverflow(t *testing.T) {
 	// 2. Overflow (+Inf) observation beyond 10s returns highest finite bucket bound (10.0s).
 	overflow := NewMetricsTracker()
 	overflow.RequestsTotal.Add(1)
-	overflow.recordObservation(http.StatusGatewayTimeout, 15*time.Second)
+	overflow.RecordObservation(http.StatusGatewayTimeout, 15*time.Second)
 	if got := overflow.Quantile(0.95); got != 10.0 {
 		t.Fatalf("Quantile(0.95) for >10s overflow = %v, want 10.0", got)
 	}

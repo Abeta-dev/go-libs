@@ -1,6 +1,6 @@
 # `httpclient` — Resilient Outbound HTTP Client & RoundTripper
 
-Package `httpclient` wraps `net/http` with composable circuit breaking (`circuitbreaker.Breaker`), exponential-backoff retries (`retry.Config`), deterministic clock injection (`clock.Clock`), and RED metrics (`metrics.Counter` / `metrics.Histogram`).
+Package `httpclient` wraps `net/http` with composable rate limiting, circuit breaking (`circuitbreaker.Breaker`), exponential-backoff retries (`retry.Config`) with lazy body buffering (skipping the 10 MiB buffer when `Attempts <= 1` or non-idempotent under `WithIdempotentRetryOnly(true)`), RFC 9110 `429 Too Many Requests` + `Retry-After` backoff clamping, per-attempt observer hooks (`AttemptInfo`, `WithOnAttempt`), deterministic clock injection (`clock.Clock`), and RED metrics (`metrics.Counter` / `metrics.Histogram`).
 
 ## Usage
 

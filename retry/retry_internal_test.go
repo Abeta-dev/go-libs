@@ -45,4 +45,25 @@ func TestComputeWait_OverflowAndBounds(t *testing.T) {
 	if dJitter < 0 || dJitter > time.Second {
 		t.Fatalf("expected jitter bounded in [0, 1s], got %v", dJitter)
 	}
+
+	// ExponentialJitter clamps ceiling to MaxWait BEFORE multiplying by rand.Float64()
+	// so high attempts spread across [0, MaxWait] instead of collapsing at MaxWait.
+	const samples = 200
+	belowHalf := 0
+	for range samples {
+		d := computeWait(Config{
+			InitialWait: time.Second,
+			MaxWait:     5 * time.Second,
+			Strategy:    ExponentialJitter,
+		}, 10)
+		if d < 0 || d > 5*time.Second {
+			t.Fatalf("jitter out of [0, 5s]: %v", d)
+		}
+		if d < 2500*time.Millisecond {
+			belowHalf++
+		}
+	}
+	if belowHalf < 40 {
+		t.Fatalf("ExponentialJitter collapsed near MaxWait (only %d/%d samples < 2.5s)", belowHalf, samples)
+	}
 }

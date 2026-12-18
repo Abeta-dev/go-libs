@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, SSRF urlguard, stdlib httpmw, strict CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, RFC 8693 impersonation safety guards, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, tenant-scoped idempotency & pgstore adapter, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.13.0 (ginmw including EdgeCache, RequireFeature & ImpersonationGuard, httpmw including RequireFeature, ImpersonationGuard & WithRecoveryErrorWriter, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, idempotency/pgstore, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
+description: HTTP server/client, SSRF urlguard, stdlib httpmw full parity, strict real-preflight CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, RFC 8693 impersonation safety guards, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, tenant-scoped idempotency & pgstore adapter, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.14.0 (ginmw & httpmw sharing canonical MetricsTracker, EdgeCache, RequireTenant, Logger, RequireFeature, ImpersonationGuard & ErrorWriter, plus httpmw.LoopbackOnly & pure-stdlib httpmw.Idempotency, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, idempotency/pgstore, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.13.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.14.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -56,14 +56,14 @@ r.Use(
 
 ## 2. SSE-Safe Compression & Precompressed SPA Server (`compress` + `ginmw`)
 
-- Use `compress.Middleware(cfg...)` on standard `net/http` routers or `ginmw.Compress(cfg...)` on Gin routers. Server-Sent Events (`Content-Type` or `Accept: text/event-stream`) and WebSocket upgrades (`Connection: upgrade` / `Upgrade`) bypass compression and buffering automatically.
+- Use `compress.Middleware(cfg...)` or `compress.New(compress.WithSkipFunc(skipFn))` on standard `net/http` routers or `ginmw.Compress(cfg...)` on Gin routers. Server-Sent Events (`Content-Type` or `Accept: text/event-stream`), WebSocket upgrades (`Connection: upgrade` / `Upgrade`), and requests matching `SkipFunc` bypass compression and buffering automatically.
 - Serve build-time `<file>.br` / `<file>.gz` sidecar assets (e.g. KMP WasmJS bundles) with SPA fallback and escaped HTML `<meta>` CSRF token injection using `compress.PrecompressedFileServer(dir, compress.WithSPAFallback("index.html"), compress.WithCSRFMetaToken(guard.Token()))` or `compress.PrecompressedFS(embedFS, ...)`.
 
 ## 3. Version-Gated ETag & Local-First Loopback Security (`etag`, `securityheaders`, `loopbackguard`, `sse`, `httpmw`)
 
 - Use `etag.Middleware` / `ginmw.ETag` (or `etag.WriteVersionedJSON`) with `etag.WithAppVersion(v)`, `etag.WithIgnoreJSONKeys("cached_at_iso", "generated_at_iso")`, and `etag.WithCacheControl("private, no-cache")` for `304 Not Modified` caching and `X-Client-App-Version` auto-bust.
-- For local-first desktop BFFs (`http://127.0.0.1`), combine `securityheaders.New(securityheaders.WithDisableHSTS(), securityheaders.WithCacheControl("private, no-cache"), securityheaders.WithCSPResolver(resolverFn))`, `loopbackguard.ValidateLoopbackAddr(addr)`, and `loopbackguard.New(...)` (`WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass`).
-- Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(15*time.Second))` to proxy upstream SSE streams, and `sse.NewHub(sse.WithShardCount(32), sse.WithMaxPerKey(10), sse.WithBufferSize(64))` (`Subscribe`, `WithSilent`, `Publish`, `PublishJSON`, `ActiveCount`, `TotalStreams`, `CloseKey`, `CloseAll`) for sharded in-memory fan-out.
+- For local-first desktop BFFs (`http://127.0.0.1`), combine `securityheaders.New(securityheaders.WithDisableHSTS(), securityheaders.WithHSTSOnlyOverHTTPS(true), securityheaders.WithFrameOptionsResolver(...), securityheaders.WithCOOP("same-origin"), securityheaders.WithDisableXSSProtection(), securityheaders.WithCacheControl("private, no-cache"), securityheaders.WithCSPResolver(resolverFn))`, `loopbackguard.ValidateLoopbackAddr(addr)` / `loopbackguard.IsLoopbackRemoteAddr(r.RemoteAddr)`, `httpmw.LoopbackOnly(...)`, and `loopbackguard.New(...)` (`WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass`).
+- Use `sse.Handler` / `ginmw.SSE` with `sse.WithHeartbeat(15*time.Second)` for AI token streaming, `sse.RelayStream(ctx, w, src, sse.WithRelayHeartbeat(15*time.Second))` to proxy upstream SSE streams, and `sse.NewHub(sse.WithShardCount(32), sse.WithMaxPerKey(10), sse.WithBufferSize(64), sse.WithEvictOldest(onEvict), sse.WithSlowConsumerPolicy(sse.SlowConsumerClose), sse.WithMonotonicEventIDs())` (`Subscribe`, `WithMaxForKey`, `WithClientID`, `WithSilent`, `Publish`, `PublishJSON`, `PublishAll`, `ActiveCount`, `TotalStreams`, `CloseKey`, `CloseAll`) for sharded in-memory fan-out.
 - Use `urlguard.Validate` / `urlguard.Clean` to validate outbound URLs against SSRF (rejecting single-label internal DNS hosts by default unless `WithAllowSingleLabelHost(true)` is set), wire `urlguard.SafeDialContext(&net.Dialer{...})` or `urlguard.SafeDialFunc(customDial, ...)` into `http.Transport.DialContext` (or pre-check hosts with `urlguard.ResolveAndValidateIPs`), and wire `urlguard.SafeCheckRedirect()` into `http.Client.CheckRedirect` to enforce exact redirect hop limits (including `WithMaxRedirects(0)`), re-validate every hop, prevent HTTPS-to-HTTP downgrades, and strip `Authorization`/`Cookie`/`Proxy-Authorization` across cross-origin redirects.
 - Use `recovery.Middleware(recovery.WithPanicHook(hook), recovery.WithErrorWriter(errWriter), recovery.WithDisableDefaultLog())` (or `httpmw.Recovery(httpmw.WithRecoveryErrorWriter(...))` / `ginmw.Recovery(ginmw.WithRecoveryErrorWriter(...))`) — all re-panic `http.ErrAbortHandler` immediately and avoid duplicate 500 writes once headers are committed.
 - Use `idempotency.Middleware(store, idempotency.WithKeyScope(scopeFn), idempotency.WithMaxResponseBytes(1<<20))` to isolate idempotency keys per tenant/actor/endpoint and bound response capture; wire PostgreSQL persistence via the decoupled `idempotency/pgstore.New(pool)` adapter (`idempotency.NewPGStore` is deprecated since `v0.13.0`).
@@ -71,16 +71,16 @@ r.Use(
 - Use `ginmw.EdgeCache(maxAge, swr)` / `ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{...})` to emit CDN `Cache-Control` (`s-maxage`, `stale-while-revalidate`), strip legacy `Pragma`, merge `Vary` non-destructively, and clamp responses marked `no-store`.
 - Use `tenantguard.RequireTenant(tenantguard.Config{Resolver: resolver})` (or `Checker: membershipChecker`) on `net/http` routes, or `ginmw.RequireTenant(ginmw.WithMembershipResolver(resolver), ginmw.WithPrincipalExtractor(...))` on Gin routes for fail-closed `400`/`403` cross-tenant & switched-tenant IDOR protection.
 - Gate routes behind tenant-scoped feature flags with `httpmw.RequireFeature(flagKey, httpmw.FeatureGateConfig{...})` or `ginmw.RequireFeature(flagKey, ginmw.FeatureGateConfig{...})` (returning `403 {"error":{"code":"FEATURE_DISABLED","message":"..."}}`, fail-closed on errors unless `OnErrorFailOpen: true`, with optional `Bypass` and default `tenantguard.TenantIDFromContext` extraction).
-- Enforce RFC 8693 impersonation safety policies with `httpmw.ImpersonationGuard(httpmw.ImpersonationGuardConfig{...})` or `ginmw.ImpersonationGuard(ginmw.ImpersonationGuardConfig{...})` (passing non-impersonated requests untouched, attaching `impersonation.WithSession`, emitting `X-Impersonation-Active: true` & `X-Impersonation-Mode`, and failing closed with `401 IMPERSONATION_EXPIRED` or `403 IMPERSONATION_BLOCKED`).
-- Inspect programmatic SLI latency quantiles (`p50`/`p95`/`p99`) and error rates via `(*ginmw.MetricsTracker).Quantile(q)` and `(*ginmw.MetricsTracker).Snapshot()` (`MetricsSnapshot`), and enable Prometheus `go_goroutines` / `go_memstats_alloc_bytes` runtime gauges via `ginmw.WithRuntimeMetrics()`.
-- Use `httpmw.Chain(...)` with `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths(...))` for lightweight stdlib `net/http` BFFs needing `RequestID`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `RequireFeature`, `ImpersonationGuard`, `ETag`, `LoopbackGuard`, and `SSE` with zero Gin/pgx/OTel imports.
-- Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned connection pooling and timeouts; for untrusted outbound URLs, compose `tr := httpclient.DefaultTransport(); tr.DialContext = urlguard.SafeDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second})` via `httpclient.WithTransport(tr)` and set `client.CheckRedirect = urlguard.SafeCheckRedirect()`.
+- Enforce RFC 8693 impersonation safety policies with `httpmw.ImpersonationGuard(httpmw.ImpersonationGuardConfig{...})` or `ginmw.ImpersonationGuard(ginmw.ImpersonationGuardConfig{...})` (passing non-impersonated requests untouched, attaching `impersonation.WithSession`, emitting `X-Impersonation-Active: true` & `X-Impersonation-Mode`, and failing closed with `401 IMPERSONATION_EXPIRED` / `403 IMPERSONATION_BLOCKED` or custom `OnDeniedWriter`).
+- Inspect programmatic SLI latency quantiles (`p50`/`p95`/`p99`) and error rates via `(*httpmw.MetricsTracker).Quantile(q)` / `(*ginmw.MetricsTracker).Quantile(q)` and `Snapshot()` (`MetricsSnapshot`), skip health/probe routes with `WithSkipFunc`, bound route cardinality with `WithMetricsRouteResolver`, and enable lock-free `runtime/metrics` gauges via `WithRuntimeMetrics()`.
+- Use `httpmw.Chain(...)` with `httpmw.Timeout(d, httpmw.WithTimeoutExemptPaths(...))` for lightweight stdlib `net/http` BFFs needing full `ginmw` parity (`RequestID`, filtered/redacted `Logger`, `Recovery`, canonical SLI `REDMetrics` + `MetricsEndpoint`, membership-enforced `RequireTenant` unified on `tenantguard.WithTenantID`, `LoopbackOnly`, `EdgeCache`, pure-stdlib zero-`pgx` `Idempotency`, `RequireFeature`, `ImpersonationGuard`, `ErrorWriter`, `ETag`, `LoopbackGuard`, and `SSE`) with zero Gin/pgx/OTel imports.
+- Use `httpclient.NewInstrumented(tracer, totalTimeout, opts...)` backed by `httpclient.DefaultTransport()` for production-tuned connection pooling, lazy retry body buffering (zero 10 MiB buffering when `Attempts <= 1`), `WithIdempotentRetryOnly(true)`, RFC 9110 `429`/`Retry-After` handling, and `WithOnAttempt(func(AttemptInfo))`; for untrusted outbound URLs, compose `tr := httpclient.DefaultTransport(); tr.DialContext = urlguard.SafeDialContext(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second})` via `httpclient.WithTransport(tr)` and set `client.CheckRedirect = urlguard.SafeCheckRedirect()`.
 
 ## 4. Standardized JSON Envelopes, Safe URLs, RFC 6266 Filenames & Validation (`httputil` + `validation`)
 
 - Return consistent JSON envelopes using `httputil.OK(w, data)`, `httputil.Created(w, data)`, `httputil.NoContent(w)`, and `httputil.ErrorFromDomain(w, err)`.
 - Validate syntactic HTTP(S) URLs (UI links/dev callbacks) with `httputil.ValidateSafeURL(raw, httputil.URLOptions{...})`, `httputil.IsSafeHTTPURL`, and `httputil.IsSafeHTTPSURL` (for outbound SSRF blocking of private/metadata IPs and DNS rebinding, use `urlguard`); sanitize download headers with `httputil.SanitizeFilename` and `httputil.FormatContentDisposition`.
-- Compile strict HTTPS preview CORS patterns with `httputil.HTTPSPreviewOriginPattern(hostPattern)` and enforce them via `httputil.CORS` / `ginmw.CORSWithConfig`.
+- Compile strict HTTPS preview CORS patterns with `httputil.HTTPSPreviewOriginPattern(hostPattern)` and enforce strict real-preflight CORS (`OPTIONS` + `Origin` + `Access-Control-Request-Method`, `MaxAge`, non-destructive `Vary` merging via `httputil.MergeVaryHeaders`) via `httputil.CORS` / `ginmw.CORSWithConfig`.
 - Format `validator/v10` errors into clean client field diagnostics using `validation.FormatErrors(err)`.
 
 ## 5. Cursor & Offset Pagination (`pagination`)
@@ -91,9 +91,16 @@ r.Use(
 ## 6. Kubernetes Health Probes (`health`)
 
 ```go
-h := health.New(health.WithChecker("db", func(ctx context.Context) error {
-	return pool.Ping(ctx)
-}))
+h := health.New(
+	health.WithBuildInfo(health.BuildInfo{Version: "1.0.0", Commit: "abc123"}),
+	health.WithTimeout(2*time.Second),
+	health.WithRedactErrors(true),
+	health.WithChecker("db", func(ctx context.Context) error {
+		return pool.Ping(ctx)
+	}),
+)
 r.GET("/healthz", gin.WrapF(health.LivenessHandler))
+r.HEAD("/healthz", gin.WrapF(health.LivenessHandler))
 r.GET("/readyz", gin.WrapF(h.Handler))
+r.HEAD("/readyz", gin.WrapF(h.Handler))
 ```

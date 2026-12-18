@@ -89,6 +89,7 @@ func TestCORS_OptionsPreflightReturns204(t *testing.T) {
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("OPTIONS", "/test", nil)
 	req.Header.Set("Origin", "https://app.example.com")
+	req.Header.Set("Access-Control-Request-Method", "PUT")
 	r.ServeHTTP(w, req)
 	assert.Equal(t, 204, w.Code)
 }
@@ -98,6 +99,7 @@ func TestCORS_AllowMethodsContainsPUT(t *testing.T) {
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("OPTIONS", "/test", nil)
 	req.Header.Set("Origin", "https://app.example.com")
+	req.Header.Set("Access-Control-Request-Method", "PUT")
 	r.ServeHTTP(w, req)
 	methods := w.Header().Get("Access-Control-Allow-Methods")
 	assert.Contains(t, methods, "PUT")

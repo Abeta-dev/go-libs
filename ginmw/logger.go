@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/abeta-dev/go-libs/httpmw"
 	"github.com/abeta-dev/go-libs/logger"
 	"github.com/abeta-dev/go-libs/requestid"
 	"github.com/gin-gonic/gin"
@@ -45,19 +46,6 @@ func WithSlowThreshold(d time.Duration) LoggerOption {
 	}
 }
 
-func shouldLogRequest(cfg *loggerConfig, status int, latency time.Duration) bool {
-	if cfg.minStatus <= 0 && cfg.slowThreshold <= 0 {
-		return true
-	}
-	if cfg.minStatus > 0 && status >= cfg.minStatus {
-		return true
-	}
-	if cfg.slowThreshold > 0 && latency >= cfg.slowThreshold {
-		return true
-	}
-	return false
-}
-
 // Logger returns a Gin middleware that records structured access logs
 // with request-ID correlation, method, path, status, latency, and client IP.
 func Logger(opts ...LoggerOption) gin.HandlerFunc {
@@ -90,7 +78,7 @@ func Logger(opts ...LoggerOption) gin.HandlerFunc {
 		latency := time.Since(start)
 		status := c.Writer.Status()
 
-		if !shouldLogRequest(cfg, status, latency) {
+		if !httpmw.ShouldLogRequest(cfg.minStatus, cfg.slowThreshold, status, latency) {
 			return
 		}
 

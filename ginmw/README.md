@@ -141,7 +141,7 @@ router.Use(ginmw.Logger())
 
 ### Observability, Tracing, SLI Quantiles, Feature Gates, Impersonation & Recovery
 
-Use `NewMetricsTracker` with `WithServiceName` and `WithRuntimeMetrics` to emit canonical Prometheus SLI histograms plus Go runtime gauges (`go_goroutines`, `go_memstats_alloc_bytes`), read interpolated latency quantiles and error rates programmatically via `Snapshot` (`MetricsSnapshot`) and `Quantile`, gate routes behind tenant-scoped feature flags with `RequireFeature` (`FeatureGateConfig`), and enforce RFC 8693 read-only/path-blocking impersonation safety policies with `ImpersonationGuard` (`ImpersonationGuardConfig`).
+Use `NewMetricsTracker` with `WithServiceName`, `WithRuntimeMetrics`, `WithSkipFunc`, and `WithMetricsRouteResolver` to emit canonical Prometheus SLI histograms plus lock-free Go runtime gauges (`go_goroutines`, `go_memstats_alloc_bytes`), read interpolated latency quantiles and error rates programmatically via `Snapshot` (`MetricsSnapshot`) and `Quantile`, gate routes behind tenant-scoped feature flags with `RequireFeature` (`FeatureGateConfig`), and enforce RFC 8693 read-only/path-blocking impersonation safety policies with `ImpersonationGuard` (`ImpersonationGuardConfig`, supporting optional `OnDeniedWriter`).
 
 ```go
 // Telemetry: extracts W3C traceparent/tracestate, starts root/child span,

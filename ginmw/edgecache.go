@@ -3,103 +3,105 @@
 package ginmw
 
 import (
-	"fmt"
+	"math"
 	"net/http"
-	"strings"
 
+	"github.com/abeta-dev/go-libs/httpmw"
 	"github.com/gin-gonic/gin"
 )
 
 // EdgeCacheConfig configures CDN and reverse-proxy caching headers applied by
 // EdgeCacheWithConfig.
-type EdgeCacheConfig struct {
-	// MaxAge sets s-maxage in seconds. Non-positive values clamp the response
-	// to Cache-Control: no-store.
-	MaxAge int
-
-	// StaleWhileRevalidate sets stale-while-revalidate in seconds when positive.
-	StaleWhileRevalidate int
-
-	// Vary lists header names appended to the Vary response header without
-	// clobbering existing values. When empty, defaults to Accept-Encoding and Origin.
-	Vary []string
-}
-
-var defaultEdgeCacheVary = []string{"Accept-Encoding", "Origin"}
+type EdgeCacheConfig = httpmw.EdgeCacheConfig
 
 // EdgeCache returns a Gin middleware configured for shared edge/CDN caching.
-// For positive maxAgeSeconds (N), it sets:
+// For positive maxAgeSeconds (N), cacheable GET/HEAD 2xx/304 responses without
+// Authorization or Set-Cookie receive:
 //
 //	Cache-Control: public, s-maxage=N, stale-while-revalidate=2N
 //
 // It removes any Pragma header and appends Accept-Encoding, Origin to Vary
-// without clobbering existing response headers. Non-positive values clamp to
-// Cache-Control: no-store.
+// without clobbering existing response headers. Non-positive values, error
+// statuses, mutating methods, Authorization requests, and Set-Cookie responses
+// clamp to Cache-Control: no-store.
 func EdgeCache(maxAgeSeconds int) gin.HandlerFunc {
+	swr := 0
+	if maxAgeSeconds > 0 {
+		if maxAgeSeconds > math.MaxInt/2 {
+			swr = math.MaxInt
+		} else {
+			swr = maxAgeSeconds * 2
+		}
+	}
 	return EdgeCacheWithConfig(EdgeCacheConfig{
 		MaxAge:               maxAgeSeconds,
-		StaleWhileRevalidate: maxAgeSeconds * 2,
-		Vary:                 defaultEdgeCacheVary,
+		StaleWhileRevalidate: swr,
 	})
 }
 
 // EdgeCacheWithConfig returns a Gin middleware that applies edge-caching
 // Cache-Control and Vary headers according to cfg without clobbering existing
-// response headers. Non-positive MaxAge clamps to Cache-Control: no-store.
+// response headers. Non-positive MaxAge, non-GET/HEAD methods, non-2xx/304 statuses,
+// Authorization requests, and Set-Cookie responses clamp to Cache-Control: no-store.
 func EdgeCacheWithConfig(cfg EdgeCacheConfig) gin.HandlerFunc {
+	apply := httpmw.NewEdgeCacheHeaderApplier(cfg)
 	if cfg.MaxAge <= 0 {
 		return func(c *gin.Context) {
-			c.Header("Cache-Control", "no-store")
-			c.Writer.Header().Del("Pragma")
+			apply(c.Writer.Header())
 			c.Next()
 		}
 	}
-
-	varyHeaders := cfg.Vary
-	if len(varyHeaders) == 0 {
-		varyHeaders = defaultEdgeCacheVary
-	}
-
-	cacheControl := fmt.Sprintf("public, s-maxage=%d", cfg.MaxAge)
-	if cfg.StaleWhileRevalidate > 0 {
-		cacheControl = fmt.Sprintf("%s, stale-while-revalidate=%d", cacheControl, cfg.StaleWhileRevalidate)
-	}
-
 	return func(c *gin.Context) {
-		h := c.Writer.Header()
-		h.Set("Cache-Control", cacheControl)
-		h.Del("Pragma")
-		appendVaryHeaders(h, varyHeaders)
+		gw := &ginEdgeCacheWriter{
+			ResponseWriter: c.Writer,
+			req:            c.Request,
+			apply:          apply,
+		}
+		c.Writer = gw
 		c.Next()
+		if !gw.applied {
+			gw.applyOnce(gw.Status())
+		}
 	}
 }
 
-func appendVaryHeaders(h http.Header, extra []string) {
-	seen := make(map[string]bool)
-	var tokens []string
+type ginEdgeCacheWriter struct {
+	gin.ResponseWriter
+	req     *http.Request
+	apply   func(http.Header)
+	applied bool
+}
 
-	addToken := func(raw string) {
-		tok := strings.TrimSpace(raw)
-		if tok == "" {
-			return
-		}
-		key := strings.ToLower(tok)
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		tokens = append(tokens, tok)
-	}
+var clampEdgeCacheNoStore = httpmw.NewEdgeCacheHeaderApplier(EdgeCacheConfig{})
 
-	for _, existing := range h.Values("Vary") {
-		for _, part := range strings.Split(existing, ",") {
-			addToken(part)
-		}
+func (w *ginEdgeCacheWriter) applyOnce(code int) {
+	if w.applied {
+		return
 	}
-	for _, v := range extra {
-		addToken(v)
+	w.applied = true
+	if httpmw.ShouldEdgeCacheResponse(w.req, code, w.Header()) {
+		w.apply(w.Header())
+		return
 	}
-	if len(tokens) > 0 {
-		h.Set("Vary", strings.Join(tokens, ", "))
-	}
+	clampEdgeCacheNoStore(w.Header())
+}
+
+func (w *ginEdgeCacheWriter) WriteHeaderNow() {
+	w.applyOnce(w.Status())
+	w.ResponseWriter.WriteHeaderNow()
+}
+
+func (w *ginEdgeCacheWriter) Write(p []byte) (int, error) {
+	w.applyOnce(w.Status())
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *ginEdgeCacheWriter) WriteString(s string) (int, error) {
+	w.applyOnce(w.Status())
+	return w.ResponseWriter.WriteString(s)
+}
+
+func (w *ginEdgeCacheWriter) Flush() {
+	w.applyOnce(w.Status())
+	w.ResponseWriter.Flush()
 }

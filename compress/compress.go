@@ -60,6 +60,33 @@ type Config struct {
 	// Exceeding this limit returns 413 Request Entity Too Large.
 	// Defaults to 10 MiB (10 << 20) when <= 0.
 	MaxDecompressedBytes int64
+
+	// SkipFunc optionally determines whether response compression should be
+	// skipped for an individual request (for example, BREACH defense on auth/OAuth
+	// endpoints, already-compressed media, or streaming routes).
+	SkipFunc func(*http.Request) bool
+}
+
+// Option configures compression Middleware constructed via New.
+type Option func(*Config)
+
+// WithSkipFunc sets a predicate that skips response compression when fn(r) returns true.
+func WithSkipFunc(fn func(*http.Request) bool) Option {
+	return func(c *Config) {
+		c.SkipFunc = fn
+	}
+}
+
+// New creates a compression net/http middleware starting from DefaultConfig
+// and applying opts.
+func New(opts ...Option) func(http.Handler) http.Handler {
+	cfg := DefaultConfig()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return Middleware(cfg)
 }
 
 // DefaultConfig returns the recommended production compression configuration.
@@ -216,6 +243,11 @@ func Middleware(cfg ...Config) func(http.Handler) http.Handler {
 				}
 			}
 
+			if c.SkipFunc != nil && c.SkipFunc(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			addVaryAcceptEncoding(w.Header())
 
 			encoding := Negotiate(r.Header.Get("Accept-Encoding"))
@@ -232,9 +264,13 @@ func Middleware(cfg ...Config) func(http.Handler) http.Handler {
 				gzipPool:       gzipPool,
 				brotliPool:     brotliPool,
 			}
-			defer cw.finish()
+			panicked := true
+			defer func() {
+				cw.finish(panicked)
+			}()
 
 			next.ServeHTTP(cw, r)
+			panicked = false
 		})
 	}
 }
@@ -352,6 +388,10 @@ type compressResponseWriter struct {
 }
 
 func (cw *compressResponseWriter) WriteHeader(code int) {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		cw.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !cw.headerWritten {
 		cw.statusCode = code
 		cw.headerWritten = true
@@ -457,7 +497,14 @@ func (cw *compressResponseWriter) releaseWriter() {
 	cw.gzipPool.Put(cw.zw)
 }
 
-func (cw *compressResponseWriter) finish() {
+func (cw *compressResponseWriter) finish(aborted bool) {
+	if aborted {
+		if cw.zw != nil {
+			cw.releaseWriter()
+			cw.zw = nil
+		}
+		return
+	}
 	if !cw.decided {
 		_ = cw.start()
 	}

@@ -26,21 +26,33 @@ The `health` package provides standardized liveness and readiness probe handlers
 
 ```go
 import (
-    "github.com/gin-gonic/gin"
-    "github.com/abeta-dev/go-libs/health"
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/abeta-dev/go-libs/health"
 )
 
-r := gin.New()
+svc := health.New(
+	health.WithBuildInfo(health.BuildInfo{Version: "1.0.0", Commit: "abc123"}),
+	health.WithMetadata(map[string]any{"region": "us-east-1"}),
+	health.WithTimeout(2*time.Second),
+	health.WithRedactErrors(true), // redact raw dependency errors on public readiness probes
+	health.WithChecker("db", func(ctx context.Context) error {
+		return dbPool.Ping(ctx)
+	}),
+)
 
-// 1. Liveness: returns 200 OK immediately if the HTTP process is responsive
-r.GET("/liveness", health.LivenessProbe)
-
-// 2. Readiness: checks DB ping before signaling ready to receive traffic
-r.GET("/readiness", health.ReadinessProbe(dbPool))
+mux := http.NewServeMux()
+mux.HandleFunc("/healthz", health.LivenessHandler)   // GET & zero-body HEAD
+mux.HandleFunc("/readyz", svc.Handler)               // GET & zero-body HEAD
 ```
 
 ---
 
 ## 🛡️ Edge Cases Handled
-- **DB Connection Zombie State**: If the database pool drops or hangs, `/readiness` enforces an explicit context deadline on `.Ping(ctx)`. If the ping fails or exceeds the deadline, it returns HTTP 503, signaling Kubernetes to stop routing traffic until the connection recovers.
+- **Build Metadata & Custom Options**: Attach service build coordinates and custom metadata via `BuildInfo`, `WithBuildInfo`, `WithMetadata`, `WithTimeout`, and `WithRedactErrors`.
+- **DB Connection Zombie State**: Readiness checks run in parallel under a bounded timeout (`WithTimeout`, default `2s`). If any dependency fails or times out, `/readyz` returns HTTP `503 Service Unavailable`.
+- **Error Redaction (`WithRedactErrors`)**: Redacts raw `err.Error()` strings on unauthenticated readiness endpoints so internal hostnames, credentials, or SQL states never leak.
+- **Zero-Body `HEAD` & Lock-Free Runtime Metrics**: `LivenessHandler`, `ReadinessHandler`, and `Handler` honor `HEAD` probes by writing status and headers with zero response body, and read memory stats via lock-free `runtime/metrics` (avoiding STW `runtime.ReadMemStats` pauses).
 - **Cascading Restart Storm Prevention**: Liveness checks never touch external databases or networks, ensuring Kubernetes does not restart healthy containers during downstream outages.

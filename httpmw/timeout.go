@@ -30,13 +30,13 @@ func WithTimeoutExemptPaths(paths ...string) TimeoutOption {
 	}
 }
 
-func isTimeoutExempt(rawPath string, exemptPaths []string) bool {
-	if len(exemptPaths) == 0 || rawPath == "" {
+func matchPathPatterns(rawPath string, patterns []string) bool {
+	if len(patterns) == 0 || rawPath == "" {
 		return false
 	}
 	cleaned := path.Clean(rawPath)
 	hasTrailingSlash := strings.HasSuffix(rawPath, "/") && cleaned != "/"
-	for _, p := range exemptPaths {
+	for _, p := range patterns {
 		if strings.HasSuffix(p, "/") {
 			if strings.HasPrefix(cleaned, p) || (hasTrailingSlash && cleaned+"/" == p) {
 				return true
@@ -70,11 +70,7 @@ func Timeout(d time.Duration, opts ...TimeoutOption) Middleware {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var reqPath string
-			if r.URL != nil {
-				reqPath = r.URL.Path
-			}
-			if isTimeoutExempt(reqPath, cfg.exemptPaths) {
+			if matchPathPatterns(requestURLPath(r), cfg.exemptPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}

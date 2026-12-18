@@ -118,6 +118,7 @@ func TestCORS_WildcardHardeningAndPatterns(t *testing.T) {
 	t.Run("reject disallowed preflight returns 403", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api", nil)
 		req.Header.Set("Origin", "https://evil.com")
+		req.Header.Set("Access-Control-Request-Method", "POST")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -128,11 +129,35 @@ func TestCORS_WildcardHardeningAndPatterns(t *testing.T) {
 	t.Run("allowed preflight returns 204", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/api", nil)
 		req.Header.Set("Origin", "https://my-app-42.preview.example.com")
+		req.Header.Set("Access-Control-Request-Method", "POST")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 		assert.Equal(t, "https://my-app-42.preview.example.com", rec.Header().Get("Access-Control-Allow-Origin"))
+	})
+
+	t.Run("multi-header empty-first Origin preflight rejected with 403", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/api", nil)
+		req.Header.Add("Origin", "")
+		req.Header.Add("Origin", "https://evil.com")
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
+	})
+
+	t.Run("blank-only Origin headers are not treated as preflight", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/api", nil)
+		req.Header.Add("Origin", "")
+		req.Header.Add("Origin", "   ")
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 }
 

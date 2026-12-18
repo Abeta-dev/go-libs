@@ -1,9 +1,9 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, caching (prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.13.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, rate limiters, or state machines.
+description: Resilience, concurrency, caching (background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.14.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, rate limiters, or state machines.
 ---
 
-# `go-libs-resilience` Subskill (`@v0.13.0` · `100.0%` coverage)
+# `go-libs-resilience` Subskill (`@v0.14.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`
@@ -38,7 +38,7 @@ err := retry.Do(ctx, retry.Config{
 
 ## 2. Stampede-Safe Caching with Tag/Prefix Invalidation & `FetchStatus` (`cache`)
 
-Use `cache.NewTypedCache[T]` with `GetOrFetchWithStatus` / `GetOrFetchWithTags` to coalesce concurrent cache misses via singleflight, return `FetchStatus` (`HIT` / `MISS` / `COALESCED`) for `X-BFF-Cache` headers, and invalidate on write-through mutations via `DeletePrefix(prefix)`, `SetWithTags(...)`, and `InvalidateTag("screen:people")`:
+Use `cache.NewTypedCache[T]` with `GetOrFetchWithStatus` / `GetOrFetchWithTags` to coalesce concurrent cache misses via singleflight, return `FetchStatus` (`HIT` / `MISS` / `COALESCED`) for `X-BFF-Cache` headers, sweep expired entries proactively in the background across ALL eviction policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) via `WithEvictionInterval`, and invalidate on write-through mutations via `DeletePrefix(prefix)`, `SetWithTags(...)`, and `InvalidateTag("screen:people")`:
 
 ```go
 memCache := cache.NewTypedCache[TenantConfig](
