@@ -108,6 +108,10 @@ func HashClientIP(ip, salt string) string {
 // ISO dates, and unrelated numeric values. It returns the scrubbed text and the
 // total number of redactions performed.
 func ScrubOTPsAndSecrets(text string) (scrubbed string, count int) {
+	return scrubOTPsAndSecretsWithPlaceholders(text, redactedOTP, redactedToken, redactedKey)
+}
+
+func scrubOTPsAndSecretsWithPlaceholders(text, otpRepl, tokenRepl, keyRepl string) (scrubbed string, count int) {
 	if text == "" {
 		return "", 0
 	}
@@ -115,17 +119,17 @@ func ScrubOTPsAndSecrets(text string) (scrubbed string, count int) {
 	out := text
 	var n int
 
-	out, n = replaceWhole(out, reBearerToken, redactedToken)
+	out, n = replaceWhole(out, reBearerToken, tokenRepl)
 	count += n
 
-	out, n = replaceWhole(out, reAPIKey, redactedKey)
+	out, n = replaceWhole(out, reAPIKey, keyRepl)
 	count += n
 
-	out, n = replaceWhole(out, reGoogleOTP, redactedOTP)
+	out, n = replaceWhole(out, reGoogleOTP, otpRepl)
 	count += n
 
 	for _, re := range []*regexp.Regexp{reOTPDirect, reCVV3Direct, reOTPReverse, reOTPClause} {
-		out, n = replaceDigitsGroup(out, re, redactedOTP)
+		out, n = replaceDigitsGroup(out, re, otpRepl)
 		count += n
 	}
 

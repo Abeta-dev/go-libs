@@ -1,9 +1,9 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.14.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), deep upload content verification (fileguard), OAuth2 CSRF/PKCE/sealed AAD tokens & error classifier (oauthstate), fail-closed LRU JTI/subject revocation checker (revocation), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + HMAC hex/Base64 + signed JSON tokens + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.15.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, fileguard, oauthstate, revocation, telemetry, logger — 100.0% statement coverage).
 ---
 
-# `go-libs-data-security` Subskill (`@v0.14.0` · `100.0%` coverage)
+# `go-libs-data-security` Subskill (`@v0.15.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/db`
@@ -14,6 +14,9 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/jwks`
 - `github.com/abeta-dev/go-libs/cryptoutil`
 - `github.com/abeta-dev/go-libs/fieldcrypto`
+- `github.com/abeta-dev/go-libs/fileguard`
+- `github.com/abeta-dev/go-libs/oauthstate`
+- `github.com/abeta-dev/go-libs/revocation`
 - `github.com/abeta-dev/go-libs/telemetry`
 - `github.com/abeta-dev/go-libs/logger`
 
@@ -47,9 +50,15 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 
 - **Multi-KID rotation (`cryptoutil.FieldCipher`)**: Encrypt sensitive database fields fail-closed under explicit KMS/Vault key IDs using `cryptoutil.DeriveKeyHKDF(ikm, salt, info)`, `cryptoutil.NewKeyring(primaryKID, keys)`, and `cryptoutil.NewFieldCipher(kr)` (`Seal(plaintext, aad)` -> `"v1:<kid>:<base64>"` with envelope-header AAD binding and strict canonical base64, `Open(sealed, aad)`, `NeedsRotation(sealed)`).
 - **Zero-dep single-master-key + blind index (`fieldcrypto.Keyring`)**: Encrypt persisted database fields with zero external dependencies and HKDF-SHA256 isolated encryption/MAC subkeys via `fieldcrypto.NewKeyring(masterKey, fieldcrypto.WithInfo("records"), fieldcrypto.WithLegacyKey(v1Key))` using `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, and `IsEncrypted`. For zero-re-encryption migration from existing encrypted databases, customize encoding, KDF labels/keys, blind-index normalization, and empty-string handling via `WithEncoding`, `WithEncInfo`, `WithMACInfo`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, and `WithEmptyPassthrough`.
-- Compare secrets and verify HMAC-SHA256 hex signatures in constant time with `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, and `cryptoutil.VerifyHMACSHA256Hex`.
+- Compare secrets and verify HMAC-SHA256 hex or Base64 signatures in constant time with `cryptoutil.ConstantTimeEqual`, `cryptoutil.SignHMACSHA256Hex`, `cryptoutil.VerifyHMACSHA256Hex`, `cryptoutil.SignHMACSHA256Base64`, and `cryptoutil.VerifyHMACSHA256Base64`; issue compact expiring signed JSON cookies/tokens via `cryptoutil.NewSignedTokenCodec(secret, cryptoutil.WithClock(...), cryptoutil.WithTokenPrefix(...))`.
 - Use `cryptoutil.HashPassword(plain)` (bcrypt cost 12) and `cryptoutil.ComparePassword(hash, plain)` / `cryptoutil.IsCorrectPassword(hash, plain)`.
 - Generate cryptographically secure temporary passwords using `cryptoutil.GenerateTempPassword(length)`.
+
+## 3b. Upload Verification, OAuth2 State/PKCE & Token Revocation (`fileguard`, `oauthstate`, `revocation`)
+
+- **`fileguard`**: Verify untrusted uploads against magic bytes, SVG/HTML/XML masquerades, ZIP/OOXML zip-bomb limits (`WithMaxZipEntries`, `WithMaxUncompressedBytes`, `WithMaxCompressionRatio`), ZipSlip path traversal, and VBA/ActiveX/OLE/executable macros via `fileguard.New(...)` / `fileguard.Verify(data, declaredMIME, opts...)`.
+- **`oauthstate`**: Generate RFC 7636 S256 PKCE pairs (`GeneratePKCE`, `VerifyPKCE`), CSRF state tokens (`GenerateState`), AES-256-GCM AAD-bound expiring selection tokens (`NewSealer`, `Seal`, `Open`), and classify permanent vs. transient OAuth errors (`ClassifyOAuthError`, `IsPermanentOAuthError`).
+- **`revocation`**: Enforce fail-closed JTI (`IsTokenRevoked`) and subject-cutoff (`IsSubjectRevokedBefore`) revocation checks backed by a pluggable `Backend` (`MemoryBackend` reference implementation) with bounded positive/negative LRU caching (`NewChecker`, `WithPositiveTTL`, `WithNegativeTTL`, `WithTokenNegativeTTL`, `WithMaxEntries`, `WithFailOpen(false)`).
 
 ## 4. OpenTelemetry & Context-Aware `slog` Logging (`telemetry`, `logger`)
 

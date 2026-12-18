@@ -135,3 +135,36 @@ func FuzzBool(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParseDotEnv(f *testing.F) {
+	seeds := []string{
+		"FOO=bar\nBAZ=\"hello\\nworld\"\n",
+		"\uFEFFexport API_KEY='secret#notcomment'\n# comment\n",
+		"EMPTY=\nSPACED = value # inline comment\n",
+		"BAD LINE WITHOUT EQUALS\n",
+		"KEY=\"unterminated\n",
+		"KEY=val\x00nul\n",
+		"",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+
+	f.Fuzz(func(t *testing.T, content string) {
+		if len(content) > 64<<10 {
+			content = content[:64<<10]
+		}
+		pairs, err := env.ParseDotEnv(strings.NewReader(content))
+		if err != nil {
+			return
+		}
+		for k, v := range pairs {
+			if k == "" {
+				t.Fatal("ParseDotEnv returned empty key")
+			}
+			if strings.ContainsRune(v, 0) {
+				t.Fatalf("ParseDotEnv returned NUL byte in value for key %q", k)
+			}
+		}
+	})
+}

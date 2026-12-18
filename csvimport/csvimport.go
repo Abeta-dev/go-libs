@@ -48,13 +48,79 @@ type ColumnSpec struct {
 	Required bool
 }
 
-// Options configures size, row, column, delimiter, and blank-row handling for Parse.
+// Options configures size, row, column, delimiter, quote leniency, truncation,
+// and blank-row handling for Parse.
 type Options struct {
-	MaxBytes      int64
-	MaxRows       int
-	MaxColumns    int
-	SkipBlankRows bool
-	Comma         rune
+	MaxBytes           int64
+	MaxRows            int
+	MaxColumns         int
+	SkipBlankRows      bool
+	Comma              rune
+	LazyQuotes         bool
+	TruncateOnRowLimit bool
+}
+
+// Option mutates an Options value when using ParseWithOptions.
+type Option func(*Options)
+
+// WithMaxBytes overrides Options.MaxBytes. Non-positive values are ignored.
+func WithMaxBytes(n int64) Option {
+	return func(o *Options) {
+		if n > 0 {
+			o.MaxBytes = n
+		}
+	}
+}
+
+// WithMaxRows overrides Options.MaxRows. Non-positive values are ignored.
+func WithMaxRows(n int) Option {
+	return func(o *Options) {
+		if n > 0 {
+			o.MaxRows = n
+		}
+	}
+}
+
+// WithMaxColumns overrides Options.MaxColumns. Non-positive values are ignored.
+func WithMaxColumns(n int) Option {
+	return func(o *Options) {
+		if n > 0 {
+			o.MaxColumns = n
+		}
+	}
+}
+
+// WithSkipBlankRows controls whether blank CSV data rows are skipped.
+func WithSkipBlankRows(skip bool) Option {
+	return func(o *Options) {
+		o.SkipBlankRows = skip
+	}
+}
+
+// WithComma overrides the CSV field delimiter rune.
+func WithComma(comma rune) Option {
+	return func(o *Options) {
+		if comma != 0 {
+			o.Comma = comma
+		}
+	}
+}
+
+// WithLazyQuotes enables encoding/csv Reader.LazyQuotes so bare quotes inside
+// unquoted fields (common in spreadsheet/commerce exports) are accepted.
+func WithLazyQuotes(lazy bool) Option {
+	return func(o *Options) {
+		o.LazyQuotes = lazy
+	}
+}
+
+// WithTruncateOnRowLimit stops parsing cleanly at MaxRows and returns the
+// collected partial rows with Result.Truncated set to true instead of returning
+// ErrRowLimitExceeded.
+func WithTruncateOnRowLimit(truncate bool) Option {
+	return func(o *Options) {
+		o.TruncateOnRowLimit = truncate
+	}
 }
 
 // DefaultOptions returns Options populated with safe defaults: DefaultMaxBytes
@@ -79,12 +145,14 @@ type Row struct {
 }
 
 // Result contains the normalized headers, resolved column index mapping, parsed
-// data rows, and count of skipped blank rows.
+// data rows, count of skipped blank rows, and whether parsing stopped early at
+// MaxRows under TruncateOnRowLimit.
 type Result struct {
 	Headers          []string
 	MappedColumns    map[string]int
 	Rows             []Row
 	SkippedBlankRows int
+	Truncated        bool
 }
 
 // NormalizeHeader strips any leading UTF-8 BOMs, trims surrounding whitespace,
@@ -122,6 +190,17 @@ func stripLeadingBOMAndSpace(s string) string {
 	return cleaned
 }
 
+// ParseWithOptions invokes Parse starting from DefaultOptions modified by opts.
+func ParseWithOptions(r io.Reader, specs []ColumnSpec, opts ...Option) (*Result, error) {
+	cfg := DefaultOptions()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return Parse(r, specs, cfg)
+}
+
 // Parse streams a bounded CSV payload from r, strips a leading UTF-8 BOM,
 // normalizes header names, maps columns against specs (or maps all non-empty
 // headers when specs is empty), enforces MaxBytes, MaxRows, and MaxColumns,
@@ -145,6 +224,7 @@ func Parse(r io.Reader, specs []ColumnSpec, opts Options) (*Result, error) {
 	reader := csv.NewReader(br)
 	reader.Comma = eff.Comma
 	reader.FieldsPerRecord = -1
+	reader.LazyQuotes = eff.LazyQuotes
 
 	rawHeaders, err := readHeaderRecord(reader, eff.MaxColumns)
 	if err != nil {
@@ -157,7 +237,7 @@ func Parse(r io.Reader, specs []ColumnSpec, opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	rows, skipped, err := parseDataRows(reader, mapped, eff)
+	rows, skipped, truncated, err := parseDataRows(reader, mapped, eff)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +247,7 @@ func Parse(r io.Reader, specs []ColumnSpec, opts Options) (*Result, error) {
 		MappedColumns:    mapped,
 		Rows:             rows,
 		SkippedBlankRows: skipped,
+		Truncated:        truncated,
 	}, nil
 }
 
@@ -232,7 +313,7 @@ func readHeaderRecord(reader *csv.Reader, maxColumns int) ([]string, error) {
 		if len(rec) > maxColumns {
 			return nil, fmt.Errorf("%w: limit is %d columns", ErrColumnLimitExceeded, maxColumns)
 		}
-		if len(rec) == 1 && strings.TrimSpace(rec[0]) == "" {
+		if isBlankRecord(rec) {
 			continue
 		}
 		return rec, nil
@@ -286,27 +367,29 @@ func resolveSpecIndex(headerIdx map[string]int, spec ColumnSpec) (int, bool) {
 	return 0, false
 }
 
-func parseDataRows(reader *csv.Reader, mapped map[string]int, opts Options) ([]Row, int, error) {
-	rows := make([]Row, 0)
-	skipped := 0
+func parseDataRows(reader *csv.Reader, mapped map[string]int, opts Options) (rows []Row, skipped int, truncated bool, err error) {
+	rows = make([]Row, 0)
 
 	for {
-		record, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			return rows, skipped, nil
+		record, readErr := reader.Read()
+		if errors.Is(readErr, io.EOF) {
+			return rows, skipped, false, nil
 		}
-		if err != nil {
-			return nil, skipped, err
+		if readErr != nil {
+			return nil, skipped, false, readErr
 		}
 		if len(record) > opts.MaxColumns {
-			return nil, skipped, fmt.Errorf("%w: limit is %d columns", ErrColumnLimitExceeded, opts.MaxColumns)
+			return nil, skipped, false, fmt.Errorf("%w: limit is %d columns", ErrColumnLimitExceeded, opts.MaxColumns)
 		}
 		if opts.SkipBlankRows && isBlankRecord(record) {
 			skipped++
 			continue
 		}
 		if len(rows) >= opts.MaxRows {
-			return nil, skipped, fmt.Errorf("%w: limit is %d rows", ErrRowLimitExceeded, opts.MaxRows)
+			if opts.TruncateOnRowLimit {
+				return rows, skipped, true, nil
+			}
+			return nil, skipped, false, fmt.Errorf("%w: limit is %d rows", ErrRowLimitExceeded, opts.MaxRows)
 		}
 
 		line, _ := reader.FieldPos(0)

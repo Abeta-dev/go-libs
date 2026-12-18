@@ -1,12 +1,13 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, caching (background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.14.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, rate limiters, or state machines.
+description: Resilience, concurrency, bounded async batching (batcher), per-key CAS proactive token refresh (tokenmgr), caching (background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.15.0 (retry, batcher, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, token refresh managers, caches, rate limiters, or state machines.
 ---
 
-# `go-libs-resilience` Subskill (`@v0.14.0` · `100.0%` coverage)
+# `go-libs-resilience` Subskill (`@v0.15.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`
+- `github.com/abeta-dev/go-libs/batcher`
 - `github.com/abeta-dev/go-libs/circuitbreaker`
 - `github.com/abeta-dev/go-libs/ratelimit`
 - `github.com/abeta-dev/go-libs/workerpool`
@@ -16,6 +17,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/fsm`
 - `github.com/abeta-dev/go-libs/clock`
 - `github.com/abeta-dev/go-libs/metrics`
+- `github.com/abeta-dev/go-libs/tokenmgr`
 
 ## 1. Layered Outbound Call Hardening (`circuitbreaker` + `retry`)
 
@@ -73,3 +75,8 @@ memCache.DeletePrefix("screen:people:")
 
 - Extract client IPs safely behind reverse proxies with `ratelimit.RealIPWithOptions(r, ratelimit.WithTrustedProxies("10.0.0.0/8"), ratelimit.WithStrictXFFSuffix(), ratelimit.WithIgnoreXRealIP())` (stops fail-closed at malformed XFF hops and disables `X-Real-IP` fallback).
 - Bound memory under distributed IP floods with `ratelimit.WithMaxKeys(100_000)` on `New`, `NewTokenBucket`, and `NewSlidingWindow`, evaluate atomically without TOCTOU races via `AllowRemaining(key)`, and customize keys, 429 envelopes, headers, and observer hooks via `NewWithLimiterOptions` (`WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `WithMetrics(Metrics{OnAllow, OnLimit})`).
+
+## 6. Bounded Async Event Batching & Anti-Stampede Token Refresh (`batcher`, `tokenmgr`)
+
+- Buffer high-frequency events or writes using `batcher.New[T](flushFn, batcher.WithFlushSize(100), batcher.WithFlushInterval(time.Second), batcher.WithMaxBuffer(1000), batcher.WithOverflowPolicy(batcher.DropOldest), batcher.WithOnError(errFn))` and register `b.Close(ctx)` with `shutdown.Manager` for guaranteed zero-leak drain.
+- Deduplicate OAuth/service-token refreshes per key via `tokenmgr.New[K, T](refreshFn, tokenmgr.WithRefreshBefore(2*time.Minute), tokenmgr.WithMaxKeys(4096), tokenmgr.WithClock(fn))` with context-cancelable singleflight waits and CAS `Invalidate` / `InvalidateIf` protection against stale cache writes.

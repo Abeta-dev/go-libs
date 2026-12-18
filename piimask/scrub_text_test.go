@@ -128,3 +128,93 @@ func ExampleScrubText() {
 	// Output:
 	// Contact [REDACTED_EMAIL] or [REDACTED_PHONE] [email phone]
 }
+
+func TestScrubTextWithOptions_PlaceholderAndContactLinks(t *testing.T) {
+	t.Parallel()
+
+	input := "Reach mailto:alice@example.com?subject=hi, call tel:+1-202-555-0199; chat https://wa.me/919876543210 or t.me/alice_handle!"
+	got, cats := piimask.ScrubTextWithOptions(
+		input,
+		piimask.WithRedactContactLinks(true),
+	)
+	want := "Reach [REDACTED_CONTACT_LINK], call [REDACTED_CONTACT_LINK]; chat [REDACTED_CONTACT_LINK] or [REDACTED_CONTACT_LINK]!"
+	if got != want {
+		t.Fatalf("contact links =\n  %q\nwant:\n  %q", got, want)
+	}
+	if !slices.Equal(cats, []string{"contact_link"}) {
+		t.Fatalf("categories = %v, want [contact_link]", cats)
+	}
+
+	// Custom placeholder overrides all scrubbed categories cleanly.
+	customIn := "Email alice@example.com, chat wa.me/919876543210, OTP is 482910."
+	gotCustom, catsCustom := piimask.ScrubTextWithOptions(
+		customIn,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithPlaceholder("[hidden]"),
+	)
+	wantCustom := "Email [hidden], chat [hidden], OTP is [hidden]."
+	if gotCustom != wantCustom {
+		t.Fatalf("custom placeholder = %q, want %q", gotCustom, wantCustom)
+	}
+	if !slices.Equal(catsCustom, []string{"contact_link", "email", "otp_or_secret"}) {
+		t.Fatalf("custom categories = %v", catsCustom)
+	}
+
+	// Clean text with contact link scrubbing enabled stays unchanged.
+	clean := "No links or contacts here."
+	gotClean, catsClean := piimask.ScrubTextWithOptions(clean, piimask.WithRedactContactLinks(true))
+	if gotClean != clean || len(catsClean) != 0 {
+		t.Fatalf("clean = (%q, %v)", gotClean, catsClean)
+	}
+
+	// Custom placeholder resembling PII must NOT be re-scanned or fabricate extra categories,
+	// even if input already contains the internal sentinel prefix.
+	piiLikePlaceholder := "redacted@invalid.local"
+	sentinelCollisionIn := "\uE000\uE001 Call tel:+91 98765 43210 or tel:%2B919876543210"
+	gotPh, catsPh := piimask.ScrubTextWithOptions(
+		sentinelCollisionIn,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithRedactPhones(false),
+		piimask.WithPlaceholder(piiLikePlaceholder),
+	)
+	wantPh := "\uE000\uE001 Call redacted@invalid.local or redacted@invalid.local"
+	if gotPh != wantPh || !slices.Equal(catsPh, []string{"contact_link"}) {
+		t.Fatalf("sentinel/tel = (%q, %v), want (%q, [contact_link])", gotPh, catsPh, wantPh)
+	}
+
+	// Contact link at index 0 is redacted, while hyphenated domains (not-t.me) and degenerate tel:..... are preserved.
+	atStart, catsStart := piimask.ScrubTextWithOptions("t.me/alice_handle", piimask.WithRedactContactLinks(true))
+	if atStart != "[REDACTED_CONTACT_LINK]" || !slices.Equal(catsStart, []string{"contact_link"}) {
+		t.Fatalf("atStart = (%q, %v)", atStart, catsStart)
+	}
+	nonLinks := "Visit https://not-t.me/foo and tel:..... and mailto:."
+	gotNon, catsNon := piimask.ScrubTextWithOptions(nonLinks, piimask.WithRedactContactLinks(true))
+	if gotNon != nonLinks || len(catsNon) != 0 {
+		t.Fatalf("nonLinks = (%q, %v), want unchanged with no categories", gotNon, catsNon)
+	}
+}
+
+func TestScrubTextWithOptions_Round2LinearSentinelAndWhatsAppSendQuery(t *testing.T) {
+	t.Parallel()
+
+	// 1. Adversarial 64 KiB PUA sentinel-poisoned input must finish in linear O(N) time
+	//    without O(N^2) CPU/memory amplification.
+	poisoned := "\uE000" + strings.Repeat("\uE001", 65536) + " email alice@example.com and \uE000"
+	start := time.Now()
+	got, cats := piimask.ScrubTextWithOptions(poisoned, piimask.WithPlaceholder("[masked]"))
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("ScrubTextWithOptions(64 KiB PUA poisoned) took %v, expected linear O(N)", elapsed)
+	}
+	want := "\uE000" + strings.Repeat("\uE001", 65536) + " email [masked] and \uE000"
+	if got != want || !slices.Equal(cats, []string{"email"}) {
+		t.Fatalf("poisoned scrub mismatch: len=%d wantLen=%d cats=%v", len(got), len(want), cats)
+	}
+
+	// 2. Real-world WhatsApp click-to-chat query links (api.whatsapp.com/send?phone=... and web.whatsapp.com/send?phone=...).
+	waInput := "Chat https://api.whatsapp.com/send?phone=919876543210 or https://web.whatsapp.com/send?phone=919876543210&text=hi or api.whatsapp.com/send/?phone=919876543210."
+	gotWA, catsWA := piimask.ScrubTextWithOptions(waInput, piimask.WithRedactContactLinks(true))
+	wantWA := "Chat [REDACTED_CONTACT_LINK] or [REDACTED_CONTACT_LINK] or [REDACTED_CONTACT_LINK]."
+	if gotWA != wantWA || !slices.Equal(catsWA, []string{"contact_link"}) {
+		t.Fatalf("WhatsApp links = (%q, %v), want (%q, [contact_link])", gotWA, catsWA, wantWA)
+	}
+}

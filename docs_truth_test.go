@@ -58,12 +58,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "piimask",
 			document:    "README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubOption", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"},
 		},
 		{
 			packageName: "piimask",
 			document:    "piimask/README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubOption", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"},
 		},
 		{
 			packageName: "hmacauth",
@@ -118,7 +118,7 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "cryptoutil",
 			document:    "README.md",
-			exports:     []string{"Keyring", "NewKeyring", "DeriveKeyHKDF", "FieldCipher", "NewFieldCipher", "ConstantTimeEqual", "SignHMACSHA256Hex", "VerifyHMACSHA256Hex"},
+			exports:     []string{"Keyring", "NewKeyring", "DeriveKeyHKDF", "FieldCipher", "NewFieldCipher", "ConstantTimeEqual", "SignHMACSHA256Hex", "VerifyHMACSHA256Hex", "SignHMACSHA256Base64", "VerifyHMACSHA256Base64", "SignedTokenCodec", "NewSignedTokenCodec"},
 		},
 		{
 			packageName: "httputil",
@@ -243,12 +243,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "csvimport",
 			document:    "README.md",
-			exports:     []string{"NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse"},
+			exports:     []string{"NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse", "ParseWithOptions", "WithLazyQuotes", "WithTruncateOnRowLimit"},
 		},
 		{
 			packageName: "csvimport",
 			document:    "csvimport/README.md",
-			exports:     []string{"NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse"},
+			exports:     []string{"NormalizeHeader", "ColumnSpec", "Options", "DefaultOptions", "Row", "Result", "Parse", "ParseWithOptions", "WithLazyQuotes", "WithTruncateOnRowLimit"},
 		},
 		{
 			packageName: "spacedrep",
@@ -309,6 +309,91 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			packageName: "impersonation",
 			document:    "impersonation/README.md",
 			exports:     []string{"ModeReadOnly", "ModeFull", "Session", "Policy", "WithSession", "SessionFromContext", "DefaultPolicy", "EffectiveMode", "NormalizePath", "EvaluateRequest", "ErrPathTraversal"},
+		},
+		{
+			packageName: "env",
+			document:    "README.md",
+			exports:     []string{"String", "Int", "Float64", "Bool", "Duration", "Slice", "MustString", "MustInt", "LoadDotEnv", "LoadDotEnvOverload", "ParseDotEnv"},
+		},
+		{
+			packageName: "fileguard",
+			document:    "README.md",
+			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+		},
+		{
+			packageName: "fileguard",
+			document:    "fileguard/README.md",
+			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+		},
+		{
+			packageName: "oauthstate",
+			document:    "README.md",
+			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
+		},
+		{
+			packageName: "oauthstate",
+			document:    "oauthstate/README.md",
+			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
+		},
+		{
+			packageName: "tokenmgr",
+			document:    "README.md",
+			exports:     []string{"Manager", "New", "Token", "RefreshFunc", "WithRefreshBefore", "WithMaxKeys", "WithClock"},
+		},
+		{
+			packageName: "tokenmgr",
+			document:    "tokenmgr/README.md",
+			exports:     []string{"Manager", "New", "Token", "RefreshFunc", "WithRefreshBefore", "WithMaxKeys", "WithClock"},
+		},
+		{
+			packageName: "revocation",
+			document:    "README.md",
+			exports:     []string{"Backend", "MemoryBackend", "NewMemoryBackend", "Checker", "NewChecker", "WithPositiveTTL", "WithNegativeTTL", "WithMaxEntries", "WithFailOpen"},
+		},
+		{
+			packageName: "revocation",
+			document:    "revocation/README.md",
+			exports:     []string{"Backend", "MemoryBackend", "NewMemoryBackend", "Checker", "NewChecker", "WithPositiveTTL", "WithNegativeTTL", "WithMaxEntries", "WithFailOpen"},
+		},
+		{
+			packageName: "batcher",
+			document:    "README.md",
+			exports:     []string{"Batcher", "New", "FlushFunc", "OverflowPolicy", "DropOldest", "DropNewest", "Block", "WithFlushSize", "WithFlushInterval", "WithMaxBuffer", "WithOverflowPolicy", "WithOnError", "WithClock"},
+		},
+		{
+			packageName: "batcher",
+			document:    "batcher/README.md",
+			exports:     []string{"Batcher", "New", "FlushFunc", "OverflowPolicy", "DropOldest", "DropNewest", "Block", "WithFlushSize", "WithFlushInterval", "WithMaxBuffer", "WithOverflowPolicy", "WithOnError", "WithClock"},
+		},
+		{
+			packageName: "runtimesettings",
+			document:    "README.md",
+			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+		},
+		{
+			packageName: "runtimesettings",
+			document:    "runtimesettings/README.md",
+			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+		},
+		{
+			packageName: "idgen",
+			document:    "README.md",
+			exports:     []string{"New", "MustNew", "Validate", "Split", "Alphabet", "WithEntropyBytes", "WithSeparator", "WithReader"},
+		},
+		{
+			packageName: "idgen",
+			document:    "idgen/README.md",
+			exports:     []string{"New", "MustNew", "Validate", "Split", "Alphabet", "WithEntropyBytes", "WithSeparator", "WithReader"},
+		},
+		{
+			packageName: "buildinfo",
+			document:    "README.md",
+			exports:     []string{"Info", "Current", "Merge"},
+		},
+		{
+			packageName: "buildinfo",
+			document:    "buildinfo/README.md",
+			exports:     []string{"Info", "Current", "Merge"},
 		},
 	} {
 		assertion := assertion

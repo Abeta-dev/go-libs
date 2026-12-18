@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.14.0` / `v0.14.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.15.0` / `v0.15.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -15,7 +15,7 @@ This document outlines the versioning guarantees, breaking change communication 
   - **Strict `N + 2` Deprecation Window (`./scripts/check_deprecation.sh`)**: Any symbol slated for deprecation must carry a machine-verifiable Godoc annotation matching the exact format:
     `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <NewSymbol> instead.`
     where `(A > X) || (A == X && B >= Y + 2)` (at least **2 minor releases** between initial deprecation and removal). CI (`./scripts/check_deprecation.sh`) rejects malformed deprecation comments, windows shorter than `N + 2` minor releases, and premature symbol removals against the previous release tag.
-  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **42 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **49 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
+  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **50 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **57 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
   - Compile-time breaking changes are never introduced in patch releases.
 
 ---
@@ -28,7 +28,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
-### Complete Inventory (56 Packages: 28 Stable, 28 Early, 0 Deprecated)
+### Complete Inventory (64 Packages: 28 Stable, 36 Early, 0 Deprecated)
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
@@ -37,8 +37,8 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `bodylimit` | **Stable** | 100.0% | Request body cap Gin middleware. Complete and stable. |
 | `circuitbreaker` | **Stable** | 100.0% | Consecutive-failure and failure-ratio state machines. Low risk. |
 | `compress` | **Stable** | 100.0% | SSE/WebSocket-safe Brotli (`br`) & Gzip (`gzip`) HTTP compression (`WithSkipFunc`), request decompression, and precompressed SPA file server. API frozen. |
-| `cryptoutil` | **Stable** | 100.0% | AES-256-GCM `FieldCipher`/`Keyring`/`DeriveKeyHKDF`, constant-time HMAC-SHA256 hex, bcrypt password hashing, and CSPRNG generators. API frozen. |
-| `env` | **Stable** | 100.0% | Zero-dependency typed environment variable parser. API frozen. |
+| `cryptoutil` | **Stable** | 100.0% | AES-256-GCM `FieldCipher`/`Keyring`/`DeriveKeyHKDF`, constant-time HMAC-SHA256 hex & Base64, `SignedTokenCodec`, bcrypt password hashing, and CSPRNG generators. API frozen. |
+| `env` | **Stable** | 100.0% | Zero-dependency typed environment variable parser (`Float64`, `Slice`) and `.env` loader (`LoadDotEnv`, `LoadDotEnvOverload`). API frozen. |
 | `fsm` | **Stable** | 100.0% | Declarative in-memory finite state machine with O(1) state transitions. API frozen. |
 | `ginmw` | **Stable** | 100.0% | Unified Gin middleware chain; guarded by strict 100% CI gate. |
 | `health` | **Stable** | 100.0% | Parallel dependency checks (`WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors`, zero-body `HEAD`, lock-free `runtime/metrics`) and Kubernetes HTTP probes. API frozen. |
@@ -88,6 +88,14 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `spacedrep` | **Early** | 100.0% | Zero-dependency deterministic pure-math FSRS v4.5 spaced-repetition memory scheduling algorithm. |
 | `featureflag` | **Early** | 100.0% | Zero-dependency deterministic feature-flag registry with Ports & Adapters storage, TTL caching, per-tenant overrides, and SHA-256 rollout bucketing. |
 | `impersonation` | **Early** | 100.0% | Zero-dependency RFC 8693 impersonation safety guard with fail-closed path traversal normalization, sensitive prefix/suffix/matcher blocking, read-only POST allowlisting, and read-only default request evaluation. |
+| `fileguard` | **Early** | 100.0% | Zero-dependency deep upload content verifier (magic bytes, active SVG/HTML/XML masquerade blocking, ZIP/OOXML zip-bomb & ZipSlip caps, and VBA/OLE/ActiveX macro rejection). |
+| `oauthstate` | **Early** | 100.0% | Zero-dependency OAuth 2.0 CSRF state, RFC 7636 PKCE, AES-256-GCM AAD sealed tokens, and permanent-vs-transient error classifier. |
+| `tokenmgr` | **Early** | 100.0% | Zero-dependency generic per-key anti-stampede CAS proactive token refresh manager with context-cancelable singleflight waits and bounded LRU eviction. |
+| `revocation` | **Early** | 100.0% | Zero-dependency fail-closed positive+negative LRU cached JTI and subject revocation checker with pluggable `Backend` port. |
+| `batcher` | **Early** | 100.0% | Zero-dependency generic bounded async event batcher with O(1) ring buffer, configurable overflow strategies, panic isolation, and graceful shutdown drain. |
+| `runtimesettings` | **Early** | 100.0% | Zero-dependency singleflight TTL-cached runtime settings store with fail-safe last-known-good fallback and clamped typed accessors. |
+| `idgen` | **Early** | 100.0% | Zero-dependency cryptographically random prefixed public ID generator with Base62/Base32/Base64URL/Hex alphabet strategies. |
+| `buildinfo` | **Early** | 100.0% | Zero-dependency process build & VCS metadata extraction (`runtime/debug.ReadBuildInfo`), override merging, and flat map adapters for `health` and metrics. |
 
 ---
 
