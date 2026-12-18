@@ -112,16 +112,36 @@ func realIPWithConfig(r *http.Request, cfg realIPConfig) string {
 	}
 
 	// Fall back to X-Real-IP if present, permitted, and direct connection is trusted.
+	// Multiple non-empty X-Real-IP headers are ambiguous (potential client header
+	// injection ahead of a proxy) and fail closed to remoteIP.
 	if !cfg.ignoreXRealIP {
-		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			host := ExtractIP(strings.TrimSpace(xri))
-			if ip := net.ParseIP(host); ip != nil {
-				return ip.String()
-			}
+		if ip := parseXRealIP(r.Header.Values("X-Real-IP")); ip != "" {
+			return ip
 		}
 	}
 
 	return remoteIP
+}
+
+func parseXRealIP(values []string) string {
+	var candidate string
+	for _, raw := range values {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if candidate != "" {
+			return ""
+		}
+		candidate = trimmed
+	}
+	if candidate == "" {
+		return ""
+	}
+	if ip := net.ParseIP(ExtractIP(candidate)); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 func parseXFF(xffValues []string, trusted []*net.IPNet, strictSuffix bool) string {

@@ -39,11 +39,16 @@ type statusResponseWriter struct {
 }
 
 func (w *statusResponseWriter) WriteHeader(code int) {
-	if !w.headerWritten {
-		w.statusCode = code
-		w.headerWritten = true
-		w.ResponseWriter.WriteHeader(code)
+	if w.headerWritten {
+		return
 	}
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	w.statusCode = code
+	w.headerWritten = true
+	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *statusResponseWriter) Write(p []byte) (int, error) {
@@ -137,7 +142,7 @@ func Recovery(opts ...RecoveryOption) Middleware {
 						return
 					}
 					if cfg.errorWriter != nil {
-						cfg.errorWriter(w, r, rec)
+						invokeRecoveryErrorWriter(cfg.errorWriter, w, r, rec)
 						return
 					}
 					writeJSONStatus(w, http.StatusInternalServerError,
@@ -147,6 +152,13 @@ func Recovery(opts ...RecoveryOption) Middleware {
 			next.ServeHTTP(sw, r)
 		})
 	}
+}
+
+func invokeRecoveryErrorWriter(writer RecoveryErrorWriter, w http.ResponseWriter, r *http.Request, rec any) {
+	defer func() {
+		_ = recover()
+	}()
+	writer(w, r, rec)
 }
 
 // ── Logger ────────────────────────────────────────────────────────────────────

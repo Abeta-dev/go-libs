@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abeta-dev/go-libs/apperror"
 	"github.com/abeta-dev/go-libs/httputil"
 )
 
@@ -75,13 +76,42 @@ func TestErrorFromDomain_AppError(t *testing.T) {
 
 func TestErrorFromDomain_FallsBackTo500(t *testing.T) {
 	w := httptest.NewRecorder()
-	httputil.ErrorFromDomain(w, errors.New("some raw error"))
+	httputil.ErrorFromDomain(w, errors.New("pq: password authentication failed for user dbadmin at 10.0.0.5"))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	var body httputil.ErrResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
-	assert.Equal(t, "some raw error", body.Error)
+	assert.Equal(t, "internal server error", body.Error)
+	assert.NotContains(t, body.Error, "dbadmin")
+	assert.NotContains(t, body.Error, "10.0.0.5")
 	assert.Equal(t, "INTERNAL_ERROR", body.Code)
+}
+
+func TestErrorFromDomain_AppErrorDoesNotLeakWrappedCause(t *testing.T) {
+	w := httptest.NewRecorder()
+	wrapped := apperror.Wrap(
+		errors.New("pq: relation secret_ledger does not exist on host 10.1.2.3"),
+		apperror.CodeInternal,
+		"unable to load account",
+	)
+	httputil.ErrorFromDomain(w, wrapped)
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	var body httputil.ErrResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	assert.Equal(t, "unable to load account", body.Error)
+	assert.NotContains(t, body.Error, "secret_ledger")
+	assert.NotContains(t, body.Error, "10.1.2.3")
+	assert.Equal(t, "INTERNAL", body.Code)
+
+	// Empty Message falls back to standard HTTP status text
+	wEmpty := httptest.NewRecorder()
+	httputil.ErrorFromDomain(wEmpty, apperror.Internal(""))
+	assert.Equal(t, http.StatusInternalServerError, wEmpty.Code)
+	var emptyBody httputil.ErrResponse
+	require.NoError(t, json.NewDecoder(wEmpty.Body).Decode(&emptyBody))
+	assert.Equal(t, http.StatusText(http.StatusInternalServerError), emptyBody.Error)
+	assert.Equal(t, "INTERNAL", emptyBody.Code)
 }
 
 func TestValidationError(t *testing.T) {

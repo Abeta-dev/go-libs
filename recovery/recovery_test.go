@@ -289,4 +289,41 @@ func TestMiddleware_ErrAbortHandler_HeaderWritten_And_ErrorWriter(t *testing.T) 
 		assert.Contains(t, logBuf.String(), "PANIC RECOVERED")
 		assert.Contains(t, logBuf.String(), "original-handler-panic")
 	})
+
+	t.Run("interim_1xx_does_not_lock_headerWritten_while_101_does", func(t *testing.T) {
+		mw := recovery.Middleware(recovery.WithDisableDefaultLog())
+
+		// 1. 103 Early Hints followed by 201 Created forwards both status codes.
+		spy := &multiCodeWriter{header: make(http.Header)}
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusCreated)
+		})).ServeHTTP(spy, httptest.NewRequest(http.MethodGet, "/hints-ok", nil))
+		assert.Equal(t, []int{http.StatusEarlyHints, http.StatusCreated}, spy.codes)
+
+		// 2. 103 Early Hints followed by panic still writes HTTP 500 error envelope.
+		spyPanic := &multiCodeWriter{header: make(http.Header)}
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			panic("after-early-hints")
+		})).ServeHTTP(spyPanic, httptest.NewRequest(http.MethodGet, "/hints-panic", nil))
+		assert.Equal(t, []int{http.StatusEarlyHints, http.StatusInternalServerError}, spyPanic.codes)
+
+		// 3. 101 Switching Protocols IS terminal and prevents writing HTTP 500 after panic.
+		spy101 := &multiCodeWriter{header: make(http.Header)}
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusSwitchingProtocols)
+			panic("after-upgrade")
+		})).ServeHTTP(spy101, httptest.NewRequest(http.MethodGet, "/upgrade-panic", nil))
+		assert.Equal(t, []int{http.StatusSwitchingProtocols}, spy101.codes)
+	})
 }
+
+type multiCodeWriter struct {
+	header http.Header
+	codes  []int
+}
+
+func (m *multiCodeWriter) Header() http.Header         { return m.header }
+func (m *multiCodeWriter) WriteHeader(statusCode int)  { m.codes = append(m.codes, statusCode) }
+func (m *multiCodeWriter) Write(b []byte) (int, error) { return len(b), nil }

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -37,6 +38,8 @@ var (
 	ErrInvalidCiphertext = errors.New("fieldcrypto: invalid ciphertext")
 	// ErrDecryptionFailed is returned when authenticated decryption fails.
 	ErrDecryptionFailed = errors.New("fieldcrypto: decryption failed")
+	// ErrKeyringClosed is returned when an encryption or decryption operation is attempted after Close.
+	ErrKeyringClosed = errors.New("fieldcrypto: keyring closed")
 )
 
 var (
@@ -79,7 +82,7 @@ func WithLegacyKey(key []byte) Option {
 	copied := append([]byte(nil), key...)
 	return func(c *config) {
 		clear(c.legacyKey)
-		c.legacyKey = copied
+		c.legacyKey = append([]byte(nil), copied...)
 		c.legacyKeySet = true
 	}
 }
@@ -126,7 +129,7 @@ func WithMACKey(key []byte) Option {
 	copied := append([]byte(nil), key...)
 	return func(c *config) {
 		clear(c.macKey)
-		c.macKey = copied
+		c.macKey = append([]byte(nil), copied...)
 		c.macKeySet = true
 		c.blindIndexDerivator = nil
 	}
@@ -191,6 +194,8 @@ func WithVersionPrefix(prefix string) Option {
 // authenticated decryption with optional legacy fallback, and cryptographically
 // domain-separated HMAC-SHA256 blind indexing.
 type Keyring struct {
+	mu               sync.RWMutex
+	closed           bool
 	encAEAD          cipher.AEAD
 	macKey           []byte
 	legacyAEAD       cipher.AEAD
@@ -351,14 +356,20 @@ func isBase64Rune(r rune) bool {
 		r == '+' || r == '/' || r == '=' || r == '-' || r == '_'
 }
 
-// Close zeroizes retained in-memory MAC key material on clean shutdown.
-// Callers must ensure no concurrent BlindIndex or VerifyBlindIndex calls are
-// in flight when invoking Close.
+// Close zeroizes retained in-memory MAC key material and marks the keyring
+// closed so subsequent operations fail closed. Close is idempotent and safe
+// for concurrent use.
 func (k *Keyring) Close() {
 	if k == nil {
 		return
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.closed = true
 	clear(k.macKey)
+	k.macKey = nil
+	k.encAEAD = nil
+	k.legacyAEAD = nil
 }
 
 // Encrypt encrypts plaintext using AES-256-GCM with a freshly generated CSPRNG
@@ -371,15 +382,22 @@ func (k *Keyring) Encrypt(plaintext string) (string, error) {
 // additional authenticated data (AAD) and returns a version-prefixed base64
 // ciphertext.
 func (k *Keyring) EncryptWithAAD(plaintext string, aad []byte) (string, error) {
+	k.mu.RLock()
+	encAEAD := k.encAEAD
+	closed := k.closed
+	k.mu.RUnlock()
+	if closed || encAEAD == nil {
+		return "", ErrKeyringClosed
+	}
 	if k.emptyPassthrough && plaintext == "" {
 		return "", nil
 	}
-	nonceSize := k.encAEAD.NonceSize()
-	nonce := make([]byte, nonceSize, nonceSize+len(plaintext)+k.encAEAD.Overhead())
+	nonceSize := encAEAD.NonceSize()
+	nonce := make([]byte, nonceSize, nonceSize+len(plaintext)+encAEAD.Overhead())
 	if _, err := io.ReadFull(k.randReader, nonce); err != nil {
 		return "", err
 	}
-	sealed := k.encAEAD.Seal(nonce, nonce, []byte(plaintext), aad)
+	sealed := encAEAD.Seal(nonce, nonce, []byte(plaintext), aad)
 	return k.prefix + k.encoding.EncodeToString(sealed), nil
 }
 
@@ -392,27 +410,40 @@ func (k *Keyring) Decrypt(ciphertext string) (string, error) {
 // DecryptWithAAD decrypts a versioned ciphertext (or an unversioned legacy
 // ciphertext when WithLegacyKey is configured) verifying the provided AAD.
 func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) {
+	k.mu.RLock()
+	encAEAD := k.encAEAD
+	legacyAEAD := k.legacyAEAD
+	closed := k.closed
+	k.mu.RUnlock()
+	if closed || encAEAD == nil {
+		return "", ErrKeyringClosed
+	}
 	if k.emptyPassthrough && ciphertext == "" {
 		return "", nil
 	}
 	if encoded, hasPrefix := strings.CutPrefix(ciphertext, k.prefix); hasPrefix {
-		return openBase64GCM(k.encAEAD, k.encoding, encoded, aad)
+		return openBase64GCM(encAEAD, k.encoding, encoded, aad)
 	}
-	if k.legacyAEAD == nil {
+	if legacyAEAD == nil {
 		return "", ErrInvalidCiphertext
 	}
-	return openBase64GCM(k.legacyAEAD, k.encoding, ciphertext, aad)
+	return openBase64GCM(legacyAEAD, k.encoding, ciphertext, aad)
 }
 
 // BlindIndex returns a deterministic lowercase hex-encoded HMAC-SHA256 digest
 // of value (canonicalized via WithBlindIndexNormalizer if configured) computed
 // with the keyring's MAC subkey. When WithEmptyPassthrough(true) is enabled,
-// an empty post-normalized value returns "".
+// an empty post-normalized value returns "". Returns "" after Close().
 func (k *Keyring) BlindIndex(value string) string {
 	if k.normalizer != nil {
 		value = k.normalizer(value)
 	}
 	if k.emptyPassthrough && value == "" {
+		return ""
+	}
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	if k.closed || len(k.macKey) == 0 {
 		return ""
 	}
 	mac := hmac.New(sha256.New, k.macKey)
@@ -422,7 +453,8 @@ func (k *Keyring) BlindIndex(value string) string {
 
 // VerifyBlindIndex reports in constant time whether expected matches the
 // keyring's lowercase hex-encoded BlindIndex digest for value. Returns false
-// when the computed digest is empty (such as under WithEmptyPassthrough(true)).
+// when the computed digest is empty (such as under WithEmptyPassthrough(true)
+// or after Close()).
 func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
 	digest := k.BlindIndex(value)
 	if digest == "" {
@@ -434,6 +466,13 @@ func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
 // IsEncrypted reports whether value carries the keyring's current version
 // prefix followed by a structurally valid strict base64-encoded AES-GCM payload.
 func (k *Keyring) IsEncrypted(value string) bool {
+	k.mu.RLock()
+	encAEAD := k.encAEAD
+	closed := k.closed
+	k.mu.RUnlock()
+	if closed || encAEAD == nil {
+		return false
+	}
 	encoded, hasPrefix := strings.CutPrefix(value, k.prefix)
 	if !hasPrefix || encoded == "" {
 		return false
@@ -442,7 +481,7 @@ func (k *Keyring) IsEncrypted(value string) bool {
 	if err != nil {
 		return false
 	}
-	return len(raw) >= k.encAEAD.NonceSize()+k.encAEAD.Overhead()
+	return len(raw) >= encAEAD.NonceSize()+encAEAD.Overhead()
 }
 
 func decodeStrictBase64(enc *base64.Encoding, encoded string) ([]byte, error) {

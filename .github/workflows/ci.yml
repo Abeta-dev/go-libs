@@ -161,7 +161,11 @@ jobs:
           go test -fuzz=^FuzzParseTime$ -fuzztime=100000x ./timeutil
           go test -fuzz=^FuzzAddBusinessDays$ -fuzztime=100000x ./timeutil
           go test -fuzz=^FuzzBusinessDays$ -fuzztime=100000x ./timeutil
-          go test -fuzz=^FuzzDecodeCursor$ -fuzztime=100000x ./pagination
+          go test -fuzz=^FuzzParse$ -fuzztime=100000x ./pagination
+          go test -fuzz=^FuzzTotalPages$ -fuzztime=100000x ./pagination
+          go test -fuzz=^FuzzNegotiate$ -fuzztime=100000x ./compress
+          go test -fuzz=^FuzzValidate$ -fuzztime=100000x ./urlguard
+          go test -fuzz=^FuzzEncryptDecrypt$ -fuzztime=100000x ./fieldcrypto
 
   security:
     name: Supply Chain & Vulnerability Scanner
