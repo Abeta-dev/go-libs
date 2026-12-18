@@ -100,7 +100,7 @@ func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 					return
 				}
 				if cfg.errorWriter != nil {
-					cfg.errorWriter(c, r)
+					invokeRecoveryErrorWriter(cfg.errorWriter, c, r)
 					c.Abort()
 					return
 				}
@@ -113,4 +113,11 @@ func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 		}()
 		c.Next()
 	}
+}
+
+func invokeRecoveryErrorWriter(writer func(c *gin.Context, recovered any), c *gin.Context, recovered any) {
+	defer func() {
+		_ = recover()
+	}()
+	writer(c, recovered)
 }

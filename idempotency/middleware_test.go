@@ -163,19 +163,35 @@ func TestMiddleware_Conflict_InProgress(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "idempotent operation already in progress")
 
-	// Completed record with nil response falls through safely without panic
-	mockNilResp := &mockStore{
-		lockFunc: func(ctx context.Context, key string) (bool, *idempotency.Record, error) {
-			return true, &idempotency.Record{Status: idempotency.StatusCompleted, Response: nil}, nil
-		},
+	// Corrupt/incomplete store records (nil record, completed without response,
+	// or unknown status) MUST fail closed with 500 IDEMPOTENCY_STORE_ERROR and
+	// NEVER fall through to double-execute the handler.
+	corruptCases := []struct {
+		name string
+		rec  *idempotency.Record
+	}{
+		{name: "exists_with_nil_record", rec: nil},
+		{name: "completed_with_nil_response", rec: &idempotency.Record{Status: idempotency.StatusCompleted, Response: nil}},
+		{name: "unknown_status", rec: &idempotency.Record{Status: idempotency.Status("CORRUPT")}},
 	}
-	recFallthrough := httptest.NewRecorder()
-	idempotency.Middleware(mockNilResp)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("fallthrough"))
-	})).ServeHTTP(recFallthrough, req)
-	assert.Equal(t, http.StatusOK, recFallthrough.Code)
-	assert.Equal(t, "fallthrough", recFallthrough.Body.String())
+	for _, tc := range corruptCases {
+		t.Run(tc.name, func(t *testing.T) {
+			executed := 0
+			mockCorrupt := &mockStore{
+				lockFunc: func(_ context.Context, _ string) (bool, *idempotency.Record, error) {
+					return true, tc.rec, nil
+				},
+			}
+			recCorrupt := httptest.NewRecorder()
+			idempotency.Middleware(mockCorrupt)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				executed++
+				w.WriteHeader(http.StatusOK)
+			})).ServeHTTP(recCorrupt, req)
+			assert.Equal(t, http.StatusInternalServerError, recCorrupt.Code)
+			assert.Contains(t, recCorrupt.Body.String(), "IDEMPOTENCY_STORE_ERROR")
+			assert.Equal(t, 0, executed, "corrupt existing record must never fall through to double-execute handler")
+		})
+	}
 }
 
 func TestMiddleware_StoreError(t *testing.T) {
@@ -530,4 +546,184 @@ func TestMiddleware_DetachedCleanupContext_SaveFailureUnlock_And_LongScopedKeyHa
 		assert.Equal(t, 2, calls)
 		assert.NotEqual(t, lockedKeys[0], lockedKeys[2])
 	})
+
+	t.Run("oversized_unscoped_key_hashes_with_distinct_domain_from_scoped", func(t *testing.T) {
+		var unscopedKey, scopedKey string
+		mem := idempotency.NewMemoryStore()
+		spyUnscoped := &mockStore{
+			lockFunc: func(ctx context.Context, key string) (bool, *idempotency.Record, error) {
+				unscopedKey = key
+				return mem.Lock(ctx, key)
+			},
+			saveFunc:   mem.Save,
+			unlockFunc: mem.Unlock,
+			deleteFunc: mem.Delete,
+		}
+		spyScoped := &mockStore{
+			lockFunc: func(ctx context.Context, key string) (bool, *idempotency.Record, error) {
+				scopedKey = key
+				return false, nil, nil
+			},
+		}
+
+		longRaw := strings.Repeat("x", 300)
+		calls := 0
+		hUnscoped := idempotency.Middleware(spyUnscoped)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("unscoped-ok"))
+		}))
+
+		req1 := httptest.NewRequest(http.MethodPost, "/orders", nil)
+		req1.Header.Set("Idempotency-Key", longRaw)
+		rec1 := httptest.NewRecorder()
+		hUnscoped.ServeHTTP(rec1, req1)
+		assert.Equal(t, http.StatusCreated, rec1.Code)
+		assert.LessOrEqual(t, len(unscopedKey), 255)
+		assert.True(t, strings.HasPrefix(unscopedKey, "sha256:"))
+		assert.Len(t, unscopedKey, 71)
+
+		// Replay hits cached response deterministically
+		rec2 := httptest.NewRecorder()
+		hUnscoped.ServeHTTP(rec2, req1)
+		assert.Equal(t, "HIT - Idempotency", rec2.Header().Get("X-Cache-Lookup"))
+		assert.Equal(t, "unscoped-ok", rec2.Body.String())
+		assert.Equal(t, 1, calls)
+
+		// Scoped empty-scope key with same raw value hashes under "s:" vs "u:" (disjoint domains)
+		hScoped := idempotency.Middleware(spyScoped, idempotency.WithKeyScope(func(*http.Request) string { return "" }))(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+		)
+		hScoped.ServeHTTP(httptest.NewRecorder(), req1)
+		assert.NotEqual(t, unscopedKey, scopedKey)
+	})
+
+	t.Run("interim_1xx_status_forwarded_without_locking_final_status", func(t *testing.T) {
+		store := idempotency.NewMemoryStore()
+		mw := idempotency.Middleware(store)
+
+		// Custom writer that records all WriteHeader calls (unlike httptest.ResponseRecorder which latches first code).
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("after-103"))
+		}))
+
+		req := httptest.NewRequest(http.MethodPost, "/early-hints", nil)
+		req.Header.Set("Idempotency-Key", "k-103")
+		spyW := &multiStatusRecorder{header: make(http.Header)}
+		h.ServeHTTP(spyW, req)
+		assert.Equal(t, []int{http.StatusEarlyHints, http.StatusCreated}, spyW.codes)
+
+		// Replay serves final 201 Created, NOT 103 Early Hints!
+		recReplay := httptest.NewRecorder()
+		h.ServeHTTP(recReplay, req)
+		assert.Equal(t, http.StatusCreated, recReplay.Code)
+		assert.Equal(t, "after-103", recReplay.Body.String())
+		assert.Equal(t, "HIT - Idempotency", recReplay.Header().Get("X-Cache-Lookup"))
+
+		// 101 Switching Protocols IS terminal and locks headerWritten.
+		h101 := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusSwitchingProtocols)
+			w.WriteHeader(http.StatusOK) // ignored because 101 committed headers
+		}))
+		req101 := httptest.NewRequest(http.MethodPost, "/upgrade", nil)
+		req101.Header.Set("Idempotency-Key", "k-101")
+		spy101 := &multiStatusRecorder{header: make(http.Header)}
+		h101.ServeHTTP(spy101, req101)
+		assert.Equal(t, []int{http.StatusSwitchingProtocols}, spy101.codes)
+	})
+
+	t.Run("replay_filters_hop_by_hop_preserves_request_id_and_avoids_header_duplication", func(t *testing.T) {
+		store := idempotency.NewMemoryStore()
+		mw := idempotency.Middleware(store)
+
+		// Simulate outer middleware (requestid + securityheaders)
+		outer := func(reqID string, next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Request-Id", reqID)
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				next.ServeHTTP(w, r)
+			})
+		}
+
+		inner := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-App", "created")
+			w.Header().Add("Set-Cookie", "a=1")
+			w.Header().Add("Set-Cookie", "b=2")
+			w.Header().Set("Connection", "keep-alive, X-Custom-Hop")
+			w.Header().Set("Keep-Alive", "timeout=5")
+			w.Header().Set("Transfer-Encoding", "chunked")
+			w.Header().Set("Upgrade", "h2c")
+			w.Header().Set("Proxy-Authenticate", "Basic")
+			w.Header().Set("Proxy-Authorization", "Basic secret")
+			w.Header().Set("Te", "trailers")
+			w.Header().Set("Trailer", "Expires")
+			w.Header().Set("X-Custom-Hop", "drop-me")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+
+		req1 := httptest.NewRequest(http.MethodPost, "/orders", nil)
+		req1.Header.Set("Idempotency-Key", "hdr-key-1")
+		rec1 := httptest.NewRecorder()
+		outer("req-id-1", inner).ServeHTTP(rec1, req1)
+		assert.Equal(t, http.StatusCreated, rec1.Code)
+
+		// Replay under Request #2 with its own X-Request-Id and outer headers
+		req2 := httptest.NewRequest(http.MethodPost, "/orders", nil)
+		req2.Header.Set("Idempotency-Key", "hdr-key-1")
+		rec2 := httptest.NewRecorder()
+		outer("req-id-2", inner).ServeHTTP(rec2, req2)
+
+		assert.Equal(t, http.StatusCreated, rec2.Code)
+		assert.Equal(t, []string{"req-id-2"}, rec2.Header().Values("X-Request-Id"), "must preserve Request #2's X-Request-Id")
+		assert.Equal(t, []string{"nosniff"}, rec2.Header().Values("X-Content-Type-Options"), "must not duplicate outer headers")
+		assert.Equal(t, "created", rec2.Header().Get("X-App"))
+		assert.Equal(t, []string{"a=1", "b=2"}, rec2.Header().Values("Set-Cookie"))
+		for _, forbidden := range []string{
+			"Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade",
+			"Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "X-Custom-Hop",
+		} {
+			assert.Empty(t, rec2.Header().Values(forbidden), "hop-by-hop header %s must be filtered on replay", forbidden)
+		}
+
+		// Defense-in-depth: pre-existing stored record containing hop-by-hop + X-Request-Id is also filtered on replay
+		prePopulated := &mockStore{
+			lockFunc: func(_ context.Context, _ string) (bool, *idempotency.Record, error) {
+				return true, &idempotency.Record{
+					Status: idempotency.StatusCompleted,
+					Response: &idempotency.Response{
+						StatusCode: http.StatusOK,
+						Headers: map[string][]string{
+							"X-Request-Id":      {"leaked-req-1"},
+							"Connection":        {"X-Legacy-Hop"},
+							"X-Legacy-Hop":      {"secret-hop"},
+							"Transfer-Encoding": {"chunked"},
+							"X-Safe":            {"kept"},
+						},
+						Body: []byte("replayed"),
+					},
+				}, nil
+			},
+		}
+		recLegacy := httptest.NewRecorder()
+		outer("req-id-fresh", idempotency.Middleware(prePopulated)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Fatal("handler must not run on cached replay")
+		}))).ServeHTTP(recLegacy, req2)
+		assert.Equal(t, []string{"req-id-fresh"}, recLegacy.Header().Values("X-Request-Id"))
+		assert.Empty(t, recLegacy.Header().Values("X-Legacy-Hop"))
+		assert.Empty(t, recLegacy.Header().Values("Transfer-Encoding"))
+		assert.Equal(t, "kept", recLegacy.Header().Get("X-Safe"))
+	})
 }
+
+type multiStatusRecorder struct {
+	header http.Header
+	codes  []int
+}
+
+func (m *multiStatusRecorder) Header() http.Header         { return m.header }
+func (m *multiStatusRecorder) WriteHeader(statusCode int)  { m.codes = append(m.codes, statusCode) }
+func (m *multiStatusRecorder) Write(b []byte) (int, error) { return len(b), nil }

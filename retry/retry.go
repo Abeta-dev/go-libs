@@ -160,14 +160,17 @@ func computeWait(cfg Config, attempt int) time.Duration {
 			d = time.Duration(val)
 		}
 	case ExponentialJitter:
-		// Full jitter: random value in [0, 2^attempt * InitialWait]
+		// Full jitter: random value in [0, min(MaxWait, 2^attempt * InitialWait)]
 		ceiling := float64(cfg.InitialWait) * math.Pow(2, float64(expAttempt))
 		if ceiling >= float64(math.MaxInt64) {
 			ceiling = float64(math.MaxInt64)
 		}
+		if cfg.MaxWait > 0 && ceiling > float64(cfg.MaxWait) {
+			ceiling = float64(cfg.MaxWait)
+		}
 		// #nosec G404 -- crypto randomness not required for backoff jitter
 		//nolint:gosec
-		d = time.Duration(rand.Float64() * ceiling)
+		return time.Duration(rand.Float64() * ceiling)
 	default: // Constant
 		d = cfg.InitialWait
 	}

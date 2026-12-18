@@ -198,6 +198,35 @@ func TestRecoveryREDMetricsAndEndpoint(t *testing.T) {
 		})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/abort", nil))
 	}()
 
+	// Panicking RecoveryErrorWriter is contained cleanly after logging
+	hPanicWriter := httpmw.Recovery(
+		httpmw.WithRecoveryLogger(recLog),
+		httpmw.WithRecoveryErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+			panic("error-writer-boom")
+		}),
+	)(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		panic("handler-boom")
+	}))
+	hPanicWriter.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic-writer", nil))
+
+	// 1xx interim status (103 Early Hints) does not lock headerWritten before final status or panic
+	spy103 := &multiCodeRecorder{header: make(http.Header)}
+	httpmw.Recovery(httpmw.WithRecoveryLogger(recLog))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusCreated)
+	})).ServeHTTP(spy103, httptest.NewRequest(http.MethodGet, "/early-hints", nil))
+	if len(spy103.codes) != 2 || spy103.codes[0] != http.StatusEarlyHints || spy103.codes[1] != http.StatusCreated {
+		t.Fatalf("expected [103, 201], got %v", spy103.codes)
+	}
+	spy103Panic := &multiCodeRecorder{header: make(http.Header)}
+	httpmw.Recovery(httpmw.WithRecoveryLogger(recLog))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		panic("panic-after-103")
+	})).ServeHTTP(spy103Panic, httptest.NewRequest(http.MethodGet, "/early-hints-panic", nil))
+	if len(spy103Panic.codes) != 2 || spy103Panic.codes[0] != http.StatusEarlyHints || spy103Panic.codes[1] != http.StatusInternalServerError {
+		t.Fatalf("expected [103, 500], got %v", spy103Panic.codes)
+	}
+
 	// 4xx and 2xx metrics
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/bad", nil))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
@@ -330,3 +359,12 @@ func TestPermissionsTenantSSEAndStaticHelpers(t *testing.T) {
 		t.Fatalf("PrecompressedFS failed: %d", recFS.Code)
 	}
 }
+
+type multiCodeRecorder struct {
+	header http.Header
+	codes  []int
+}
+
+func (m *multiCodeRecorder) Header() http.Header         { return m.header }
+func (m *multiCodeRecorder) WriteHeader(statusCode int)  { m.codes = append(m.codes, statusCode) }
+func (m *multiCodeRecorder) Write(b []byte) (int, error) { return len(b), nil }

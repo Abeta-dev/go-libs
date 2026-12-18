@@ -4,8 +4,12 @@ package cache
 
 import (
 	"context"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/abeta-dev/go-libs/clock"
 )
 
 func TestCache_InternalBranches(t *testing.T) {
@@ -209,4 +213,39 @@ func TestLFU_FreqBucketsNoMemoryLeak(t *testing.T) {
 	if got := len(b.freqBuckets); got != 0 {
 		t.Fatalf("expected 0 freqBuckets after Delete, got %d", got)
 	}
+}
+
+func TestSampledLRU_ConcurrentEvictionExpiryAndTagInvalidationNoDeadlock(t *testing.T) {
+	fc := clock.NewFake()
+	c := NewTypedCache[int](
+		WithCapacity[int](4),
+		WithClock[int](fc),
+	)
+
+	var wg sync.WaitGroup
+	for g := range 6 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 60 {
+				k := "k-" + strconv.Itoa(id) + "-" + strconv.Itoa(i%12)
+				tag := "tag-" + strconv.Itoa(i%3)
+				switch i % 4 {
+				case 0:
+					c.SetWithTags(k, i, 10*time.Millisecond, tag)
+				case 1:
+					_, _, _ = c.GetOrFetchWithTags(context.Background(), k, 10*time.Millisecond, []string{tag}, func(context.Context) (int, error) {
+						return i, nil
+					})
+				case 2:
+					fc.Add(5 * time.Millisecond)
+					_, _ = c.Get(k)
+				default:
+					_ = c.InvalidateTag(tag)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	c.sweepExpired(fc.Now().UnixNano())
 }

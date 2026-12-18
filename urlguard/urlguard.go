@@ -324,16 +324,22 @@ func SafeCheckRedirect(opts ...Option) func(req *http.Request, via []*http.Reque
 		if err != nil {
 			return err
 		}
-		if cfg.stripSensitiveHeaders && req.Header != nil && len(via) > 0 {
-			prev := via[len(via)-1]
-			if prev != nil && prev.URL != nil && !sameOrigin(prev.URL, validated) {
-				req.Header.Del("Authorization")
-				req.Header.Del("Cookie")
-				req.Header.Del("Proxy-Authorization")
-			}
+		if cfg.stripSensitiveHeaders && req.Header != nil && len(via) > 0 && hasCrossOriginHop(via, validated) {
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Proxy-Authorization")
 		}
 		return nil
 	}
+}
+
+func hasCrossOriginHop(via []*http.Request, target *url.URL) bool {
+	for _, v := range via {
+		if v == nil || v.URL == nil || !sameOrigin(v.URL, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameOrigin(a, b *url.URL) bool {
@@ -467,7 +473,7 @@ func resolveAndValidateAddrs(ctx context.Context, r Resolver, network, host stri
 }
 
 func validateHostAndPort(host, port string, cfg config) (string, error) {
-	if host == "" || strings.Contains(host, "%") || hasControlChars(host) {
+	if host == "" || strings.Contains(host, "%") || hasHostControlOrSpace(host) {
 		return "", ErrInvalidURL
 	}
 	if err := validatePort(port); err != nil {
@@ -488,6 +494,11 @@ func validateHostAndPort(host, port string, cfg config) (string, error) {
 func validatePort(port string) error {
 	if port == "" {
 		return nil
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return ErrInvalidURL
+		}
 	}
 	p, err := strconv.Atoi(port)
 	if err != nil || p < 1 || p > 65535 {
@@ -561,6 +572,15 @@ func isNumericIPv4Part(s string) bool {
 func hasControlChars(s string) bool {
 	for _, r := range s {
 		if unicode.IsControl(r) || r == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHostControlOrSpace(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || r == '\\' {
 			return true
 		}
 	}

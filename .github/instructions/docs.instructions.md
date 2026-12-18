@@ -8,7 +8,7 @@ applyTo: "{README.md,AGENTS.md,CHANGELOG.md,SECURITY.md,llms.txt,docs/**}"
 2. **Version & Package Count Lock-Step**:
    - Keep release version references (`vX.Y.Z` / `@vX.Y.Z`) synchronized across `README.md`, `AGENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/CODEGRAPH.md`, `docs/VERSIONING.md`, `docs/index.html`, `llms.txt`, `docs/llms.txt`, and `skills/go-libs/SKILL.md`.
    - Do not bump the release version unless shipping Go runtime/library features, fixes, or dependency upgrades.
-   - Keep package counts (`64` packages, `50` Depth-0 pure internal leaves, `57` minimal-footprint leaves), `docs/CODEGRAPH.md` entries (`1541` exported AST symbols), and `SECURITY.md` active minor series (`0.15.x`, currently `v0.15.0`, marked `Active / Current`) accurate.
+   - Keep package counts (`64` packages, `50` Depth-0 pure internal leaves, `57` minimal-footprint leaves), `docs/CODEGRAPH.md` entries (`1543` exported AST symbols), and `SECURITY.md` active minor series (`0.15.x`, currently `v0.15.0`, marked `Active / Current`) accurate.
    - Keep companion repository versions (`go-fintech-india`, `go-app-kit`, `cloud-native-observability`) consistent across `docs/index.html`, `README.md`, `AGENTS.md`, `llms.txt`, and `docs/llms.txt`.
 3. **Zero Hardcoded Local Paths & Zero Secrets**:
    - Never commit machine-specific workstation paths, home-directory paths, or credentials in any tracked documentation or HTML file.

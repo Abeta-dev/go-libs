@@ -228,4 +228,20 @@ func TestRequireTenant_MembershipVerificationAndSwitchedTenants(t *testing.T) {
 		rBlank.ServeHTTP(wBlank, httptest.NewRequest(http.MethodGet, "/res", nil))
 		assert.Equal(t, http.StatusBadRequest, wBlank.Code)
 	})
+
+	t.Run("ExtractTenantID reads tenantguard request context fallback", func(t *testing.T) {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), "tenant-from-stdlib-ctx"))
+			c.Next()
+		})
+		r.GET("/ctx-fallback", func(c *gin.Context) {
+			c.String(http.StatusOK, ginmw.ExtractTenantID(c, "", "", ""))
+		})
+
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ctx-fallback", nil))
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "tenant-from-stdlib-ctx", w.Body.String())
+	})
 }

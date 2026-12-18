@@ -154,4 +154,32 @@ func TestRecovery_ErrAbortHandler_HeaderWritten_And_CustomErrorWriter(t *testing
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), "Internal Server Error")
 	})
+
+	t.Run("panicking_error_writer_is_contained_and_aborts", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		customLogger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+		var aborted bool
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Next()
+			aborted = c.IsAborted()
+		})
+		r.Use(ginmw.Recovery(
+			ginmw.WithRecoveryLogger(customLogger),
+			ginmw.WithRecoveryErrorWriter(func(_ *gin.Context, _ any) {
+				panic("error-writer-crashed")
+			}),
+		))
+		r.GET("/bad-writer", func(_ *gin.Context) {
+			panic("original-gin-panic")
+		})
+
+		w := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/bad-writer", nil))
+		})
+		assert.True(t, aborted, "context must still be aborted when custom errorWriter panics")
+		assert.Contains(t, logBuf.String(), "PANIC RECOVERED")
+		assert.Contains(t, logBuf.String(), "original-gin-panic")
+	})
 }

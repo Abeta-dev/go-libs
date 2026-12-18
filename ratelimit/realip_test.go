@@ -362,6 +362,32 @@ func TestRealIPWithOptions_StrictXFFAndIgnoreXRealIP(t *testing.T) {
 		if got := RealIPWithOptions(req, WithTrustedProxies("10.0.0.0/8"), WithIgnoreXRealIP()); got != "10.0.0.1" {
 			t.Fatalf("expected RemoteAddr 10.0.0.1 with WithIgnoreXRealIP, got %q", got)
 		}
+
+		// Multiple non-empty X-Real-IP headers (client spoofing + proxy append) fail closed to RemoteAddr
+		reqMultiXRI := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqMultiXRI.RemoteAddr = "10.0.0.1:443"
+		reqMultiXRI.Header.Add("X-Real-IP", "1.2.3.4")
+		reqMultiXRI.Header.Add("X-Real-IP", "203.0.113.99")
+		if got := RealIPWithOptions(reqMultiXRI, WithTrustedProxies("10.0.0.0/8")); got != "10.0.0.1" {
+			t.Fatalf("multiple X-Real-IP headers must fail closed to RemoteAddr, got %q", got)
+		}
+
+		// Blank + single valid X-Real-IP resolves cleanly
+		reqBlankAndValid := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqBlankAndValid.RemoteAddr = "10.0.0.1:443"
+		reqBlankAndValid.Header.Add("X-Real-IP", "   ")
+		reqBlankAndValid.Header.Add("X-Real-IP", "198.51.100.42")
+		if got := RealIPWithOptions(reqBlankAndValid, WithTrustedProxies("10.0.0.0/8")); got != "198.51.100.42" {
+			t.Fatalf("single valid X-Real-IP after blank = %q, want 198.51.100.42", got)
+		}
+
+		// Invalid single X-Real-IP falls back to RemoteAddr
+		reqInvalidXRI := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqInvalidXRI.RemoteAddr = "10.0.0.1:443"
+		reqInvalidXRI.Header.Set("X-Real-IP", "not-an-ip")
+		if got := RealIPWithOptions(reqInvalidXRI, WithTrustedProxies("10.0.0.0/8")); got != "10.0.0.1" {
+			t.Fatalf("invalid X-Real-IP must fall back to RemoteAddr, got %q", got)
+		}
 	})
 
 	t.Run("strict_xff_suffix_stops_fail_closed_at_malformed_hop", func(t *testing.T) {

@@ -33,6 +33,7 @@ func TestWrap(t *testing.T) {
 	e := apperror.Wrap(cause, apperror.CodeInternal, "database error")
 	assert.Equal(t, cause, errors.Unwrap(e))
 	assert.Contains(t, e.Error(), "db timeout")
+	assert.Equal(t, "database error", e.GetMessage())
 }
 
 func TestSentinels(t *testing.T) {

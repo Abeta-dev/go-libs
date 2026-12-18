@@ -148,6 +148,9 @@ func (s *PGStore) Lock(ctx context.Context, key string) (bool, *Record, error) {
 		now := s.nowFunc()
 		lockedUntil := now.Add(s.lockTTL)
 		expiresAt := now.Add(s.responseTTL)
+		if expiresAt.Before(lockedUntil) {
+			expiresAt = lockedUntil
+		}
 
 		// Step 1: Attempt atomic insert if key does not exist
 		tag, err := s.db.Exec(ctx, s.sqlInsert, key, string(StatusInProgress), lockedUntil, expiresAt, now)

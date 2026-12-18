@@ -186,6 +186,8 @@ func TestValidateAndClean(t *testing.T) {
 			{"https://example.com:0/", urlguard.ErrInvalidURL},
 			{"https://example.com:70000/", urlguard.ErrInvalidURL},
 			{"https://example.com:notaport/", urlguard.ErrInvalidURL},
+			{"https://example.com:+443/", urlguard.ErrInvalidURL},
+			{"https://example.com:99999999999999999999999/", urlguard.ErrInvalidURL},
 			{"https://.example.com/", urlguard.ErrInvalidURL},
 			{"https://a..b.com/", urlguard.ErrInvalidURL},
 			{"https://./", urlguard.ErrInvalidURL},
@@ -466,6 +468,98 @@ func TestSafeCheckRedirect(t *testing.T) {
 		}
 	})
 
+	t.Run("two_hop_subdomain_redirect_does_not_leak_credentials_on_hop2", func(t *testing.T) {
+		// Empirical live http.Client PoC: Go's net/http copies Authorization/Cookie
+		// from via[0] onto subdomain redirects on EVERY hop. Comparing only via[len(via)-1]
+		// strips hop 1 (example.com -> sub.example.com) but leaks credentials on hop 2
+		// (sub.example.com/1 -> sub.example.com/2).
+		type capturedHop struct {
+			url       string
+			auth      string
+			cookie    string
+			proxyAuth string
+			trace     string
+		}
+		var hops []capturedHop
+		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			hops = append(hops, capturedHop{
+				url:       req.URL.String(),
+				auth:      req.Header.Get("Authorization"),
+				cookie:    req.Header.Get("Cookie"),
+				proxyAuth: req.Header.Get("Proxy-Authorization"),
+				trace:     req.Header.Get("X-Trace"),
+			})
+			switch req.URL.String() {
+			case "https://example.com/start":
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": {"https://sub.example.com/hop1"}},
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			case "https://sub.example.com/hop1":
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": {"https://sub.example.com/hop2"}},
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			}
+		})
+
+		client := &http.Client{
+			Transport:     transport,
+			CheckRedirect: urlguard.SafeCheckRedirect(),
+		}
+		initReq, err := http.NewRequest(http.MethodGet, "https://example.com/start", http.NoBody)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		initReq.Header.Set("Authorization", "Bearer top-secret")
+		initReq.Header.Set("Cookie", "sid=super-secret")
+		initReq.Header.Set("Proxy-Authorization", "Basic cHJveHk=")
+		initReq.Header.Set("X-Trace", "keep-trace")
+
+		resp, err := client.Do(initReq)
+		if err != nil {
+			t.Fatalf("client.Do failed: %v", err)
+		}
+		_ = resp.Body.Close()
+
+		if len(hops) != 3 {
+			t.Fatalf("expected 3 requests (start + 2 hops), got %d", len(hops))
+		}
+		if hops[0].auth != "Bearer top-secret" || hops[0].cookie != "sid=super-secret" {
+			t.Fatalf("initial request lost credentials: %+v", hops[0])
+		}
+		for i := 1; i <= 2; i++ {
+			if hops[i].auth != "" || hops[i].cookie != "" || hops[i].proxyAuth != "" {
+				t.Fatalf("hop %d (%s) leaked credentials: %+v", i, hops[i].url, hops[i])
+			}
+			if hops[i].trace != "keep-trace" {
+				t.Fatalf("hop %d stripped non-sensitive X-Trace header", i)
+			}
+		}
+
+		// Nil hop entry in via fails closed and strips credentials
+		check := urlguard.SafeCheckRedirect()
+		nilHopReq := makeReq("https://example.com/next")
+		nilHopReq.Header.Set("Authorization", "Bearer secret")
+		if err := check(nilHopReq, []*http.Request{nil}); err != nil {
+			t.Fatalf("check with nil via entry failed: %v", err)
+		}
+		if nilHopReq.Header.Get("Authorization") != "" {
+			t.Fatal("nil via entry must fail closed and strip Authorization")
+		}
+	})
+
 	t.Run("validation_failures", func(t *testing.T) {
 		check := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(2))
 
@@ -520,8 +614,16 @@ func TestSafeDialFuncAndResolveAndValidateIPs(t *testing.T) {
 		if _, err := nilDial(ctx, "tcp", "redis:6379"); !errors.Is(err, urlguard.ErrHostNotAllowed) {
 			t.Fatalf("expected ErrHostNotAllowed for redis:6379, got %v", err)
 		}
-		// Control characters and backslashes in host must be rejected by SafeDialFunc
-		for _, badAddr := range []string{"example.com\r\n:443", "example.com\x00:443", `example.com\evil:443`} {
+		// Control characters, whitespace, backslashes, and signed ports must be rejected by SafeDialFunc
+		for _, badAddr := range []string{
+			"example.com\r\n:443",
+			"example.com\x00:443",
+			`example.com\evil:443`,
+			"example.com :443",
+			"evil\u00a0.com:443",
+			"example.com:+443",
+			"example.com:-80",
+		} {
 			if _, err := nilDial(ctx, "tcp", badAddr); !errors.Is(err, urlguard.ErrInvalidURL) {
 				t.Fatalf("SafeDialFunc(%q) = %v, want ErrInvalidURL", badAddr, err)
 			}
@@ -572,8 +674,8 @@ func TestSafeDialFuncAndResolveAndValidateIPs(t *testing.T) {
 	})
 
 	t.Run("ResolveAndValidateIPs", func(t *testing.T) {
-		// Control characters and backslashes rejected
-		for _, badHost := range []string{"example.com\r\n", "example.com\x00", `example.com\evil`} {
+		// Control characters, whitespace, and backslashes rejected
+		for _, badHost := range []string{"example.com\r\n", "example.com\x00", `example.com\evil`, "example.com ", "evil\u00a0.com"} {
 			if _, err := urlguard.ResolveAndValidateIPs(ctx, badHost); !errors.Is(err, urlguard.ErrInvalidURL) {
 				t.Fatalf("ResolveAndValidateIPs(%q) = %v, want ErrInvalidURL", badHost, err)
 			}
@@ -616,4 +718,10 @@ func TestSafeDialFuncAndResolveAndValidateIPs(t *testing.T) {
 			t.Fatalf("expected ErrBlockedIP on rebind resolution, got %v", err)
 		}
 	})
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

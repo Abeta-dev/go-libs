@@ -178,6 +178,9 @@ func (s *Store) Lock(ctx context.Context, key string) (bool, *idempotency.Record
 		now := s.nowFunc()
 		lockedUntil := now.Add(s.lockTTL)
 		expiresAt := now.Add(s.responseTTL)
+		if expiresAt.Before(lockedUntil) {
+			expiresAt = lockedUntil
+		}
 
 		tag, err := s.db.Exec(ctx, s.queries.insert, key, string(idempotency.StatusInProgress), lockedUntil, expiresAt, now)
 		if err != nil {

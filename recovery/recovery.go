@@ -71,10 +71,15 @@ type responseTracker struct {
 }
 
 func (w *responseTracker) WriteHeader(code int) {
-	if !w.headerWritten {
-		w.headerWritten = true
-		w.ResponseWriter.WriteHeader(code)
+	if w.headerWritten {
+		return
 	}
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	w.headerWritten = true
+	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *responseTracker) Write(p []byte) (int, error) {

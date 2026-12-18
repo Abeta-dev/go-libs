@@ -109,8 +109,9 @@ func TestInternalErrorBranches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewKeyring: %v", err)
 		}
+		rawMAC := kr.macKey
 		nonZeroBefore := false
-		for _, b := range kr.macKey {
+		for _, b := range rawMAC {
 			if b != 0 {
 				nonZeroBefore = true
 				break
@@ -120,10 +121,13 @@ func TestInternalErrorBranches(t *testing.T) {
 			t.Fatal("expected non-zero macKey before Close")
 		}
 		kr.Close()
-		for i, b := range kr.macKey {
+		for i, b := range rawMAC {
 			if b != 0 {
-				t.Fatalf("kr.macKey[%d] = %d after Close, want 0", i, b)
+				t.Fatalf("rawMAC[%d] = %d after Close, want 0", i, b)
 			}
+		}
+		if kr.macKey != nil || !kr.closed {
+			t.Fatalf("expected nil macKey and closed=true after Close, got len=%d closed=%v", len(kr.macKey), kr.closed)
 		}
 	})
 }

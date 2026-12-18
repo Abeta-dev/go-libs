@@ -4,6 +4,7 @@ package httpmw
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -61,7 +62,8 @@ type IdempotencyStore interface {
 type MemoryIdempotencyStore struct {
 	mu         sync.Mutex
 	records    map[string]*IdempotencyRecord
-	order      []string
+	order      *list.List
+	elements   map[string]*list.Element
 	maxEntries int
 }
 
@@ -69,7 +71,29 @@ type MemoryIdempotencyStore struct {
 func NewMemoryIdempotencyStore() *MemoryIdempotencyStore {
 	return &MemoryIdempotencyStore{
 		records:    make(map[string]*IdempotencyRecord),
+		order:      list.New(),
+		elements:   make(map[string]*list.Element),
 		maxEntries: defaultMemoryIdempotencyMaxKeys,
+	}
+}
+
+func (s *MemoryIdempotencyStore) initLocked() {
+	if s.records == nil {
+		s.records = make(map[string]*IdempotencyRecord)
+	}
+	if s.order == nil {
+		s.order = list.New()
+	}
+	if s.elements == nil {
+		s.elements = make(map[string]*list.Element)
+	}
+}
+
+func (s *MemoryIdempotencyStore) removeLocked(key string) {
+	delete(s.records, key)
+	if elem, ok := s.elements[key]; ok {
+		s.order.Remove(elem)
+		delete(s.elements, key)
 	}
 }
 
@@ -78,10 +102,9 @@ func (s *MemoryIdempotencyStore) evictOldestLocked() {
 	if limit <= 0 {
 		limit = defaultMemoryIdempotencyMaxKeys
 	}
-	for len(s.records) >= limit && len(s.order) > 0 {
-		oldest := s.order[0]
-		s.order = s.order[1:]
-		delete(s.records, oldest)
+	for len(s.records) >= limit && s.order.Len() > 0 {
+		oldest := s.order.Front().Value.(string)
+		s.removeLocked(oldest)
 	}
 }
 
@@ -92,12 +115,13 @@ func (s *MemoryIdempotencyStore) Lock(_ context.Context, key string) (bool, *Ide
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.initLocked()
 	if existing, ok := s.records[key]; ok {
 		return true, cloneIdempotencyRecord(existing), nil
 	}
 	s.evictOldestLocked()
 	s.records[key] = &IdempotencyRecord{Status: IdempotencyStatusInProgress}
-	s.order = append(s.order, key)
+	s.elements[key] = s.order.PushBack(key)
 	return false, nil, nil
 }
 
@@ -108,9 +132,10 @@ func (s *MemoryIdempotencyStore) Save(_ context.Context, key string, response Id
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.initLocked()
 	if _, exists := s.records[key]; !exists {
 		s.evictOldestLocked()
-		s.order = append(s.order, key)
+		s.elements[key] = s.order.PushBack(key)
 	}
 	s.records[key] = &IdempotencyRecord{
 		Status:   IdempotencyStatusCompleted,
@@ -127,7 +152,7 @@ func (s *MemoryIdempotencyStore) Unlock(_ context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if existing, ok := s.records[key]; ok && existing.Status == IdempotencyStatusInProgress {
-		delete(s.records, key)
+		s.removeLocked(key)
 	}
 	return nil
 }
@@ -139,7 +164,7 @@ func (s *MemoryIdempotencyStore) Delete(_ context.Context, key string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.records, key)
+	s.removeLocked(key)
 	return nil
 }
 
@@ -296,6 +321,10 @@ func defaultIdempotencyConfig(opts ...IdempotencyOption) idempotencyConfig {
 
 func scopedIdempotencyKey(scopeFn func(*http.Request) string, r *http.Request, rawKey string) string {
 	if scopeFn == nil {
+		if len(rawKey) > maxIdempotencyStorageKeyLen {
+			sum := sha256.Sum256([]byte("u:" + rawKey))
+			return "sha256:" + hex.EncodeToString(sum[:])
+		}
 		return rawKey
 	}
 	scope := scopeFn(r)
@@ -405,11 +434,11 @@ type idempotencyCaptureWriter struct {
 }
 
 func (w *idempotencyCaptureWriter) WriteHeader(code int) {
-	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(code)
+	if w.headerWritten {
 		return
 	}
-	if w.headerWritten {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
 		return
 	}
 	w.headerWritten = true
@@ -434,6 +463,7 @@ func (w *idempotencyCaptureWriter) Write(p []byte) (int, error) {
 }
 
 func (w *idempotencyCaptureWriter) Flush() {
+	w.headerWritten = true
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
