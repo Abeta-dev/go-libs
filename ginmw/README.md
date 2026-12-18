@@ -92,7 +92,16 @@ router.Use(ginmw.GlobalRateLimit())
 authGroup.Use(ginmw.AuthRateLimit())
 
 // The underlying ratelimit.New(capacity, window) is also available for custom limits
+
+// Behind a reverse proxy (Caddy, nginx, load balancer) configure trusted proxies explicitly.
+// Without them the key is the direct peer: client-supplied X-Forwarded-For / X-Real-IP are ignored.
+trusted := []ratelimit.Option{ratelimit.WithTrustedProxies("127.0.0.1/32", "10.0.0.0/8"), ratelimit.WithIgnoreXRealIP()}
+router.Use(ginmw.GlobalRateLimitWithOptions(trusted...))
+authGroup.Use(ginmw.AuthRateLimitWithOptions(trusted...))
+router.Use(ginmw.RateLimitWithLimiterOptions(limiter, trusted...)) // any ratelimit.Limiter
 ```
+
+> **Behaviour change in `v0.16.0`**: `RateLimitWithLimiter` no longer keys by gin's `c.ClientIP()` (which trusts every proxy by default and is therefore spoofable). Pass `ginmw.LegacyClientIPKeyFunc` to keep the old keying explicitly (deprecated; removal `>= v0.18.0`).
 
 ### Body Limits
 

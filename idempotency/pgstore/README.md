@@ -33,6 +33,10 @@ mw := idempotency.Middleware(
 
 Apply `pgstore.SchemaDDL` via your application's migration system before serving requests.
 
+## Migrating from the removed root helpers (`v0.16.0`)
+
+`idempotency.NewPGStore`, `PGStore`, `PGOption`, `WithPGLockTTL`, `WithPGResponseTTL`, `WithPGTableName`, and `IdempotencySchemaDDL` were removed after their `N + 2` deprecation window. Replace them with `pgstore.New`, `pgstore.Store`, `pgstore.Option`, `pgstore.WithLockTTL`, `pgstore.WithResponseTTL`, `pgstore.WithTableName`, and `pgstore.SchemaDDL`. SQL, schema, and semantics are identical.
+
 ## Exports
 
 - `New(db DBTX, opts ...Option) (*Store, error)` — constructs the PostgreSQL-backed `idempotency.Store`

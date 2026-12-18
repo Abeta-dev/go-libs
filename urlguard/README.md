@@ -37,3 +37,15 @@ func main() {
 	_ = client
 }
 ```
+
+## Redirect Budget Semantics (`WithMaxRedirects`)
+
+`SafeCheckRedirect` counts redirect hops exactly: `WithMaxRedirects(N)` allows **N** redirect hops and rejects hop **N+1** with `ErrTooManyRedirects` (default `DefaultMaxRedirects = 10`: ten hops pass, the eleventh is blocked; `WithMaxRedirects(0)` rejects the first redirect). net/http passes every request already issued as `via`, so the rule is `len(via) > N`.
+
+| `WithMaxRedirects` | 0 hops | 1 hop | 3 hops | 4 hops |
+|---|---|---|---|---|
+| `0` | allowed | blocked | blocked | blocked |
+| `1` | allowed | allowed | blocked | blocked |
+| `3` | allowed | allowed | allowed | **blocked** |
+
+This behavior has been in place since the `v0.13.0` off-by-one fix and is pinned by `TestSafeCheckRedirect_MaxRedirectsSemantics` (real `http.Client` against an `httptest` redirect chain) and `ExampleSafeCheckRedirect_hopSemantics`. If your SSRF tests asserted that an `N`-hop chain is rejected, update them: an `N`-hop chain now succeeds and an `(N+1)`-hop chain is the rejection case.

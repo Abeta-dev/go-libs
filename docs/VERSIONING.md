@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.15.0` / `v0.15.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.16.0` / `v0.16.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -15,7 +15,7 @@ This document outlines the versioning guarantees, breaking change communication 
   - **Strict `N + 2` Deprecation Window (`./scripts/check_deprecation.sh`)**: Any symbol slated for deprecation must carry a machine-verifiable Godoc annotation matching the exact format:
     `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <NewSymbol> instead.`
     where `(A > X) || (A == X && B >= Y + 2)` (at least **2 minor releases** between initial deprecation and removal). CI (`./scripts/check_deprecation.sh`) rejects malformed deprecation comments, windows shorter than `N + 2` minor releases, and premature symbol removals against the previous release tag.
-  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **50 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **57 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
+  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **51 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **58 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
   - Compile-time breaking changes are never introduced in patch releases.
 
 ---
@@ -64,7 +64,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `clock` | **Early** | 100.0% | Mockable time abstraction with RealClock and advanceable FakeClock. API undergoing stabilization. |
 | `db` | **Early** | 100.0% | pgx connection pool wrapper and transaction runner. Hardened against connection leaks. |
 | `httpclient` | **Early** | 100.0% | Resilient composed HTTP client (`DefaultTransport`, `NewInstrumented`, `WithIdempotentRetryOnly`, `429`/`Retry-After`, `WithOnAttempt`, rate limiting, circuit breaking, retries). API undergoing stabilization. |
-| `idempotency` | **Early** | 100.0% | In-memory idempotency store and tenant-scoped, bounded-buffer middleware (`WithKeyScope`, `WithMaxResponseBytes`); root `PGStore` helpers deprecated since `v0.13.0` (remove in `>= v0.15.0`). |
+| `idempotency` | **Early** | 100.0% | In-memory idempotency store and tenant-scoped, bounded-buffer middleware (`WithKeyScope`, `WithMaxResponseBytes`); root `PGStore` helpers were removed in `v0.16.0` (announced in `v0.13.0`); use `idempotency/pgstore`. The package is now a pgx-free Depth-0 leaf. |
 | `idempotency/pgstore` | **Early** | 100.0% | Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` with atomic lease reclaim and minimal `DBTX` interface. |
 | `logger` | **Early** | 100.0% | Context-aware structured logging with slog, sampling, pluggable value scrubbers, zero-OTel trace correlation, and sensitive field redaction. |
 | `ratelimit` | **Early** | 100.0% | In-memory Token Bucket & Sliding Window limiters with bounded `WithMaxKeys`, atomic `AllowRemaining`, dynamic `Retry-After`, and strict `RealIPWithOptions`. |

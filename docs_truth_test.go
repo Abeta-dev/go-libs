@@ -33,7 +33,7 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "idempotency",
 			document:    "README.md",
-			exports:     []string{"NewMemoryStore", "NewPGStore", "Store", "WithKeyScope", "WithMaxResponseBytes"},
+			exports:     []string{"NewMemoryStore", "Store", "WithKeyScope", "WithMaxResponseBytes"},
 		},
 		{
 			packageName: "idempotency/pgstore",
