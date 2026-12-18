@@ -513,11 +513,36 @@ func TestStore_Lock_ConflictsAndReclaim(t *testing.T) {
 		store, err := pgstore.New(mock)
 		require.NoError(t, err)
 
-		exists, rec, err := store.Lock(ctx, "hot-contention-key")
+		exists, rec, err := store.Lock(ctx, "contention-key")
 		assert.ErrorContains(t, err, "lock contention retry limit exceeded")
 		assert.False(t, exists)
 		assert.Nil(t, rec)
 		assert.Equal(t, 3, execCalls)
+	})
+
+	t.Run("responseTTL shorter than lockTTL clamps expiresAt to lockedUntil", func(t *testing.T) {
+		var insertedLockedUntil, insertedExpiresAt time.Time
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
+				insertedLockedUntil = arguments[2].(time.Time)
+				insertedExpiresAt = arguments[3].(time.Time)
+				return pgconn.NewCommandTag("INSERT 1"), nil
+			},
+		}
+		store, err := pgstore.New(
+			mock,
+			pgstore.WithLockTTL(5*time.Minute),
+			pgstore.WithResponseTTL(10*time.Second),
+			pgstore.WithNowFunc(func() time.Time { return now }),
+		)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "short-response-ttl-key")
+		require.NoError(t, err)
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+		assert.Equal(t, now.Add(5*time.Minute), insertedLockedUntil)
+		assert.Equal(t, insertedLockedUntil, insertedExpiresAt, "expires_at must be clamped to at least locked_until so reclaimExpired cannot steal an active lock")
 	})
 }
 

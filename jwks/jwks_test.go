@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/abeta-dev/go-libs/jwks"
@@ -168,6 +170,38 @@ func TestJWKS_ErrorCases(t *testing.T) {
 	_, err = resolver.GetECPublicKey("kid-1", "http://[::1]:namedport")
 	if err == nil {
 		t.Fatal("expected error for invalid URL")
+	}
+
+	// Redirects must not be followed (SSRF protection)
+	var redirectTargetHits atomic.Int32
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectTargetHits.Add(1)
+		_ = json.NewEncoder(w).Encode(jwks.Set{})
+	}))
+	defer redirectTarget.Close()
+
+	serverRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL, http.StatusFound)
+	}))
+	defer serverRedirect.Close()
+
+	_, err = resolver.GetECPublicKey("kid-redirect", serverRedirect.URL)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 302") {
+		t.Fatalf("expected HTTP 302 redirect rejection, got: %v", err)
+	}
+	if redirectTargetHits.Load() != 0 {
+		t.Fatalf("JWKS resolver followed HTTP redirect (%d hits to target)", redirectTargetHits.Load())
+	}
+
+	// Oversized response (> 1 MiB) is truncated by LimitReader and rejected cleanly
+	serverOversized := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"keys":[{"kid":"` + strings.Repeat("a", (1<<20)+1024) + `"}]}`))
+	}))
+	defer serverOversized.Close()
+
+	if _, err := resolver.GetECPublicKey("kid-huge", serverOversized.URL); err == nil {
+		t.Fatal("expected error for oversized JWKS response")
 	}
 }
 

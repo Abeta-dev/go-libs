@@ -443,3 +443,111 @@ func TestKeyring_WireCompatibilityOptions(t *testing.T) {
 		}
 	})
 }
+
+func TestKeyring_OptionReuseAndPostCloseFailClosed(t *testing.T) {
+	t.Parallel()
+
+	master := testMasterKey(61)
+	macKey := testMasterKey(73)
+	legacyKey := testMasterKey(89)
+	legacyCT := encryptRawLegacy(t, legacyKey, "legacy-payload", nil)
+
+	// Zero-key HMAC reference to guarantee we NEVER silently sign with 0x00*32.
+	zeroMAC := hmac.New(sha256.New, make([]byte, 32))
+	zeroMAC.Write([]byte("alice@example.com"))
+	zeroDigest := hex.EncodeToString(zeroMAC.Sum(nil))
+
+	wantMAC := hmac.New(sha256.New, macKey)
+	wantMAC.Write([]byte("alice@example.com"))
+	wantDigest := hex.EncodeToString(wantMAC.Sum(nil))
+
+	// Reuse the SAME Option closures across sequential and concurrent NewKeyring calls.
+	macOpt := fieldcrypto.WithMACKey(macKey)
+	legacyOpt := fieldcrypto.WithLegacyKey(legacyKey)
+	// Mutate caller slices immediately after constructing options.
+	clear(macKey)
+	clear(legacyKey)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			kr, err := fieldcrypto.NewKeyring(master, macOpt, legacyOpt)
+			if err != nil {
+				t.Errorf("NewKeyring with reused options failed: %v", err)
+				return
+			}
+			gotDigest := kr.BlindIndex("alice@example.com")
+			if gotDigest != wantDigest {
+				t.Errorf("BlindIndex = %q, want %q (zeroDigest=%q)", gotDigest, wantDigest, zeroDigest)
+			}
+			if gotDigest == zeroDigest {
+				t.Errorf("BlindIndex silently signed with zeroized 0x00*32 key")
+			}
+			if !kr.VerifyBlindIndex("alice@example.com", wantDigest) {
+				t.Errorf("VerifyBlindIndex returned false for valid digest")
+			}
+			pt, err := kr.Decrypt(legacyCT)
+			if err != nil || pt != "legacy-payload" {
+				t.Errorf("legacy Decrypt with reused option = (%q, %v)", pt, err)
+			}
+			kr.Close()
+		}()
+	}
+	wg.Wait()
+
+	// Post-Close fail-closed behavior and concurrent Close race safety.
+	kr, err := fieldcrypto.NewKeyring(master, macOpt, legacyOpt)
+	if err != nil {
+		t.Fatalf("NewKeyring: %v", err)
+	}
+	ct, err := kr.Encrypt("secret-record")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if !kr.VerifyBlindIndex("alice@example.com", wantDigest) {
+		t.Fatal("VerifyBlindIndex should succeed before Close")
+	}
+
+	// Race readers against concurrent Close() under -race.
+	var closeWG sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		closeWG.Add(1)
+		go func() {
+			defer closeWG.Done()
+			for j := 0; j < 20; j++ {
+				_ = kr.BlindIndex("alice@example.com")
+				_ = kr.VerifyBlindIndex("alice@example.com", wantDigest)
+				_, _ = kr.Encrypt("x")
+				_, _ = kr.Decrypt(ct)
+				_ = kr.IsEncrypted(ct)
+			}
+		}()
+	}
+	kr.Close()
+	kr.Close() // idempotent
+	closeWG.Wait()
+
+	if got := kr.BlindIndex("alice@example.com"); got != "" {
+		t.Fatalf("post-Close BlindIndex = %q, want empty string", got)
+	}
+	if kr.VerifyBlindIndex("alice@example.com", zeroDigest) {
+		t.Fatal("post-Close VerifyBlindIndex accepted zero-key HMAC digest!")
+	}
+	if kr.VerifyBlindIndex("alice@example.com", wantDigest) {
+		t.Fatal("post-Close VerifyBlindIndex accepted prior digest!")
+	}
+	if kr.VerifyBlindIndex("alice@example.com", "") {
+		t.Fatal("post-Close VerifyBlindIndex accepted empty digest!")
+	}
+	if _, err := kr.Encrypt("after-close"); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+		t.Fatalf("post-Close Encrypt error = %v, want ErrKeyringClosed", err)
+	}
+	if _, err := kr.Decrypt(ct); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+		t.Fatalf("post-Close Decrypt error = %v, want ErrKeyringClosed", err)
+	}
+	if kr.IsEncrypted(ct) {
+		t.Fatal("post-Close IsEncrypted = true, want false")
+	}
+}

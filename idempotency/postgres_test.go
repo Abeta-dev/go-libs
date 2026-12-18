@@ -663,4 +663,27 @@ func TestPGStore_Lock_ReclaimCASLostErrorsAndRetryExhaustion(t *testing.T) {
 		assert.Nil(t, rec)
 		assert.Equal(t, 3, execCalls)
 	})
+
+	t.Run("responseTTL shorter than lockTTL clamps expiresAt to lockedUntil", func(t *testing.T) {
+		var insertedLockedUntil, insertedExpiresAt time.Time
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
+				insertedLockedUntil = arguments[2].(time.Time)
+				insertedExpiresAt = arguments[3].(time.Time)
+				return pgconn.NewCommandTag("INSERT 1"), nil
+			},
+		}
+		store, err := idempotency.NewPGStore(
+			mock,
+			idempotency.WithPGLockTTL(5*time.Minute),
+			idempotency.WithPGResponseTTL(10*time.Second),
+		)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "short-response-ttl-key")
+		require.NoError(t, err)
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+		assert.Equal(t, insertedLockedUntil, insertedExpiresAt, "expires_at must be clamped to at least locked_until so reclaimExpired cannot steal an active lock")
+	})
 }

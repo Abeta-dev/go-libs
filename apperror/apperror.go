@@ -71,6 +71,9 @@ func (e *Error) Unwrap() error { return e.Err }
 // GetCode satisfies the httputil.APIError interface.
 func (e *Error) GetCode() string { return string(e.Code) }
 
+// GetMessage returns the client-safe error message without exposing internal wrapped causes.
+func (e *Error) GetMessage() string { return e.Message }
+
 // GetStatus returns the HTTP status code that corresponds to this error's Code.
 // It satisfies the httputil.APIError interface.
 func (e *Error) GetStatus() int {

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"os"
@@ -45,14 +46,21 @@ type Resolver struct {
 // DefaultResolver is the package-level default JWKS resolver instance.
 var DefaultResolver = NewResolver()
 
+const maxJWKSResponseBytes = 1 << 20 // 1 MiB
+
 var timeSince = time.Since
 
 // NewResolver creates a new JWKS public key resolver with sensible defaults.
 func NewResolver() *Resolver {
 	return &Resolver{
-		cache:      make(map[string]*ecdsa.PublicKey),
-		cacheTTL:   2 * time.Hour,
-		httpClient: &http.Client{Timeout: 5 * time.Second},
+		cache:    make(map[string]*ecdsa.PublicKey),
+		cacheTTL: 2 * time.Hour,
+		httpClient: &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -136,7 +144,7 @@ func (r *Resolver) fetchAndCacheKeys(targetURL string) error {
 	}
 
 	var set Set
-	if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJWKSResponseBytes)).Decode(&set); err != nil {
 		return fmt.Errorf("failed to decode JWKS payload: %w", err)
 	}
 

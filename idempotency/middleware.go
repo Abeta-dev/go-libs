@@ -98,8 +98,23 @@ func WithMaxResponseBytes(n int64) MiddlewareOption {
 	}
 }
 
+var hopByHopHeaders = map[string]struct{}{
+	"Connection":          {},
+	"Keep-Alive":          {},
+	"Proxy-Authenticate":  {},
+	"Proxy-Authorization": {},
+	"Te":                  {},
+	"Trailer":             {},
+	"Transfer-Encoding":   {},
+	"Upgrade":             {},
+}
+
 func buildStorageKey(scopeFn KeyScopeFunc, r *http.Request, rawKey string) string {
 	if scopeFn == nil {
+		if len(rawKey) > maxStorageKeyLen {
+			sum := sha256.Sum256([]byte("u:" + rawKey))
+			return "sha256:" + hex.EncodeToString(sum[:])
+		}
 		return rawKey
 	}
 	scope := scopeFn(r)
@@ -122,6 +137,10 @@ type responseRecorder struct {
 
 func (rw *responseRecorder) WriteHeader(code int) {
 	if rw.headerWritten {
+		return
+	}
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		rw.ResponseWriter.WriteHeader(code)
 		return
 	}
 	rw.headerWritten = true
@@ -193,9 +212,7 @@ func Middleware(store Store, opts ...MiddlewareOption) func(http.Handler) http.H
 			ctx := r.Context()
 			exists, record, err := store.Lock(ctx, key)
 			if err != nil {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"idempotency store error","code":"IDEMPOTENCY_STORE_ERROR"}`))
+				writeStoreError(w)
 				return
 			}
 
@@ -224,21 +241,37 @@ func Middleware(store Store, opts ...MiddlewareOption) func(http.Handler) http.H
 	}
 }
 
+func writeStoreError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte(`{"error":"idempotency store error","code":"IDEMPOTENCY_STORE_ERROR"}`))
+}
+
 func handleExistingRecord(w http.ResponseWriter, exists bool, record *Record) bool {
-	if !exists || record == nil {
+	if !exists {
 		return false
 	}
-	if record.Status == StatusInProgress {
+	if record == nil {
+		writeStoreError(w)
+		return true
+	}
+	switch record.Status {
+	case StatusInProgress:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"error":"idempotent operation already in progress","code":"IDEMPOTENCY_IN_PROGRESS"}`))
 		return true
-	}
-	if record.Status == StatusCompleted && record.Response != nil {
+	case StatusCompleted:
+		if record.Response == nil {
+			writeStoreError(w)
+			return true
+		}
 		serveCachedResponse(w, record)
 		return true
+	default:
+		writeStoreError(w)
+		return true
 	}
-	return false
 }
 
 func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, key string, rec *responseRecorder) {
@@ -246,9 +279,15 @@ func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, 
 	defer cancel()
 
 	if !rec.overflowed && cfg.StatusCodeMatcher(rec.statusCode) {
-		headers := make(map[string][]string, len(rec.Header()))
-		for k, v := range rec.Header() {
-			headers[k] = append([]string(nil), v...)
+		src := rec.Header()
+		connTokens := connectionHeaderTokens(src)
+		headers := make(map[string][]string, len(src))
+		for k, v := range src {
+			canonical := http.CanonicalHeaderKey(k)
+			if isSkippedReplayHeader(canonical, connTokens) {
+				continue
+			}
+			headers[canonical] = append([]string(nil), v...)
 		}
 		resp := Response{
 			StatusCode: rec.statusCode,
@@ -265,13 +304,48 @@ func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, 
 }
 
 func serveCachedResponse(w http.ResponseWriter, record *Record) {
+	dst := w.Header()
+	connTokens := connectionHeaderTokens(record.Response.Headers)
 	for hKey, hVals := range record.Response.Headers {
-		for _, v := range hVals {
-			w.Header().Add(hKey, v)
+		canonical := http.CanonicalHeaderKey(hKey)
+		if isSkippedReplayHeader(canonical, connTokens) {
+			continue
 		}
+		dst[canonical] = append([]string(nil), hVals...)
 	}
-	w.Header().Set("X-Cache-Lookup", "HIT - Idempotency")
+	dst.Set("X-Cache-Lookup", "HIT - Idempotency")
 	w.WriteHeader(record.Response.StatusCode)
 	// #nosec G705 -- Writing cached HTTP response body for idempotent request replay.
 	_, _ = w.Write(record.Response.Body)
+}
+
+func connectionHeaderTokens(headers map[string][]string) map[string]struct{} {
+	var tokens map[string]struct{}
+	for k, vals := range headers {
+		if !strings.EqualFold(k, "Connection") {
+			continue
+		}
+		for _, v := range vals {
+			for _, part := range strings.Split(v, ",") {
+				if name := strings.TrimSpace(part); name != "" {
+					if tokens == nil {
+						tokens = make(map[string]struct{})
+					}
+					tokens[http.CanonicalHeaderKey(name)] = struct{}{}
+				}
+			}
+		}
+	}
+	return tokens
+}
+
+func isSkippedReplayHeader(canonical string, connTokens map[string]struct{}) bool {
+	if canonical == "X-Request-Id" {
+		return true
+	}
+	if _, ok := hopByHopHeaders[canonical]; ok {
+		return true
+	}
+	_, nominated := connTokens[canonical]
+	return nominated
 }

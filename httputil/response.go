@@ -56,17 +56,33 @@ func Error(w http.ResponseWriter, msg string, status int) {
 	WriteJSON(w, status, ErrResponse{Error: msg})
 }
 
+const defaultInternalErrorMessage = "internal server error"
+
+type clientMessageError interface {
+	GetMessage() string
+}
+
 // ErrorFromDomain translates an APIError (or any error in its chain) into
 // the correct HTTP status and client-safe message automatically.
-// Falls back to 500 for unknown error types.
+// When the matched APIError also implements GetMessage() string (such as
+// *apperror.Error), its client-safe message is emitted without exposing
+// internal wrapped causes. Unknown errors return HTTP 500 with an opaque
+// "internal server error" message.
 func ErrorFromDomain(w http.ResponseWriter, err error) {
 	var apiErr APIError
 	if errors.As(err, &apiErr) {
-		WriteJSON(w, apiErr.GetStatus(), ErrResponse{Error: apiErr.Error(), Code: apiErr.GetCode()})
+		msg := apiErr.Error()
+		if cm, ok := apiErr.(clientMessageError); ok {
+			msg = cm.GetMessage()
+		}
+		if msg == "" {
+			msg = http.StatusText(apiErr.GetStatus())
+		}
+		WriteJSON(w, apiErr.GetStatus(), ErrResponse{Error: msg, Code: apiErr.GetCode()})
 		return
 	}
 	WriteJSON(w, http.StatusInternalServerError, ErrResponse{
-		Error: err.Error(),
+		Error: defaultInternalErrorMessage,
 		Code:  "INTERNAL_ERROR",
 	})
 }
