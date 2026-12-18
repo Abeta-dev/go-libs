@@ -500,4 +500,74 @@ func TestRoundTrip_IdempotentRetryOnly429RetryAfterAndOnAttempt(t *testing.T) {
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 	})
+
+	t.Run("retry_bounded_drains_response_body_before_close_for_keepalive", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			bodyLen  int
+			wantRead int64
+		}{
+			{"small_body_drained_to_eof", 4096, 4096},
+			{"oversized_body_capped_at_64KiB", 128 << 10, 64 << 10},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var bytesRead atomic.Int64
+				var closed atomic.Bool
+				var attempts atomic.Int32
+
+				rt := httpclient.NewRoundTripper(
+					httpclient.WithRetry(retry.Config{Attempts: 2, Strategy: retry.Constant, InitialWait: 0}),
+					httpclient.WithTransport(capturingRoundTripper{fn: func(_ *http.Request) (*http.Response, error) {
+						if attempts.Add(1) == 1 {
+							src := strings.NewReader(strings.Repeat("x", tc.bodyLen))
+							return &http.Response{
+								StatusCode: http.StatusServiceUnavailable,
+								Body: &trackingReadCloser{
+									r: src,
+									onRead: func(n int) {
+										bytesRead.Add(int64(n))
+									},
+									onClose: func() {
+										closed.Store(true)
+									},
+								},
+							}, nil
+						}
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+					}}),
+				)
+
+				req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/drain", nil)
+				require.NoError(t, err)
+				resp, err := rt.RoundTrip(req)
+				require.NoError(t, err)
+				_ = resp.Body.Close()
+
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.True(t, closed.Load(), "retryable response body must be closed")
+				assert.Equal(t, tc.wantRead, bytesRead.Load(), "retryable response body drain mismatch")
+			})
+		}
+	})
+}
+
+type trackingReadCloser struct {
+	r       io.Reader
+	onRead  func(int)
+	onClose func()
+}
+
+func (t *trackingReadCloser) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if n > 0 && t.onRead != nil {
+		t.onRead(n)
+	}
+	return n, err
+}
+
+func (t *trackingReadCloser) Close() error {
+	if t.onClose != nil {
+		t.onClose()
+	}
+	return nil
 }

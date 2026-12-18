@@ -380,11 +380,12 @@ func (c *TypedCache[T]) findSampledEvictionCandidate(newKey string, now int64) a
 	return c.findFallbackEvictionCandidate(newKey, now)
 }
 
-func (c *TypedCache[T]) evictIfNeeded(newKey string) {
+func (c *TypedCache[T]) evictIfNeeded(newKey string) []string {
 	if c.capacity <= 0 {
-		return
+		return nil
 	}
 
+	var evicted []string
 	for c.size.Load() >= int64(c.capacity) {
 		now := c.clock.Now().UnixNano()
 		targetKey := c.findSampledEvictionCandidate(newKey, now)
@@ -396,10 +397,11 @@ func (c *TypedCache[T]) evictIfNeeded(newKey string) {
 			c.size.Add(-1)
 			c.metrics.Evictions.Inc()
 			if kStr, ok := targetKey.(string); ok {
-				c.removeKeyTags(kStr)
+				evicted = append(evicted, kStr)
 			}
 		}
 	}
+	return evicted
 }
 
 // Close stops any background eviction goroutine and releases resources.
@@ -419,6 +421,31 @@ func NewMemoryCache(opts ...Option[any]) *MemoryCache {
 	return NewTypedCache[any](opts...)
 }
 
+func (c *TypedCache[T]) putSampledItem(key string, item Item[T]) {
+	if c.capacity > 0 {
+		var evicted []string
+		stripe := c.getStripe(key)
+		stripe.Lock()
+		if _, exists := c.data.Load(key); !exists {
+			evicted = append(evicted, c.evictIfNeeded(key)...)
+		}
+		if _, loaded := c.data.Swap(key, item); !loaded {
+			c.size.Add(1)
+		}
+		if c.size.Load() > int64(c.capacity) {
+			evicted = append(evicted, c.evictIfNeeded(key)...)
+		}
+		stripe.Unlock()
+		for _, k := range evicted {
+			c.removeKeyTags(k)
+		}
+		return
+	}
+	if _, loaded := c.data.Swap(key, item); !loaded {
+		c.size.Add(1)
+	}
+}
+
 func (c *TypedCache[T]) storeSampledItem(key string, newValue T, ttl time.Duration, tags []string) {
 	var exp int64
 	now := c.clock.Now()
@@ -430,25 +457,7 @@ func (c *TypedCache[T]) storeSampledItem(key string, newValue T, ttl time.Durati
 		Expiration: exp,
 		CreatedAt:  now.UnixNano(),
 	}
-
-	if c.capacity > 0 {
-		stripe := c.getStripe(key)
-		stripe.Lock()
-		if _, exists := c.data.Load(key); !exists {
-			c.evictIfNeeded(key)
-		}
-		if _, loaded := c.data.Swap(key, item); !loaded {
-			c.size.Add(1)
-		}
-		if c.size.Load() > int64(c.capacity) {
-			c.evictIfNeeded(key)
-		}
-		stripe.Unlock()
-	} else {
-		if _, loaded := c.data.Swap(key, item); !loaded {
-			c.size.Add(1)
-		}
-	}
+	c.putSampledItem(key, item)
 	c.replaceKeyTags(key, tags)
 }
 
@@ -552,17 +561,21 @@ func (c *TypedCache[T]) Get(key string) (T, bool) {
 		// Expired entry cleanup under stripe lock
 		stripe := c.getStripe(key)
 		stripe.Lock()
+		evicted := false
 		if val2, ok2 := c.data.Load(key); ok2 {
 			item2 := val2.(Item[T])
 			if item2.Expiration > 0 && item2.Expiration <= c.clock.Now().UnixNano() {
 				if _, loaded := c.data.LoadAndDelete(key); loaded {
 					c.size.Add(-1)
 					c.metrics.Evictions.Inc()
-					c.removeKeyTags(key)
+					evicted = true
 				}
 			}
 		}
 		stripe.Unlock()
+		if evicted {
+			c.removeKeyTags(key)
+		}
 	}
 	c.metrics.Misses.Inc()
 	var zero T
@@ -599,27 +612,7 @@ func (c *TypedCache[T]) setValue(key string, value T, ttl ...time.Duration) {
 		Expiration: exp,
 		CreatedAt:  now.UnixNano(),
 	}
-
-	if c.capacity > 0 {
-		stripe := c.getStripe(key)
-		stripe.Lock()
-		defer stripe.Unlock()
-
-		if _, exists := c.data.Load(key); !exists {
-			c.evictIfNeeded(key)
-		}
-		if _, loaded := c.data.Swap(key, item); !loaded {
-			c.size.Add(1)
-		}
-		if c.size.Load() > int64(c.capacity) {
-			c.evictIfNeeded(key)
-		}
-		return
-	}
-
-	if _, loaded := c.data.Swap(key, item); !loaded {
-		c.size.Add(1)
-	}
+	c.putSampledItem(key, item)
 }
 
 // Len returns the count of items currently in the cache in O(1) time.

@@ -198,3 +198,55 @@ func TestEdgeCache_SafetyGuardsAndWriterPaths(t *testing.T) {
 		t.Fatalf("MaxInt Cache-Control unexpected: %q", got)
 	}
 }
+
+type ginFlushSnapRecorder struct {
+	*httptest.ResponseRecorder
+	ccAtFlush string
+	flushed   bool
+}
+
+func (f *ginFlushSnapRecorder) Flush() {
+	if !f.flushed {
+		f.ccAtFlush = f.Header().Get("Cache-Control")
+		f.flushed = true
+	}
+	f.ResponseRecorder.Flush()
+}
+
+func TestEdgeCache_RestrictiveCacheControlAndFlushBeforeWrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	r := gin.New()
+	r.GET("/private", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, gin.H{"secret": true})
+	})
+	r.GET("/flush-ok", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.Writer.Flush()
+	})
+	r.GET("/flush-cookie", ginmw.EdgeCache(60), func(c *gin.Context) {
+		c.SetCookie("sid", "secret", 3600, "/", "", true, true)
+		c.Writer.Flush()
+	})
+
+	// 1. Restrictive handler Cache-Control preserved verbatim.
+	recPriv := httptest.NewRecorder()
+	r.ServeHTTP(recPriv, httptest.NewRequest(http.MethodGet, "/private", nil))
+	if got := recPriv.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("expected private, no-store preserved, got %q", got)
+	}
+
+	// 2. Flush before WriteHeader applies EdgeCache headers prior to flushing.
+	recFlushOK := &ginFlushSnapRecorder{ResponseRecorder: httptest.NewRecorder()}
+	r.ServeHTTP(recFlushOK, httptest.NewRequest(http.MethodGet, "/flush-ok", nil))
+	if !recFlushOK.flushed || recFlushOK.ccAtFlush != "public, s-maxage=60, stale-while-revalidate=120" {
+		t.Fatalf("gin Flush missed EdgeCache header: flushed=%t ccAtFlush=%q", recFlushOK.flushed, recFlushOK.ccAtFlush)
+	}
+
+	// 3. Flush before WriteHeader with Set-Cookie clamps to no-store prior to flushing.
+	recFlushCookie := &ginFlushSnapRecorder{ResponseRecorder: httptest.NewRecorder()}
+	r.ServeHTTP(recFlushCookie, httptest.NewRequest(http.MethodGet, "/flush-cookie", nil))
+	if !recFlushCookie.flushed || recFlushCookie.ccAtFlush != "no-store" {
+		t.Fatalf("gin Flush with Set-Cookie missed no-store clamp: flushed=%t ccAtFlush=%q", recFlushCookie.flushed, recFlushCookie.ccAtFlush)
+	}
+}

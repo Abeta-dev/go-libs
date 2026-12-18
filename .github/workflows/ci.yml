@@ -166,6 +166,10 @@ jobs:
           go test -fuzz=^FuzzNegotiate$ -fuzztime=100000x ./compress
           go test -fuzz=^FuzzValidate$ -fuzztime=100000x ./urlguard
           go test -fuzz=^FuzzEncryptDecrypt$ -fuzztime=100000x ./fieldcrypto
+          go test -fuzz=^FuzzCheckHost$ -fuzztime=100000x ./loopbackguard
+          go test -fuzz=^FuzzValidateOrigin$ -fuzztime=100000x ./loopbackguard
+          go test -fuzz=^FuzzMatchPath$ -fuzztime=100000x ./impersonation
+          go test -fuzz=^FuzzEvaluateRequest$ -fuzztime=100000x ./impersonation
 
   security:
     name: Supply Chain & Vulnerability Scanner

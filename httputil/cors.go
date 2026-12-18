@@ -248,6 +248,15 @@ func (p *precomputedCORS) writeAllowedHeaders(w http.ResponseWriter, origin stri
 	}
 }
 
+func hasNonEmptyHeaderValue(vals []string) bool {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // NewCORSApplier precomputes CORS header strings for cfg and returns a reusable
 // request evaluator that sets CORS/Vary response headers and reports
 // (preflightStatus, isPreflight). Only genuine Fetch CORS preflight requests
@@ -275,7 +284,7 @@ func NewCORSApplier(cfg CORSConfig) func(http.ResponseWriter, *http.Request) (pr
 			origin = origins[0]
 			allowed, isStar = MatchCORSOrigin(origin, spec.cfg)
 		}
-		hasOrigin := len(origins) > 0 && strings.TrimSpace(origins[0]) != ""
+		hasOrigin := hasNonEmptyHeaderValue(origins)
 		isPreflight := r.Method == http.MethodOptions &&
 			hasOrigin &&
 			strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")) != ""

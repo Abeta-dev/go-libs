@@ -227,6 +227,12 @@ func ExtractTenantID(c *gin.Context, contextKey, headerName, queryParam string) 
 		}
 	}
 
+	if c.Request != nil {
+		if tid := tenantguard.TenantIDFromContext(c.Request.Context()); tid != "" {
+			return tid
+		}
+	}
+
 	if claims := GetClaims(c); claims != nil && claims.TenantID != uuid.Nil {
 		return claims.TenantID.String()
 	}

@@ -72,6 +72,8 @@ type ginEdgeCacheWriter struct {
 	applied bool
 }
 
+var clampEdgeCacheNoStore = httpmw.NewEdgeCacheHeaderApplier(EdgeCacheConfig{})
+
 func (w *ginEdgeCacheWriter) applyOnce(code int) {
 	if w.applied {
 		return
@@ -81,8 +83,7 @@ func (w *ginEdgeCacheWriter) applyOnce(code int) {
 		w.apply(w.Header())
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Del("Pragma")
+	clampEdgeCacheNoStore(w.Header())
 }
 
 func (w *ginEdgeCacheWriter) WriteHeaderNow() {
@@ -98,4 +99,9 @@ func (w *ginEdgeCacheWriter) Write(p []byte) (int, error) {
 func (w *ginEdgeCacheWriter) WriteString(s string) (int, error) {
 	w.applyOnce(w.Status())
 	return w.ResponseWriter.WriteString(s)
+}
+
+func (w *ginEdgeCacheWriter) Flush() {
+	w.applyOnce(w.Status())
+	w.ResponseWriter.Flush()
 }

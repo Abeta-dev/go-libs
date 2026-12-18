@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/abeta-dev/go-libs/httputil"
@@ -28,15 +29,36 @@ type EdgeCacheConfig struct {
 
 var defaultEdgeCacheVary = []string{"Accept-Encoding", "Origin"}
 
+func hasRestrictiveCacheControl(h http.Header) bool {
+	for _, headerVal := range h.Values("Cache-Control") {
+		for part := range strings.SplitSeq(headerVal, ",") {
+			directive := strings.TrimSpace(part)
+			if eq := strings.IndexByte(directive, '='); eq >= 0 {
+				directive = strings.TrimSpace(directive[:eq])
+			}
+			if strings.EqualFold(directive, "private") ||
+				strings.EqualFold(directive, "no-store") ||
+				strings.EqualFold(directive, "no-cache") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func clampNoStore(h http.Header) {
-	h.Set("Cache-Control", "no-store")
+	if !hasRestrictiveCacheControl(h) {
+		h.Set("Cache-Control", "no-store")
+	}
 	h.Del("Pragma")
 }
 
 // ShouldEdgeCacheResponse reports whether a response with status and headers h
 // to request r is safe for shared CDN/edge caching: method must be GET or HEAD,
 // status must be 2xx or 304 Not Modified, the request must not carry an
-// Authorization header, and the response must not emit Set-Cookie headers.
+// Authorization header, the response must not emit Set-Cookie headers, and the
+// handler must not have already set a restrictive Cache-Control directive
+// (private, no-store, or no-cache).
 func ShouldEdgeCacheResponse(r *http.Request, status int, h http.Header) bool {
 	if r != nil {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -51,7 +73,10 @@ func ShouldEdgeCacheResponse(r *http.Request, status int, h http.Header) bool {
 	if (status < 200 || status >= 300) && status != http.StatusNotModified {
 		return false
 	}
-	return len(h.Values("Set-Cookie")) == 0
+	if len(h.Values("Set-Cookie")) > 0 {
+		return false
+	}
+	return !hasRestrictiveCacheControl(h)
 }
 
 // NewEdgeCacheHeaderApplier precomputes header mutations for cfg and returns a
@@ -61,9 +86,11 @@ func NewEdgeCacheHeaderApplier(cfg EdgeCacheConfig) func(http.Header) {
 		return clampNoStore
 	}
 
-	varyHeaders := cfg.Vary
-	if len(varyHeaders) == 0 {
+	var varyHeaders []string
+	if len(cfg.Vary) == 0 {
 		varyHeaders = defaultEdgeCacheVary
+	} else {
+		varyHeaders = slices.Clone(cfg.Vary)
 	}
 
 	cacheControl := fmt.Sprintf("public, s-maxage=%d", cfg.MaxAge)
@@ -170,6 +197,9 @@ func (w *edgeCacheResponseWriter) Write(p []byte) (int, error) {
 }
 
 func (w *edgeCacheResponseWriter) Flush() {
+	if !w.headerWritten {
+		w.WriteHeader(http.StatusOK)
+	}
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}

@@ -327,3 +327,146 @@ func TestMetricsAndTenant_HardeningRaceAndPanicRecording(t *testing.T) {
 		t.Fatal("expected error for conflicting tenant header and query parameter")
 	}
 }
+
+type flushSnapRecorder struct {
+	*httptest.ResponseRecorder
+	ccAtFlush string
+	flushed   bool
+}
+
+func (f *flushSnapRecorder) Flush() {
+	if !f.flushed {
+		f.ccAtFlush = f.Header().Get("Cache-Control")
+		f.flushed = true
+	}
+	f.ResponseRecorder.Flush()
+}
+
+func TestEdgeCache_RestrictiveDirectiveFlushAndVaryClone(t *testing.T) {
+	t.Parallel()
+
+	// 1. Handler-set restrictive Cache-Control directives are preserved (never overwritten with public, s-maxage).
+	for _, cc := range []string{
+		"private, no-store",
+		"private, max-age=60",
+		"no-cache",
+		`PRIVATE="Set-Cookie", max-age=30`,
+		"max-age=0, no-store",
+	} {
+		rec := httptest.NewRecorder()
+		httpmw.EdgeCache(60)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Cache-Control", cc)
+			w.WriteHeader(http.StatusOK)
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/private", nil))
+
+		if got := rec.Header().Get("Cache-Control"); got != cc {
+			t.Fatalf("Cache-Control %q was clobbered to %q", cc, got)
+		}
+		if httpmw.ShouldEdgeCacheResponse(httptest.NewRequest(http.MethodGet, "/private", nil), http.StatusOK, rec.Header()) {
+			t.Fatalf("ShouldEdgeCacheResponse must return false for %q", cc)
+		}
+	}
+
+	// 2. Flush() before WriteHeader commits edge-cache headers (and clamps Set-Cookie to no-store) BEFORE flushing.
+	recFlushOK := &flushSnapRecorder{ResponseRecorder: httptest.NewRecorder()}
+	httpmw.EdgeCache(60)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.(http.Flusher).Flush()
+	})).ServeHTTP(recFlushOK, httptest.NewRequest(http.MethodGet, "/stream-ok", nil))
+	if !recFlushOK.flushed || recFlushOK.ccAtFlush != "public, s-maxage=60, stale-while-revalidate=120" {
+		t.Fatalf("Flush before WriteHeader missed EdgeCache header: flushed=%t ccAtFlush=%q", recFlushOK.flushed, recFlushOK.ccAtFlush)
+	}
+
+	recFlushCookie := &flushSnapRecorder{ResponseRecorder: httptest.NewRecorder()}
+	httpmw.EdgeCache(60)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "secret"})
+		w.(http.Flusher).Flush()
+	})).ServeHTTP(recFlushCookie, httptest.NewRequest(http.MethodGet, "/stream-cookie", nil))
+	if !recFlushCookie.flushed || recFlushCookie.ccAtFlush != "no-store" {
+		t.Fatalf("Flush before WriteHeader with Set-Cookie missed no-store clamp: flushed=%t ccAtFlush=%q", recFlushCookie.flushed, recFlushCookie.ccAtFlush)
+	}
+
+	// 3. Post-construction mutation of cfg.Vary must not mutate emitted Vary headers or race.
+	vary := []string{"Accept-Encoding", "X-Custom"}
+	mw := httpmw.EdgeCacheWithConfig(httpmw.EdgeCacheConfig{
+		MaxAge: 45,
+		Vary:   vary,
+	})
+	vary[1] = "X-Mutated"
+	recVary := httptest.NewRecorder()
+	mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(recVary, httptest.NewRequest(http.MethodGet, "/vary", nil))
+	if got := recVary.Header().Get("Vary"); got != "Accept-Encoding, X-Custom" {
+		t.Fatalf("Vary mutated after construction: got %q, want %q", got, "Accept-Encoding, X-Custom")
+	}
+}
+
+type keyCapturingIdempotencyStore struct {
+	inner   *httpmw.MemoryIdempotencyStore
+	lastKey string
+}
+
+func (s *keyCapturingIdempotencyStore) Lock(ctx context.Context, key string) (bool, *httpmw.IdempotencyRecord, error) {
+	s.lastKey = key
+	return s.inner.Lock(ctx, key)
+}
+func (s *keyCapturingIdempotencyStore) Save(ctx context.Context, key string, r httpmw.IdempotencyResponse) error {
+	return s.inner.Save(ctx, key, r)
+}
+func (s *keyCapturingIdempotencyStore) Unlock(ctx context.Context, key string) error {
+	return s.inner.Unlock(ctx, key)
+}
+func (s *keyCapturingIdempotencyStore) Delete(ctx context.Context, key string) error {
+	return s.inner.Delete(ctx, key)
+}
+
+func TestIdempotency_UnscopedLongKeyAndFlushLocksStatus(t *testing.T) {
+	t.Parallel()
+
+	// 1. Unscoped key >255 bytes is SHA-256 hashed with disjoint "u:" prefix and replays cleanly.
+	capStore := &keyCapturingIdempotencyStore{inner: httpmw.NewMemoryIdempotencyStore()}
+	calls := 0
+	h := httpmw.Idempotency(capStore)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+	longKey := strings.Repeat("k", 300)
+	for i := range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/items", nil)
+		req.Header.Set(httpmw.DefaultIdempotencyHeader, longKey)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("attempt %d: code=%d want 201", i+1, rec.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 execution for replayed long unscoped key, got %d", calls)
+	}
+	if len(capStore.lastKey) > 255 || !strings.HasPrefix(capStore.lastKey, "sha256:") {
+		t.Fatalf("expected hashed <=255-byte storage key, got len=%d key=%q", len(capStore.lastKey), capStore.lastKey)
+	}
+
+	// 2. Flush() before WriteHeader commits headerWritten=true so a subsequent WriteHeader(500) cannot overwrite 200.
+	flushStore := httpmw.NewMemoryIdempotencyStore()
+	flushCalls := 0
+	hFlush := httpmw.Idempotency(flushStore)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		flushCalls++
+		w.(http.Flusher).Flush()
+		w.WriteHeader(http.StatusInternalServerError) // ignored after Flush
+		_, _ = w.Write([]byte("streamed"))
+	}))
+	for i := range 2 {
+		req := httptest.NewRequest(http.MethodPost, "/flush", nil)
+		req.Header.Set(httpmw.DefaultIdempotencyHeader, "k-flush")
+		rec := httptest.NewRecorder()
+		hFlush.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("attempt %d: expected 200 after Flush, got %d", i+1, rec.Code)
+		}
+	}
+	if flushCalls != 1 {
+		t.Fatalf("expected flushed 200 response to be saved and replayed, got %d executions", flushCalls)
+	}
+}

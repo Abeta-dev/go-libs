@@ -46,8 +46,8 @@ func ValidateLoopbackAddr(addr string) error {
 	if strings.Contains(trimmed, ":") {
 		h, portStr, err := net.SplitHostPort(trimmed)
 		if err != nil {
-			// Accept bare IPv6 loopback literal "::1" without brackets/port.
-			if ip, parseErr := netip.ParseAddr(trimmed); parseErr == nil {
+			// Accept bare ("::1") or bracketed ("[::1]") IPv6 loopback literal without port.
+			if ip, parseErr := netip.ParseAddr(stripIPv6Brackets(trimmed)); parseErr == nil {
 				if ip.Unmap().IsLoopback() {
 					return nil
 				}
@@ -352,12 +352,19 @@ func IsLoopbackRemoteAddr(remoteAddr string) bool {
 	return isLoopbackPeer(remoteAddr)
 }
 
+func stripIPv6Brackets(s string) string {
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
 func isLoopbackPeer(remoteAddr string) bool {
 	host := strings.TrimSpace(remoteAddr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
-	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		host = host[1 : len(host)-1]
+	} else {
+		host = stripIPv6Brackets(host)
 	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.Unmap().IsLoopback()
@@ -371,8 +378,8 @@ func extractHostname(hostHeader string) (string, bool) {
 	if strings.Contains(trimmed, ":") {
 		h, _, err := net.SplitHostPort(trimmed)
 		if err != nil {
-			// Allow bare IPv6 literal without port (e.g. "::1")
-			if ip, parseErr := netip.ParseAddr(trimmed); parseErr == nil {
+			// Allow bare ("::1") or bracketed ("[::1]") IPv6 literal without port.
+			if ip, parseErr := netip.ParseAddr(stripIPv6Brackets(trimmed)); parseErr == nil {
 				return strings.ToLower(ip.String()), true
 			}
 			return "", false
@@ -380,6 +387,16 @@ func extractHostname(hostHeader string) (string, bool) {
 		return strings.ToLower(h), h != ""
 	}
 	return strings.ToLower(trimmed), true
+}
+
+func nonEmptyHeaderValues(r *http.Request, name string) []string {
+	var out []string
+	for _, v := range r.Header.Values(name) {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func (g *Guard) isAllowedHost(hostHeader string) bool {
@@ -398,12 +415,18 @@ func (g *Guard) isAllowedHost(hostHeader string) bool {
 }
 
 func (g *Guard) isAllowedOrigin(r *http.Request) bool {
-	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		return g.matchesAllowedOrigin(origin, r.Host)
+	if origins := nonEmptyHeaderValues(r, "Origin"); len(origins) > 0 {
+		if len(origins) > 1 {
+			return false
+		}
+		return g.matchesAllowedOrigin(origins[0], r.Host)
 	}
 	if g.cfg.strictReferer {
-		if referer := strings.TrimSpace(r.Header.Get("Referer")); referer != "" {
-			return g.matchesAllowedReferer(referer, r.Host)
+		if referers := nonEmptyHeaderValues(r, "Referer"); len(referers) > 0 {
+			if len(referers) > 1 {
+				return false
+			}
+			return g.matchesAllowedReferer(referers[0], r.Host)
 		}
 	}
 	return true
@@ -457,7 +480,7 @@ func (g *Guard) verifyRequestCSRF(r *http.Request) bool {
 }
 
 func isBrowserRequest(r *http.Request) bool {
-	if strings.TrimSpace(r.Header.Get("Origin")) != "" || strings.TrimSpace(r.Header.Get("Referer")) != "" {
+	if len(nonEmptyHeaderValues(r, "Origin")) > 0 || len(nonEmptyHeaderValues(r, "Referer")) > 0 {
 		return true
 	}
 	for k, vals := range r.Header {

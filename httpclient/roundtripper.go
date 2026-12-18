@@ -25,6 +25,7 @@ import (
 const (
 	DefaultMaxRetryBodySize = 10 * 1024 * 1024 // 10MB
 	defaultMaxRetryAfter    = 60 * time.Second
+	maxRetryDrainBytes      = 64 << 10 // 64 KiB keep-alive drain cap before closing retryable response bodies
 )
 
 type multiReadCloser struct {
@@ -238,6 +239,7 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 
 		retryAfter := extractRetryAfter(lastResp)
 		if lastResp != nil && lastResp.Body != nil {
+			_, _ = io.CopyN(io.Discard, lastResp.Body, maxRetryDrainBytes)
 			_ = lastResp.Body.Close()
 			lastResp = nil
 		}
@@ -399,8 +401,11 @@ func computeRetryWait(cfg retry.Config, attempt int) time.Duration {
 		wait = safeDurationMul(cfg.InitialWait, math.Pow(2, float64(expAttempt)))
 	case retry.ExponentialJitter:
 		maxWait := safeDurationMul(cfg.InitialWait, math.Pow(2, float64(expAttempt)))
+		if cfg.MaxWait > 0 && maxWait > cfg.MaxWait {
+			maxWait = cfg.MaxWait
+		}
 		//nolint:gosec // G404: pseudo-random jitter is appropriate for network retry backoff
-		wait = time.Duration(rand.Float64() * float64(maxWait))
+		return time.Duration(rand.Float64() * float64(maxWait))
 	case retry.Constant:
 		wait = cfg.InitialWait
 	default:

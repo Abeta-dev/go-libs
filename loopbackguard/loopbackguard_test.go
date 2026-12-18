@@ -21,6 +21,7 @@ func TestValidateLoopbackAddr(t *testing.T) {
 		"127.0.1.5:9090",
 		"127.0.0.1",
 		"[::1]:8080",
+		"[::1]",
 		"::1",
 		"localhost:3000",
 		"LOCALHOST",
@@ -43,6 +44,7 @@ func TestValidateLoopbackAddr(t *testing.T) {
 		{":8080", ErrNonLoopbackAddress},
 		{"0.0.0.0:8080", ErrNonLoopbackAddress},
 		{"[::]:8080", ErrNonLoopbackAddress},
+		{"[2001:db8::1]", ErrNonLoopbackAddress},
 		{"2001:db8::1", ErrNonLoopbackAddress},
 		{"192.168.1.10:8080", ErrNonLoopbackAddress},
 		{"example.com:8080", ErrNonLoopbackAddress},
@@ -110,14 +112,14 @@ func TestGuard_MiddlewareDefenseInDepth(t *testing.T) {
 
 	// 2. DNS-rebinding Host allowlist
 	t.Run("dns_rebinding_host_check", func(t *testing.T) {
-		for _, badHost := range []string{"", ":8080", "evil.example.com:8080", "192.168.1.5:8080", "[bad", "a:b:c"} {
+		for _, badHost := range []string{"", ":8080", "evil.example.com:8080", "192.168.1.5:8080", "[2001:db8::1]", "[127.0.0.1]", "[bad", "a:b:c"} {
 			rec := httptest.NewRecorder()
 			okHandler.ServeHTTP(rec, makeReq(http.MethodGet, "/", badHost))
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "DNS_REBINDING_BLOCKED") {
 				t.Fatalf("host %q: expected DNS_REBINDING_BLOCKED 403, got %d %s", badHost, rec.Code, rec.Body.String())
 			}
 		}
-		for _, goodHost := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080", "::1", "bff.local:8080", "localhost"} {
+		for _, goodHost := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080", "[::1]", "::1", "bff.local:8080", "localhost"} {
 			rec := httptest.NewRecorder()
 			okHandler.ServeHTTP(rec, makeReq(http.MethodGet, "/", goodHost))
 			if rec.Code != http.StatusOK {
@@ -454,6 +456,98 @@ func TestIsLoopbackRemoteAddr(t *testing.T) {
 	} {
 		if IsLoopbackRemoteAddr(addr) {
 			t.Fatalf("expected IsLoopbackRemoteAddr(%q) == false", addr)
+		}
+	}
+}
+
+func TestGuard_IPv6BracketedHostAndMultiValueOriginReferer(t *testing.T) {
+	g, err := New(
+		WithCSRFToken("secret-tok"),
+		WithAllowedOrigins("http://localhost:5173"),
+		WithStrictReferer(true),
+		WithAutoNativeBypass(true),
+		WithRequireLoopbackPeer(true),
+	)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	h := g.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// 1. Bracketed IPv6 Host ([::1] and [::1]:8080) with matching Same-Origin succeeds.
+	for _, tc := range []struct {
+		host   string
+		origin string
+	}{
+		{"[::1]", "http://[::1]"},
+		{"[::1]:8080", "http://[::1]:8080"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+		req.Host = tc.host
+		req.RemoteAddr = "[::1]:54321"
+		req.Header.Set("Origin", tc.origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("host=%q origin=%q expected 200, got %d %s", tc.host, tc.origin, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Multi-value Origin headers (empty-first evil, valid+evil, conflicting valid) are all rejected.
+	for _, origins := range [][]string{
+		{"", "https://evil.com"},
+		{"http://127.0.0.1:8080", "https://evil.com"},
+		{"http://127.0.0.1:8080", "http://localhost:5173"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+		req.Host = "127.0.0.1:8080"
+		req.RemoteAddr = "127.0.0.1:54321"
+		for _, o := range origins {
+			req.Header.Add("Origin", o)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ORIGIN_MISMATCH") {
+			t.Fatalf("Origin=%v expected ORIGIN_MISMATCH 403, got %d %s", origins, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 3. Multi-value Referer headers (empty-first evil, valid+evil) are rejected under strictReferer.
+	for _, refs := range [][]string{
+		{"", "https://evil.com/x"},
+		{"http://127.0.0.1:8080/a", "https://evil.com/b"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+		req.Host = "127.0.0.1:8080"
+		req.RemoteAddr = "127.0.0.1:54321"
+		for _, ref := range refs {
+			req.Header.Add("Referer", ref)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ORIGIN_MISMATCH") {
+			t.Fatalf("Referer=%v expected ORIGIN_MISMATCH 403, got %d %s", refs, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 4. WithAutoNativeBypass inspects ALL Origin and Referer header values (empty-first still detected as browser).
+	for _, hdr := range []struct {
+		name string
+		val  string
+	}{
+		{"Origin", "http://127.0.0.1:8080"},
+		{"Referer", "http://127.0.0.1:8080/app"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/save", nil)
+		req.Host = "127.0.0.1:8080"
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Add(hdr.name, "")
+		req.Header.Add(hdr.name, hdr.val)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CSRF_INVALID") {
+			t.Fatalf("multi-value %s POST without CSRF expected CSRF_INVALID 403, got %d %s", hdr.name, rec.Code, rec.Body.String())
 		}
 	}
 }

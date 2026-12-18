@@ -274,6 +274,11 @@ func (t *MetricsTracker) recordRoute(r *http.Request) {
 		return
 	}
 	t.routeMu.Lock()
+	if existing, ok := t.routeCounts.Load(route); ok {
+		t.routeMu.Unlock()
+		existing.(*atomic.Uint64).Add(1)
+		return
+	}
 	key := route
 	if t.routeKeysCount.Load() >= maxTrackedRoutes {
 		key = overflowRouteLabel
