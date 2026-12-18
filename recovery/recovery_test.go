@@ -181,3 +181,149 @@ func TestMiddleware_WithPanicHookAndDisableDefaultLog(t *testing.T) {
 	})).ServeHTTP(recBadHook, httptest.NewRequest(http.MethodGet, "/bad-hook", nil))
 	assert.Equal(t, http.StatusInternalServerError, recBadHook.Code)
 }
+
+func TestMiddleware_ErrAbortHandler_HeaderWritten_And_ErrorWriter(t *testing.T) {
+	t.Run("repanics_http_ErrAbortHandler_without_logging_or_writing", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		customLog := slog.New(slog.NewJSONHandler(&logBuf, nil))
+		hookCalled := false
+		writerCalled := false
+
+		mw := recovery.Middleware(
+			recovery.WithLogger(customLog),
+			recovery.WithPanicHook(func(_ *http.Request, _ any, _ []byte) { hookCalled = true }),
+			recovery.WithErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) { writerCalled = true }),
+		)
+
+		rec := httptest.NewRecorder()
+		defer func() {
+			p := recover()
+			assert.Equal(t, http.ErrAbortHandler, p)
+			assert.False(t, hookCalled)
+			assert.False(t, writerCalled)
+			assert.Empty(t, logBuf.String())
+			assert.Empty(t, rec.Body.String())
+		}()
+
+		mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+			panic(http.ErrAbortHandler)
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/abort", nil))
+	})
+
+	t.Run("custom_error_writer_invoked_before_headers_written", func(t *testing.T) {
+		mw := recovery.Middleware(
+			recovery.WithDisableDefaultLog(),
+			recovery.WithErrorWriter(nil),
+			recovery.WithErrorWriter(func(w http.ResponseWriter, _ *http.Request, rec any) {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("custom:" + rec.(string)))
+			}),
+		)
+
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+			panic("boom")
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/custom", nil))
+
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+		assert.Equal(t, "custom:boom", rec.Body.String())
+	})
+
+	t.Run("skips_500_write_when_headers_already_written_and_preserves_unwrap_flush", func(t *testing.T) {
+		writerCalled := false
+		mw := recovery.Middleware(
+			recovery.WithDisableDefaultLog(),
+			recovery.WithErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+				writerCalled = true
+			}),
+		)
+
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+			require.True(t, ok)
+			assert.Equal(t, rec, u.Unwrap())
+			w.WriteHeader(http.StatusOK)
+			w.WriteHeader(http.StatusAccepted) // duplicate ignored
+			_, _ = w.Write([]byte("stream-chunk"))
+			rc := http.NewResponseController(w)
+			require.NoError(t, rc.Flush())
+			panic("mid-stream crash")
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+
+		assert.False(t, writerCalled, "must not write error envelope after headers committed")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "stream-chunk", rec.Body.String())
+	})
+
+	t.Run("implicit_write_marks_header_written", func(t *testing.T) {
+		mw := recovery.Middleware(recovery.WithDisableDefaultLog())
+		rec := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("partial"))
+			panic("after-write")
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partial", nil))
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "partial", rec.Body.String())
+	})
+
+	t.Run("panicking_error_writer_is_contained_after_logging", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		customLog := slog.New(slog.NewJSONHandler(&logBuf, nil))
+		mw := recovery.Middleware(
+			recovery.WithLogger(customLog),
+			recovery.WithErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+				panic("error-writer-crashed")
+			}),
+		)
+
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			mw(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+				panic("original-handler-panic")
+			})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bad-writer", nil))
+		})
+		assert.Contains(t, logBuf.String(), "PANIC RECOVERED")
+		assert.Contains(t, logBuf.String(), "original-handler-panic")
+	})
+
+	t.Run("interim_1xx_does_not_lock_headerWritten_while_101_does", func(t *testing.T) {
+		mw := recovery.Middleware(recovery.WithDisableDefaultLog())
+
+		// 1. 103 Early Hints followed by 201 Created forwards both status codes.
+		spy := &multiCodeWriter{header: make(http.Header)}
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusCreated)
+		})).ServeHTTP(spy, httptest.NewRequest(http.MethodGet, "/hints-ok", nil))
+		assert.Equal(t, []int{http.StatusEarlyHints, http.StatusCreated}, spy.codes)
+
+		// 2. 103 Early Hints followed by panic still writes HTTP 500 error envelope.
+		spyPanic := &multiCodeWriter{header: make(http.Header)}
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			panic("after-early-hints")
+		})).ServeHTTP(spyPanic, httptest.NewRequest(http.MethodGet, "/hints-panic", nil))
+		assert.Equal(t, []int{http.StatusEarlyHints, http.StatusInternalServerError}, spyPanic.codes)
+
+		// 3. 101 Switching Protocols IS terminal and prevents writing HTTP 500 after panic.
+		spy101 := &multiCodeWriter{header: make(http.Header)}
+		mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusSwitchingProtocols)
+			panic("after-upgrade")
+		})).ServeHTTP(spy101, httptest.NewRequest(http.MethodGet, "/upgrade-panic", nil))
+		assert.Equal(t, []int{http.StatusSwitchingProtocols}, spy101.codes)
+	})
+}
+
+type multiCodeWriter struct {
+	header http.Header
+	codes  []int
+}
+
+func (m *multiCodeWriter) Header() http.Header         { return m.header }
+func (m *multiCodeWriter) WriteHeader(statusCode int)  { m.codes = append(m.codes, statusCode) }
+func (m *multiCodeWriter) Write(b []byte) (int, error) { return len(b), nil }

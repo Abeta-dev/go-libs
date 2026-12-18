@@ -489,3 +489,201 @@ func TestPGStore_Lock_ConcurrentDeleteRetryAndInvalidHeadersJSON(t *testing.T) {
 	require.NotNil(t, rec.Response)
 	assert.Empty(t, rec.Response.Headers)
 }
+
+func TestPGStore_Lock_ReclaimCASLostErrorsAndRetryExhaustion(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	statusCode := 200
+
+	t.Run("expired record CAS lost re-reads live in-progress row", func(t *testing.T) {
+		execCount := 0
+		queryCount := 0
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCount++
+				if execCount == 2 {
+					return pgconn.NewCommandTag("UPDATE 0"), nil
+				}
+				return pgconn.NewCommandTag("INSERT 0"), nil
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				queryCount++
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						if queryCount == 1 {
+							*dest[0].(*string) = string(idempotency.StatusCompleted)
+							*dest[1].(**int) = &statusCode
+							*dest[2].(*[]byte) = nil
+							*dest[3].(*[]byte) = []byte("stale-body")
+							*dest[4].(*time.Time) = now.Add(-10 * time.Minute)
+							*dest[5].(*time.Time) = now.Add(-10 * time.Minute)
+							return nil
+						}
+						*dest[0].(*string) = string(idempotency.StatusInProgress)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						*dest[4].(*time.Time) = now.Add(30 * time.Second)
+						*dest[5].(*time.Time) = now.Add(24 * time.Hour)
+						return nil
+					},
+				}
+			},
+		}
+
+		store, err := idempotency.NewPGStore(mock, nil)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "expired-cas-lost")
+		require.NoError(t, err)
+		assert.True(t, exists)
+		require.NotNil(t, rec)
+		assert.Equal(t, idempotency.StatusInProgress, rec.Status)
+		assert.Nil(t, rec.Response)
+		assert.Equal(t, 2, queryCount)
+	})
+
+	t.Run("stale lease CAS lost re-reads live row", func(t *testing.T) {
+		execCount := 0
+		queryCount := 0
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCount++
+				if execCount == 2 {
+					return pgconn.NewCommandTag("UPDATE 0"), nil
+				}
+				return pgconn.NewCommandTag("INSERT 0"), nil
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				queryCount++
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						*dest[0].(*string) = string(idempotency.StatusInProgress)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						if queryCount == 1 {
+							*dest[4].(*time.Time) = now.Add(-5 * time.Minute)
+						} else {
+							*dest[4].(*time.Time) = now.Add(5 * time.Minute)
+						}
+						*dest[5].(*time.Time) = now.Add(24 * time.Hour)
+						return nil
+					},
+				}
+			},
+		}
+
+		store, err := idempotency.NewPGStore(mock)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "lease-cas-lost")
+		require.NoError(t, err)
+		assert.True(t, exists)
+		require.NotNil(t, rec)
+		assert.Equal(t, idempotency.StatusInProgress, rec.Status)
+		assert.Equal(t, 2, queryCount)
+	})
+
+	t.Run("reclaim expired and stale lease DB errors propagate", func(t *testing.T) {
+		expCalls := 0
+		mockExp := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				expCalls++
+				if expCalls == 1 {
+					return pgconn.NewCommandTag("INSERT 0"), nil
+				}
+				return pgconn.CommandTag{}, errors.New("reclaim expired err")
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						*dest[0].(*string) = string(idempotency.StatusCompleted)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						*dest[4].(*time.Time) = now.Add(-10 * time.Minute)
+						*dest[5].(*time.Time) = now.Add(-10 * time.Minute)
+						return nil
+					},
+				}
+			},
+		}
+		storeExp, err := idempotency.NewPGStore(mockExp)
+		require.NoError(t, err)
+		_, _, err = storeExp.Lock(ctx, "exp-err")
+		assert.ErrorContains(t, err, "reclaim expired record failed")
+
+		leaseCalls := 0
+		mockLease := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				leaseCalls++
+				if leaseCalls == 1 {
+					return pgconn.NewCommandTag("INSERT 0"), nil
+				}
+				return pgconn.CommandTag{}, errors.New("reclaim lease err")
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{
+					scanFunc: func(dest ...any) error {
+						*dest[0].(*string) = string(idempotency.StatusInProgress)
+						*dest[1].(**int) = nil
+						*dest[2].(*[]byte) = nil
+						*dest[3].(*[]byte) = nil
+						*dest[4].(*time.Time) = now.Add(-5 * time.Minute)
+						*dest[5].(*time.Time) = now.Add(24 * time.Hour)
+						return nil
+					},
+				}
+			},
+		}
+		storeLease, err := idempotency.NewPGStore(mockLease)
+		require.NoError(t, err)
+		_, _, err = storeLease.Lock(ctx, "lease-err")
+		assert.ErrorContains(t, err, "reclaim stale lease failed")
+	})
+
+	t.Run("ErrNoRows retry exhaustion returns error", func(t *testing.T) {
+		execCalls := 0
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+				execCalls++
+				return pgconn.NewCommandTag("INSERT 0"), nil
+			},
+			queryRowFunc: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{scanFunc: func(_ ...any) error { return pgx.ErrNoRows }}
+			},
+		}
+		store, err := idempotency.NewPGStore(mock)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "contention-key")
+		assert.ErrorContains(t, err, "lock contention retry limit exceeded")
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+		assert.Equal(t, 3, execCalls)
+	})
+
+	t.Run("responseTTL shorter than lockTTL clamps expiresAt to lockedUntil", func(t *testing.T) {
+		var insertedLockedUntil, insertedExpiresAt time.Time
+		mock := &mockDBTX{
+			execFunc: func(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
+				insertedLockedUntil = arguments[2].(time.Time)
+				insertedExpiresAt = arguments[3].(time.Time)
+				return pgconn.NewCommandTag("INSERT 1"), nil
+			},
+		}
+		store, err := idempotency.NewPGStore(
+			mock,
+			idempotency.WithPGLockTTL(5*time.Minute),
+			idempotency.WithPGResponseTTL(10*time.Second),
+		)
+		require.NoError(t, err)
+
+		exists, rec, err := store.Lock(ctx, "short-response-ttl-key")
+		require.NoError(t, err)
+		assert.False(t, exists)
+		assert.Nil(t, rec)
+		assert.Equal(t, insertedLockedUntil, insertedExpiresAt, "expires_at must be clamped to at least locked_until so reclaimExpired cannot steal an active lock")
+	})
+}

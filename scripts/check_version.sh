@@ -62,7 +62,7 @@ echo "========================================================"
 echo "📦 Verifying Package Inventory & Count Synchronization"
 echo "========================================================"
 
-EXPECTED_PKG_COUNT=55
+EXPECTED_PKG_COUNT=56
 MEASURED_PKGS=$(go list ./... | grep -vE '^github\.com/abeta-dev/go-libs$|/(loadgen|tests?)$' | wc -l | tr -d ' ')
 README_PKG_COUNT=$(grep -oE '[0-9]+ packages' README.md | awk '{print $1}' | head -n1 || true)
 TABLE_PKG_COUNT=$(sed -n '/| Package | Purpose | Statement Coverage |/,/| \*\*Total Statement Coverage\*\*/p' README.md | grep -E '^\| `[a-zA-Z0-9_/]+` \|' | wc -l | tr -d ' ')
@@ -226,8 +226,8 @@ while IFS= read -r line; do
 
   PKG=''
   LEAD_SYMBOL=''
-  PKG_DOT_REGEX='^-[[:space:]]+`?([a-zA-Z0-9_]+)\.([A-Z][a-zA-Z0-9_]*)`?'
-  PKG_COLON_REGEX='^-[[:space:]]+`?([a-zA-Z0-9_]+)`?:'
+  PKG_DOT_REGEX='^-[[:space:]]+`?([a-zA-Z0-9_/]+)\.([A-Z][a-zA-Z0-9_]*)`?'
+  PKG_COLON_REGEX='^-[[:space:]]+`?([a-zA-Z0-9_/]+)`?:'
   if [[ "${line}" =~ ${PKG_DOT_REGEX} ]]; then
     PKG="${BASH_REMATCH[1]}"
     LEAD_SYMBOL="${BASH_REMATCH[2]}"

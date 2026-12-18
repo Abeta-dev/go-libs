@@ -5,6 +5,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,12 +17,17 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// ErrorWriter writes a custom HTTP error response after a panic is recovered
+// and before any response headers have been committed.
+type ErrorWriter func(w http.ResponseWriter, r *http.Request, recovered any)
+
 // Option defines a functional configuration modifier for the recovery telemetry.
 type Option func(*config)
 
 type config struct {
 	logger            *slog.Logger
 	panicHook         func(r *http.Request, recovered any, stack []byte)
+	errorWriter       ErrorWriter
 	disableDefaultLog bool
 }
 
@@ -41,6 +47,16 @@ func WithPanicHook(fn func(r *http.Request, recovered any, stack []byte)) Option
 	}
 }
 
+// WithErrorWriter registers a custom response writer strategy invoked when a
+// panic is recovered before any response headers or body have been written.
+func WithErrorWriter(fn func(w http.ResponseWriter, r *http.Request, recovered any)) Option {
+	return func(c *config) {
+		if fn != nil {
+			c.errorWriter = fn
+		}
+	}
+}
+
 // WithDisableDefaultLog suppresses the built-in slog error log on panic recovery,
 // intended for callers that handle panic logging through WithPanicHook.
 func WithDisableDefaultLog() Option {
@@ -49,7 +65,45 @@ func WithDisableDefaultLog() Option {
 	}
 }
 
-// Middleware returns a standard net/http middleware that recovers from any panics and writes a generic 500 JSON API contract.
+type responseTracker struct {
+	http.ResponseWriter
+	headerWritten bool
+}
+
+func (w *responseTracker) WriteHeader(code int) {
+	if w.headerWritten {
+		return
+	}
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	w.headerWritten = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *responseTracker) Write(p []byte) (int, error) {
+	if !w.headerWritten {
+		w.headerWritten = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *responseTracker) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.headerWritten = true
+		f.Flush()
+	}
+}
+
+func (w *responseTracker) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// Middleware returns a standard net/http middleware that recovers from panics and
+// writes a generic 500 JSON API contract (or invokes WithErrorWriter) if headers
+// have not already been committed. Per the net/http.Server contract, http.ErrAbortHandler
+// is re-panicked immediately without logging or writing a response.
 // It structurally logs the stack trace and marks active OpenTelemetry spans with codes.Error and exception events.
 func Middleware(opts ...Option) func(http.Handler) http.Handler {
 	cfg := &config{
@@ -63,9 +117,20 @@ func Middleware(opts ...Option) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			tw := &responseTracker{ResponseWriter: w}
 			defer func() {
 				if rec := recover(); rec != nil {
+					if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+						panic(rec)
+					}
 					recordPanic(cfg, r, rec)
+					if tw.headerWritten {
+						return
+					}
+					if cfg.errorWriter != nil {
+						invokeErrorWriter(cfg.errorWriter, w, r, rec)
+						return
+					}
 
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
 					w.WriteHeader(http.StatusInternalServerError)
@@ -76,7 +141,7 @@ func Middleware(opts ...Option) func(http.Handler) http.Handler {
 				}
 			}()
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(tw, r)
 		})
 	}
 }
@@ -126,4 +191,11 @@ func invokePanicHook(hook func(r *http.Request, recovered any, stack []byte), r 
 		_ = recover()
 	}()
 	hook(r, rec, stack)
+}
+
+func invokeErrorWriter(writer ErrorWriter, w http.ResponseWriter, r *http.Request, rec any) {
+	defer func() {
+		_ = recover()
+	}()
+	writer(w, r, rec)
 }

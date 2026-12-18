@@ -3,6 +3,7 @@
 package ginmw
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,19 +20,35 @@ import (
 type RecoveryOption func(*recoveryConfig)
 
 type recoveryConfig struct {
-	logger *slog.Logger
+	logger      *slog.Logger
+	errorWriter func(c *gin.Context, recovered any)
 }
 
 // WithRecoveryLogger sets a custom structured logger for panic logging.
+// Nil values are ignored so the default stderr logger remains active.
 func WithRecoveryLogger(l *slog.Logger) RecoveryOption {
 	return func(c *recoveryConfig) {
-		c.logger = l
+		if l != nil {
+			c.logger = l
+		}
+	}
+}
+
+// WithRecoveryErrorWriter overrides the default HTTP 500 JSON error response
+// when a panic is recovered before any response headers have been committed.
+func WithRecoveryErrorWriter(fn func(c *gin.Context, recovered any)) RecoveryOption {
+	return func(c *recoveryConfig) {
+		if fn != nil {
+			c.errorWriter = fn
+		}
 	}
 }
 
 // Recovery returns a Gin middleware that traps panics, marks the active OpenTelemetry
 // span with codes.Error and an exception event, logs the stack trace with structured attributes,
-// and returns an HTTP 500 Internal Server Error JSON response.
+// and returns an HTTP 500 Internal Server Error JSON response (or invokes WithRecoveryErrorWriter)
+// if headers have not already been written. Per the net/http.Server contract,
+// http.ErrAbortHandler is re-panicked immediately.
 func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 	cfg := &recoveryConfig{
 		logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
@@ -45,6 +62,9 @@ func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if r := recover(); r != nil {
+				if err, ok := r.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+					panic(r)
+				}
 				route := RouteLabel(c)
 
 				var err error
@@ -66,12 +86,24 @@ func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 					)
 				}
 
-				cfg.logger.Error("PANIC RECOVERED",
-					slog.Any("error", err),
-					slog.String("stack", stack),
-					slog.String("route", route),
-					slog.String("path", c.Request.URL.Path),
-				)
+				if cfg.logger != nil {
+					cfg.logger.Error("PANIC RECOVERED",
+						slog.Any("error", err),
+						slog.String("stack", stack),
+						slog.String("route", route),
+						slog.String("path", c.Request.URL.Path),
+					)
+				}
+
+				if c.Writer.Written() {
+					c.Abort()
+					return
+				}
+				if cfg.errorWriter != nil {
+					invokeRecoveryErrorWriter(cfg.errorWriter, c, r)
+					c.Abort()
+					return
+				}
 
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 					"error":   "Internal Server Error",
@@ -81,4 +113,11 @@ func Recovery(opts ...RecoveryOption) gin.HandlerFunc {
 		}()
 		c.Next()
 	}
+}
+
+func invokeRecoveryErrorWriter(writer func(c *gin.Context, recovered any), c *gin.Context, recovered any) {
+	defer func() {
+		_ = recover()
+	}()
+	writer(c, recovered)
 }

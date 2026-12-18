@@ -1,9 +1,9 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, caching (prefix/tag invalidation + FetchStatus), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.12.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, or state machines.
+description: Resilience, concurrency, caching (prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.13.0 (retry, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics — 100.0% statement coverage). Use when hardening external calls, background workers, caches, rate limiters, or state machines.
 ---
 
-# `go-libs-resilience` Subskill (`@v0.12.0` · `100.0%` coverage)
+# `go-libs-resilience` Subskill (`@v0.13.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`
@@ -68,3 +68,8 @@ memCache.DeletePrefix("screen:people:")
 
 - Inject `clock.Clock` (`clock.NewReal()` in production, `clock.NewFake(t0)` in unit tests) into caches, circuit breakers, and rate limiters for deterministic testing without `time.Sleep`.
 - Trap `SIGINT`/`SIGTERM` with `shutdown.New(shutdown.WithTimeout(15 * time.Second))` and `Register` cleanup hooks (`srv.Shutdown`, `poolWorker.Stop`, `dbPool.Close`, `memCache.Stop`) followed by `mgr.Wait()`.
+
+## 5. Bounded Multi-Consumer Rate Limiting (`ratelimit`)
+
+- Extract client IPs safely behind reverse proxies with `ratelimit.RealIPWithOptions(r, ratelimit.WithTrustedProxies("10.0.0.0/8"), ratelimit.WithStrictXFFSuffix(), ratelimit.WithIgnoreXRealIP())` (stops fail-closed at malformed XFF hops and disables `X-Real-IP` fallback).
+- Bound memory under distributed IP floods with `ratelimit.WithMaxKeys(100_000)` on `New`, `NewTokenBucket`, and `NewSlidingWindow`, evaluate atomically without TOCTOU races via `AllowRemaining(key)`, and customize keys, 429 envelopes, headers, and observer hooks via `NewWithLimiterOptions` (`WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `WithMetrics(Metrics{OnAllow, OnLimit})`).

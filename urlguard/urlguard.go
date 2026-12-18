@@ -94,16 +94,22 @@ type Resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
+// DialFunc matches net.Dialer.DialContext and http.Transport.DialContext.
+type DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error)
+
 type config struct {
-	allowHTTP       bool
-	allowPrivateIPs bool
-	maxLength       int
-	maxRedirects    int
-	allowedSchemes  map[string]struct{}
-	resolver        Resolver
+	allowHTTP             bool
+	allowPrivateIPs       bool
+	allowSingleLabelHost  bool
+	stripSensitiveHeaders bool
+	maxLength             int
+	maxRedirects          int
+	allowedSchemes        map[string]struct{}
+	resolver              Resolver
 }
 
-// Option configures Validate, Clean, SafeDialContext, and SafeCheckRedirect.
+// Option configures Validate, Clean, SafeDialContext, SafeDialFunc,
+// ResolveAndValidateIPs, and SafeCheckRedirect.
 type Option func(*config)
 
 // WithAllowHTTP permits the "http" scheme in addition to "https".
@@ -121,6 +127,27 @@ func WithAllowPrivateIPs() Option {
 	}
 }
 
+// WithAllowSingleLabelHost controls whether single-label hostnames (such as
+// "redis" or "intranet") are permitted when private IPs are disallowed.
+// Defaults to false (rejecting single-label internal DNS names). Reserved
+// hostnames such as "localhost" and "metadata" remain blocked unless
+// WithAllowPrivateIPs is also set.
+func WithAllowSingleLabelHost(allow bool) Option {
+	return func(c *config) {
+		c.allowSingleLabelHost = allow
+	}
+}
+
+// WithStripSensitiveHeadersOnRedirect controls whether SafeCheckRedirect strips
+// sensitive authentication headers (Authorization, Cookie, Proxy-Authorization)
+// on cross-origin redirects (different scheme, host, or effective port).
+// Defaults to true per RFC 9110 security best practices.
+func WithStripSensitiveHeadersOnRedirect(strip bool) Option {
+	return func(c *config) {
+		c.stripSensitiveHeaders = strip
+	}
+}
+
 // WithMaxLength overrides DefaultMaxLength (2048 bytes). Non-positive values are ignored.
 func WithMaxLength(n int) Option {
 	return func(c *config) {
@@ -131,10 +158,10 @@ func WithMaxLength(n int) Option {
 }
 
 // WithMaxRedirects overrides DefaultMaxRedirects (10) for SafeCheckRedirect.
-// Non-positive values are ignored.
+// Zero disables following redirects altogether; negative values are ignored.
 func WithMaxRedirects(n int) Option {
 	return func(c *config) {
-		if n > 0 {
+		if n >= 0 {
 			c.maxRedirects = n
 		}
 	}
@@ -152,6 +179,7 @@ func WithAllowedSchemes(schemes ...string) Option {
 		}
 		if len(set) > 0 {
 			c.allowedSchemes = set
+			c.allowHTTP = false
 		}
 	}
 }
@@ -168,9 +196,10 @@ func WithResolver(r Resolver) Option {
 
 func buildConfig(opts []Option) config {
 	cfg := config{
-		maxLength:    DefaultMaxLength,
-		maxRedirects: DefaultMaxRedirects,
-		resolver:     net.DefaultResolver,
+		stripSensitiveHeaders: true,
+		maxLength:             DefaultMaxLength,
+		maxRedirects:          DefaultMaxRedirects,
+		resolver:              net.DefaultResolver,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -251,7 +280,7 @@ func validateWithConfig(rawURL string, cfg config) (*url.URL, error) {
 		return nil, ErrInvalidURL
 	}
 
-	canonicalHost, err := validateHostAndPort(u.Hostname(), u.Port(), cfg.allowPrivateIPs)
+	canonicalHost, err := validateHostAndPort(u.Hostname(), u.Port(), cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -278,19 +307,66 @@ func Clean(rawURL string, opts ...Option) string {
 
 // SafeCheckRedirect returns an http.Client CheckRedirect callback that bounds
 // redirect chains (default DefaultMaxRedirects = 10, configurable via
-// WithMaxRedirects) and re-validates every redirect destination with Validate
-// using opts, preventing redirect-based SSRF and HTTPS-to-HTTP downgrades.
+// WithMaxRedirects, including 0 to disallow all redirects), re-validates every
+// redirect destination with Validate using opts, and strips sensitive auth
+// headers (Authorization, Cookie, Proxy-Authorization) on cross-origin
+// redirects unless disabled with WithStripSensitiveHeadersOnRedirect(false).
 func SafeCheckRedirect(opts ...Option) func(req *http.Request, via []*http.Request) error {
 	cfg := buildConfig(opts)
 	return func(req *http.Request, via []*http.Request) error {
-		if len(via) >= cfg.maxRedirects {
+		if len(via) > cfg.maxRedirects {
 			return ErrTooManyRedirects
 		}
 		if req == nil || req.URL == nil {
 			return ErrInvalidURL
 		}
-		_, err := validateWithConfig(req.URL.String(), cfg)
-		return err
+		validated, err := validateWithConfig(req.URL.String(), cfg)
+		if err != nil {
+			return err
+		}
+		if cfg.stripSensitiveHeaders && req.Header != nil && len(via) > 0 && hasCrossOriginHop(via, validated) {
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Proxy-Authorization")
+		}
+		return nil
+	}
+}
+
+func hasCrossOriginHop(via []*http.Request, target *url.URL) bool {
+	for _, v := range via {
+		if v == nil || v.URL == nil || !sameOrigin(v.URL, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	schemeA := strings.ToLower(a.Scheme)
+	schemeB := strings.ToLower(b.Scheme)
+	if schemeA != schemeB {
+		return false
+	}
+	hostA := strings.ToLower(strings.TrimSuffix(a.Hostname(), "."))
+	hostB := strings.ToLower(strings.TrimSuffix(b.Hostname(), "."))
+	if hostA != hostB {
+		return false
+	}
+	return effectivePort(schemeA, a.Port()) == effectivePort(schemeB, b.Port())
+}
+
+func effectivePort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	switch scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
 	}
 }
 
@@ -298,9 +374,20 @@ func SafeCheckRedirect(opts ...Option) func(req *http.Request, via []*http.Reque
 // refuse connections if any resolved IP address is blocked (preventing DNS
 // rebinding attacks). Dialing connects directly to the validated IP literal.
 func SafeDialContext(dialer *net.Dialer, opts ...Option) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	cfg := buildConfig(opts)
 	if dialer == nil {
 		dialer = &net.Dialer{}
+	}
+	return SafeDialFunc(dialer.DialContext, opts...)
+}
+
+// SafeDialFunc wraps an arbitrary DialFunc to validate the target host/port,
+// resolve DNS via the configured Resolver, reject any blocked resolved IP
+// addresses (preventing DNS rebinding attacks), and dial validated IP literals
+// directly. If dialFn is nil, (&net.Dialer{}).DialContext is used.
+func SafeDialFunc(dialFn DialFunc, opts ...Option) DialFunc {
+	cfg := buildConfig(opts)
+	if dialFn == nil {
+		dialFn = (&net.Dialer{}).DialContext
 	}
 
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -308,36 +395,65 @@ func SafeDialContext(dialer *net.Dialer, opts ...Option) func(ctx context.Contex
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidURL, err)
 		}
-		if port == "" || strings.Contains(host, "%") {
+		if port == "" {
 			return nil, ErrInvalidURL
 		}
-		canonicalHost, err := validateHostAndPort(host, port, cfg.allowPrivateIPs)
+		canonicalHost, err := validateHostAndPort(host, port, cfg)
 		if err != nil {
 			return nil, err
 		}
 
 		if ip, parseErr := netip.ParseAddr(canonicalHost); parseErr == nil {
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			return dialFn(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 		}
 
-		ips, err := resolveAndValidateIPs(ctx, cfg.resolver, ipNetwork(network), canonicalHost, cfg.allowPrivateIPs)
+		ips, err := resolveAndValidateAddrs(ctx, cfg.resolver, ipNetwork(network), canonicalHost, cfg.allowPrivateIPs)
 		if err != nil {
 			return nil, err
 		}
 
 		var lastErr error
 		for _, ip := range ips {
-			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			conn, dialErr := dialFn(ctx, network, net.JoinHostPort(ip.String(), port))
 			if dialErr == nil {
 				return conn, nil
 			}
 			lastErr = dialErr
+			if ctx.Err() != nil {
+				break
+			}
 		}
 		return nil, lastErr
 	}
 }
 
-func resolveAndValidateIPs(ctx context.Context, r Resolver, network, host string, allowPrivate bool) ([]netip.Addr, error) {
+// ResolveAndValidateIPs validates host against SSRF rules, resolves DNS via the
+// configured Resolver when host is not already an IP literal, and returns all
+// validated IP addresses (failing closed if any resolved address is blocked).
+func ResolveAndValidateIPs(ctx context.Context, host string, opts ...Option) ([]net.IP, error) {
+	cfg := buildConfig(opts)
+	canonicalHost, err := validateHostAndPort(host, "", cfg)
+	if err != nil {
+		return nil, err
+	}
+	if ip, parseErr := netip.ParseAddr(canonicalHost); parseErr == nil {
+		return []net.IP{net.IP(ip.Unmap().AsSlice())}, nil
+	}
+	addrs, err := resolveAndValidateAddrs(ctx, cfg.resolver, "ip", canonicalHost, cfg.allowPrivateIPs)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, len(addrs))
+	for i, addr := range addrs {
+		ips[i] = net.IP(addr.AsSlice())
+	}
+	return ips, nil
+}
+
+func resolveAndValidateAddrs(ctx context.Context, r Resolver, network, host string, allowPrivate bool) ([]netip.Addr, error) {
 	resolved, err := r.LookupNetIP(ctx, network, host)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResolutionFailed, err)
@@ -356,25 +472,42 @@ func resolveAndValidateIPs(ctx context.Context, r Resolver, network, host string
 	return unmapped, nil
 }
 
-func validateHostAndPort(host, port string, allowPrivate bool) (string, error) {
-	if host == "" {
+func validateHostAndPort(host, port string, cfg config) (string, error) {
+	if host == "" || strings.Contains(host, "%") || hasHostControlOrSpace(host) {
 		return "", ErrInvalidURL
 	}
-	if port != "" {
-		p, err := strconv.Atoi(port)
-		if err != nil || p < 1 || p > 65535 {
-			return "", ErrInvalidURL
-		}
+	if err := validatePort(port); err != nil {
+		return "", err
 	}
 
 	lower := strings.ToLower(host)
 	if ip, err := netip.ParseAddr(lower); err == nil {
-		if !allowPrivate && IsBlockedIP(ip) {
+		if !cfg.allowPrivateIPs && IsBlockedIP(ip) {
 			return "", ErrBlockedIP
 		}
 		return ip.Unmap().String(), nil
 	}
 
+	return validateHostname(lower, cfg)
+}
+
+func validatePort(port string) error {
+	if port == "" {
+		return nil
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return ErrInvalidURL
+		}
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 1 || p > 65535 {
+		return ErrInvalidURL
+	}
+	return nil
+}
+
+func validateHostname(lower string, cfg config) (string, error) {
 	if strings.Contains(lower, "..") || strings.HasPrefix(lower, ".") {
 		return "", ErrInvalidURL
 	}
@@ -382,8 +515,10 @@ func validateHostAndPort(host, port string, allowPrivate bool) (string, error) {
 	if isNonCanonicalIPv4(trimmedHost) {
 		return "", ErrHostNotAllowed
 	}
-	if !allowPrivate && isBlockedHostname(trimmedHost) {
-		return "", ErrHostNotAllowed
+	if !cfg.allowPrivateIPs {
+		if isBlockedHostname(trimmedHost) || (!cfg.allowSingleLabelHost && !strings.Contains(trimmedHost, ".")) {
+			return "", ErrHostNotAllowed
+		}
 	}
 	return trimmedHost, nil
 }
@@ -437,6 +572,15 @@ func isNumericIPv4Part(s string) bool {
 func hasControlChars(s string) bool {
 	for _, r := range s {
 		if unicode.IsControl(r) || r == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHostControlOrSpace(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || r == '\\' {
 			return true
 		}
 	}

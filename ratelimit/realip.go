@@ -31,6 +31,47 @@ func (tp TrustedProxies) RealIP(r *http.Request) string {
 	return RealIP(r, tp.IPNets()...)
 }
 
+// RealIPOption configures RealIPWithOptions behavior. It is an alias for Option
+// so proxy and header-parsing options compose seamlessly across RealIPWithOptions,
+// KeyFuncWithRealIPOptions, and HTTP middleware constructors.
+type RealIPOption = Option
+
+type realIPConfig struct {
+	trustedProxies  []*net.IPNet
+	ignoreXRealIP   bool
+	strictXFFSuffix bool
+}
+
+// WithIgnoreXRealIP disables fallback to the X-Real-IP header when X-Forwarded-For
+// is absent or yields no usable address.
+func WithIgnoreXRealIP() Option {
+	return func(o *options) {
+		o.realIP.ignoreXRealIP = true
+	}
+}
+
+// WithStrictXFFSuffix enforces fail-closed right-to-left X-Forwarded-For parsing:
+// traversal stops immediately at the first malformed or empty entry instead of
+// skipping over invalid hops.
+func WithStrictXFFSuffix() Option {
+	return func(o *options) {
+		o.realIP.strictXFFSuffix = true
+	}
+}
+
+// RealIPWithOptions extracts the client IP address from an HTTP request using
+// functional options such as WithTrustedProxies, WithTrustedIPNets,
+// WithDefaultTrustedProxies, WithIgnoreXRealIP, and WithStrictXFFSuffix.
+func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
+	var cfg options
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return realIPWithConfig(r, cfg.realIP)
+}
+
 // RealIP extracts the client IP address from an HTTP request.
 // Security rules:
 //  1. Safe by default: If no trusted proxies are configured, it extracts the IP directly
@@ -44,40 +85,71 @@ func (tp TrustedProxies) RealIP(r *http.Request) string {
 //  4. Fallback: If X-Forwarded-For is absent or contains only invalid IPs, X-Real-IP is checked
 //     if the direct connection peer is a trusted proxy. Otherwise, r.RemoteAddr is returned.
 func RealIP(r *http.Request, trusted ...*net.IPNet) string {
+	return realIPWithConfig(r, realIPConfig{trustedProxies: trusted})
+}
+
+func realIPWithConfig(r *http.Request, cfg realIPConfig) string {
 	if r == nil {
 		return ""
 	}
 	remoteIP := ExtractIP(r.RemoteAddr)
-	if len(trusted) == 0 {
+	if len(cfg.trustedProxies) == 0 {
 		return remoteIP
 	}
 
 	directIP := net.ParseIP(remoteIP)
-	if directIP == nil || !IsTrusted(directIP, trusted) {
+	if directIP == nil || !IsTrusted(directIP, cfg.trustedProxies) {
 		return remoteIP
 	}
 
 	// Direct connection is trusted: parse X-Forwarded-For right-to-left.
-	if ip := parseXFF(r, trusted); ip != "" {
+	xffValues := r.Header.Values("X-Forwarded-For")
+	if ip := parseXFF(xffValues, cfg.trustedProxies, cfg.strictXFFSuffix); ip != "" {
 		return ip
 	}
+	if cfg.strictXFFSuffix && len(xffValues) > 0 {
+		return remoteIP
+	}
 
-	// Fall back to X-Real-IP if present and direct connection is trusted.
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		host := ExtractIP(trimSpace(xri))
-		if ip := net.ParseIP(host); ip != nil {
-			return ip.String()
+	// Fall back to X-Real-IP if present, permitted, and direct connection is trusted.
+	// Multiple non-empty X-Real-IP headers are ambiguous (potential client header
+	// injection ahead of a proxy) and fail closed to remoteIP.
+	if !cfg.ignoreXRealIP {
+		if ip := parseXRealIP(r.Header.Values("X-Real-IP")); ip != "" {
+			return ip
 		}
 	}
 
 	return remoteIP
 }
 
-func parseXFF(r *http.Request, trusted []*net.IPNet) string {
+func parseXRealIP(values []string) string {
+	var candidate string
+	for _, raw := range values {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if candidate != "" {
+			return ""
+		}
+		candidate = trimmed
+	}
+	if candidate == "" {
+		return ""
+	}
+	if ip := net.ParseIP(ExtractIP(candidate)); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+func parseXFF(xffValues []string, trusted []*net.IPNet, strictSuffix bool) string {
 	var xffParts []string
-	for _, h := range r.Header.Values("X-Forwarded-For") {
+	for _, h := range xffValues {
 		for _, part := range strings.Split(h, ",") {
-			if trimmed := trimSpace(part); trimmed != "" {
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" || strictSuffix {
 				xffParts = append(xffParts, trimmed)
 			}
 		}
@@ -88,6 +160,9 @@ func parseXFF(r *http.Request, trusted []*net.IPNet) string {
 		host := ExtractIP(xffParts[i])
 		ip := net.ParseIP(host)
 		if ip == nil {
+			if strictSuffix {
+				break
+			}
 			continue
 		}
 		leftmostValid = ip.String()
@@ -175,14 +250,17 @@ func KeyFuncWithTrustedProxies(cidrs ...string) KeyFunc {
 	}
 }
 
-// trimSpace is a minimal whitespace trimmer.
-func trimSpace(s string) string {
-	start, end := 0, len(s)
-	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') {
-		start++
+// KeyFuncWithRealIPOptions returns a KeyFunc that extracts the real client IP
+// using pre-compiled RealIPOption settings (such as WithTrustedProxies,
+// WithIgnoreXRealIP, and WithStrictXFFSuffix).
+func KeyFuncWithRealIPOptions(opts ...RealIPOption) KeyFunc {
+	var cfg options
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\r' || s[end-1] == '\n') {
-		end--
+	return func(r *http.Request) string {
+		return realIPWithConfig(r, cfg.realIP)
 	}
-	return s[start:end]
 }

@@ -1,6 +1,6 @@
-# go-libs · latest published v0.12.0
+# go-libs · latest published v0.13.0
 
-Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 55 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
+Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 56 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/abeta-dev/go-libs.svg)](https://pkg.go.dev/github.com/abeta-dev/go-libs)
 [![Docs Portal](https://img.shields.io/badge/docs-abeta--dev.github.io%2Fgo--libs-00ADD8?logo=read-the-docs&logoColor=white)](https://abeta-dev.github.io/go-libs/)
@@ -16,7 +16,7 @@ Shared, zero-business-logic Go libraries and middleware for cloud-native microse
 > 📖 **Engineering Documentation & Architecture Blueprint**  
 > Complete subsystem guides, module selection flowcharts, architectural rationales, and execution topologies:  
 > - 🏛️ **[System Architecture & Blueprint](docs/ARCHITECTURE.md)** (Topology, Layering Boundaries, Middleware Order)  
-> - 📜 **[Changelog & Release Record](CHANGELOG.md)** (latest published v0.12.0 release ledger, API errata, and evolution)
+> - 📜 **[Changelog & Release Record](CHANGELOG.md)** (latest published v0.13.0 release ledger, API errata, and evolution)
 > - 🏷️ **[Versioning & Stability Matrix](docs/VERSIONING.md)** (Semantic versioning contracts and package tiers)  
 > - ⚡ **[Performance Benchmarks](BENCHMARKS.md)**  
 > - 📝 **[Decisions & Architecture Records](docs/adr/0001-domain-decoupling-and-audit-sink.md)**  
@@ -28,7 +28,7 @@ Each package is independently importable, fully tested with verified statement c
 This repository uses a **Single Module Monorepo** pattern. There is only *one* `go.mod` file at the root of `go-libs`. 
 
 **Why is this the best "BOM" (Bill of Materials) way?**
-By having a single `github.com/abeta-dev/go-libs@v0.12.0` import, you guarantee that all internal packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) are perfectly synced to the same tested release threshold across all your microservices. It prevents version drifting between interconnected middleware packages natively.
+By having a single `github.com/abeta-dev/go-libs@v0.13.0` import, you guarantee that all internal packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) are perfectly synced to the same tested release threshold across all your microservices. It prevents version drifting between interconnected middleware packages natively.
 
 ### Minimal-Footprint Imports
 
@@ -58,7 +58,7 @@ func main() {
 EOF
 
 # 3. Resolve dependencies
-go get github.com/abeta-dev/go-libs@v0.12.0
+go get github.com/abeta-dev/go-libs@v0.13.0
 go mod tidy
 
 # 4. Prove no heavy frameworks exist in go.sum (exits 0 with zero output if clean)
@@ -72,7 +72,7 @@ grep -E 'gin-gonic|jackc/pgx|opentelemetry' go.sum || echo "VERIFIED: Zero heavy
 ## Installation
 
 ```bash
-go get github.com/abeta-dev/go-libs@v0.12.0
+go get github.com/abeta-dev/go-libs@v0.13.0
 ```
 
 Requirements:
@@ -296,7 +296,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | Package | Import suffix | Key exports & Description |
 |---|---|---|
 | `httpclient` | `/httpclient` | `DefaultTransport`, `NewInstrumented`, `New(opts...)`, `NewRoundTripper`, `WithRetry`, `WithCircuitBreaker`, `WithRateLimiter` — resilient composed HTTP transport client |
-| `ratelimit` | `/ratelimit` | `New(cap, window, opts...)`, `NewGlobal()`, `NewAuth()`, RFC `RateLimit-*` headers, `WithMetrics` |
+| `ratelimit` | `/ratelimit` | `New(cap, window, opts...)`, `NewWithLimiterOptions`, `RealIPWithOptions`, `WithStrictXFFSuffix`, `WithIgnoreXRealIP`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `AllowRemaining`, `WithMetrics` — bounded in-memory rate limiting with dynamic `Retry-After` and RFC/`X-RateLimit-*` headers |
 | `securityheaders` | `/securityheaders` | `New(opts...)`, `WithDisableHSTS()`, `WithCacheControl(...)`, `WithCSPResolver(...)` — OWASP defensive security headers (static/dynamic per-request CSP, HSTS, X-Frame, SDUI cache control) |
 | `bodylimit` | `/bodylimit` | `New(maxBytes)`, `MB(n)`, `KB(n)`, `String(bytes)` — HTTP request body size limiter preventing payload inflation attacks |
 | `compress` | `/compress` | `Middleware(cfg...)`, `Negotiate(acceptEncoding)`, `PrecompressedFileServer`, `PrecompressedFS` — SSE/WebSocket-safe RFC 9110 Brotli (`br`) & Gzip (`gzip`) compression plus `.br`/`.gz` static/SPA file server with CSRF `<meta>` injection |
@@ -304,15 +304,16 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | `loopbackguard` | `/loopbackguard` | `ValidateLoopbackAddr`, `New(opts...)`, `Guard.Middleware`, `GenerateCSRFToken`, `WithStrictReferer`, `WithFallbackCSRFHeaders`, `WithCSRFCookie`, `WithAutoNativeBypass` — loopback DNS-rebinding `Host` allowlist, Same-Origin/Referer guard, and constant-time CSRF protection |
 | `reverseproxy` | `/reverseproxy` | `Route`, `Config`, `Proxy`, `New`, `Proxy.CircuitStates` — minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing |
 | `sse` | `/sse` | `NewStream`, `Handler`, `RelayStream`, `WithRelayHeartbeat`, `Hub`, `NewHub`, `Subscribe`, `Publish`, `PublishJSON`, `Event`, `WithHeartbeat`, `WithRetry` — first-class Server-Sent Events (`text/event-stream`) streaming, upstream relay & sharded pub/sub hub |
-| `httpmw` | `/httpmw` | `Chain`, `Use`, `Timeout`, `WithTimeoutExemptPaths`, `Logger`, `Recovery`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `RequireFeature`, `FeatureGateConfig`, `ImpersonationGuard`, `ImpersonationGuardConfig`, `ETag`, `LoopbackGuard`, `SSE` — zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite |
+| `httpmw` | `/httpmw` | `Chain`, `Use`, `Timeout`, `WithTimeoutExemptPaths`, `Logger`, `Recovery`, `WithRecoveryErrorWriter`, `REDMetrics`, `MetricsEndpoint`, `RequireTenant`, `RequireFeature`, `FeatureGateConfig`, `ImpersonationGuard`, `ImpersonationGuardConfig`, `ETag`, `LoopbackGuard`, `SSE` — zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite |
 | `tenantguard` | `/tenantguard` | `RequireTenant`, `Config`, `Principal`, `MembershipChecker`, `MembershipResolver`, `MembershipResolverFunc`, `WithMembershipResolver`, `MembershipResolverFromContext`, `WithTenantID`, `TenantIDFromContext` — zero-dependency `net/http` cross-tenant IDOR guard |
-| `urlguard` | `/urlguard` | `Validate`, `Clean`, `IsBlockedIP`, `SafeDialContext`, `SafeCheckRedirect`, `WithResolver`, `WithAllowHTTP`, `WithAllowPrivateIPs`, `WithMaxRedirects` — zero-dependency SSRF-safe outbound URL validator, private/metadata IP classifier, redirect guard, and DNS-rebinding-resistant dialer |
+| `urlguard` | `/urlguard` | `Validate`, `Clean`, `IsBlockedIP`, `SafeDialContext`, `SafeDialFunc`, `ResolveAndValidateIPs`, `SafeCheckRedirect`, `WithAllowSingleLabelHost`, `WithStripSensitiveHeadersOnRedirect`, `WithResolver`, `WithAllowHTTP`, `WithAllowPrivateIPs`, `WithMaxRedirects` — zero-dependency SSRF-safe outbound URL validator, single-label host defense, private/metadata IP classifier, cross-origin auth-stripping redirect guard, and DNS-rebinding-resistant dialer |
 | `requestid` | `/requestid` | `Middleware`, `FromContext(ctx)`, `Header` constant — W3C correlation ID propagation |
-| `recovery` | `/recovery` | `Middleware(opts...)`, `WithLogger`, `WithPanicHook`, `WithDisableDefaultLog` — JSON panic recovery with structured `slog` output and custom panic telemetry hooks |
+| `recovery` | `/recovery` | `Middleware(opts...)`, `WithLogger`, `WithPanicHook`, `WithErrorWriter`, `WithDisableDefaultLog` — `http.ErrAbortHandler`-compliant, header-guarded JSON panic recovery with structured `slog` output and custom error/panic hooks |
 | `httputil` | `/httputil` | `OK`, `Created`, `NoContent`, `Error`, `ErrorFromDomain`, `ValidationError`, `CORS`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`, `ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`, `SanitizeFilename`, `FormatContentDisposition` — standardized JSON envelopes, hardened CORS, safe URLs, and RFC 6266 headers |
 | `pagination` | `/pagination` | `Parse(r)`, `NewResponse`, `NewTypedResponse[T]`, `PaginateSlice[T]` — query parsing, response formatting, and generic slice pagination |
 | `health` | `/health` | `New(checks...)`, `LivenessHandler`, `ReadinessHandler`, `.Handler` — parallel HTTP probe service |
-| `idempotency` | `/idempotency` | `NewMemoryStore()`, `NewPGStore(db.DBTX, opts...)`, `Store` — two-phase request deduplication with in-memory or PostgreSQL storage |
+| `idempotency` | `/idempotency` | `NewMemoryStore()`, `Middleware`, `WithKeyScope`, `WithMaxResponseBytes`, `Store` (`NewPGStore` deprecated since `v0.13.0`, use `idempotency/pgstore`) — two-phase tenant-scoped request deduplication with bounded response capture |
+| `idempotency/pgstore` | `/idempotency/pgstore` | `New(db, opts...)`, `Store`, `DBTX`, `Option`, `WithLockTTL`, `WithResponseTTL`, `WithTableName`, `WithNowFunc`, `SchemaDDL` — decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` |
 | `validation` | `/validation` | `FormatErrors(err)` — human-readable validator/v10 struct validation error formatting |
 
 ---
@@ -327,7 +328,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | `rbaccontext` | `/rbaccontext` | `WithPermissions(ctx, perms)`, `Can(ctx, perm)`, `CanAny(ctx, perms...)` — permission helpers |
 | `telemetry` | `/telemetry` | `NewTracerProvider(opts...)`, `WithTracerProvider`, `TraceAndSpanID`, `InitProvider(tp)`, `StartSpan(ctx, tracer, span)` — OpenTelemetry distributed tracing |
 | `hmacauth` | `/hmacauth` | `SignRequest`, `VerifySignature`, `NonceStore`, `NewNonceStore`, `IsPrivateOrTailscaleIP`, `Config`, `NewMiddleware` — zero-dependency canonical HMAC-SHA256 request signing, anti-replay nonce store, and private/Tailscale network guard |
-| `fieldcrypto` | `/fieldcrypto` | `Keyring`, `NewKeyring`, `WithLegacyKey`, `WithInfo`, `WithVersionPrefix`, `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, `IsEncrypted` — versioned AES-256-GCM field-level encryption with HKDF-SHA256 subkey separation, constant-time blind indexing, and legacy-key fallback |
+| `fieldcrypto` | `/fieldcrypto` | `Keyring`, `NewKeyring`, `WithLegacyKey`, `WithInfo`, `WithEncInfo`, `WithMACInfo`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, `WithEncoding`, `WithEmptyPassthrough`, `WithVersionPrefix`, `Encrypt`, `Decrypt`, `EncryptWithAAD`, `DecryptWithAAD`, `BlindIndex`, `VerifyBlindIndex`, `IsEncrypted`, `Close`, `ErrKeyringClosed` — versioned AES-256-GCM field-level encryption with HKDF-SHA256 subkey separation, wire-compatibility options, constant-time blind indexing, legacy-key fallback, and fail-closed shutdown key zeroization |
 | `jwks` | `/jwks` | `GetECPublicKey`, `NewResolver` — thread-safe cached ECDSA P-256 JWKS public key resolver with stale fallback |
 
 > [!NOTE]
@@ -382,7 +383,7 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 
 ## 📊 Verified Statement Coverage Status
 
-Coverage across all 55 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
+Coverage across all 56 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
 
 > **Overall Repository Statement Coverage: 100.0%** (Zero data races across `-race`)
 > **Core Middleware Gate (`ginmw`): 100.0%**
@@ -414,7 +415,8 @@ Coverage across all 55 packages in `go-libs` is measured using Go's official sta
 | `httpclient` | Resilient composed HTTP client (RateLimit -> CircuitBreaker -> Retry -> Timeout -> Transport) | **100.0%** |
 | `httpmw` | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite | **100.0%** |
 | `httputil` | Standardized JSON response and error handlers | **100.0%** |
-| `idempotency` | Two-phase HTTP request deduplication | **100.0%** |
+| `idempotency` | Two-phase HTTP request deduplication with tenant scoping & bounded response capture | **100.0%** |
+| `idempotency/pgstore` | Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` | **100.0%** |
 | `impersonation` | Zero-dependency RFC 8693 impersonation safety guard with fail-closed path normalization & read-only default enforcement | **100.0%** |
 | `jwks` | Thread-safe cached ECDSA P-256 JWKS public key resolver | **100.0%** |
 | `logger` | Request-context aware structured logging with `slog`, sampling, and sensitive data redaction | **100.0%** |
@@ -475,9 +477,9 @@ docker compose -f deploy/docker-compose.observability.yml up --build
 
 | Skill | Path | Covered Packages |
 | :--- | :--- | :--- |
-| **`go-libs` (Umbrella)** | [`skills/go-libs/SKILL.md`](skills/go-libs/SKILL.md) | Full 55-package catalog router, architectural invariants, and truth gates |
+| **`go-libs` (Umbrella)** | [`skills/go-libs/SKILL.md`](skills/go-libs/SKILL.md) | Full 56-package catalog router, architectural invariants, and truth gates |
 | **`go-libs-resilience`** | [`skills/go-libs-resilience/SKILL.md`](skills/go-libs-resilience/SKILL.md) | `retry`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics` |
-| **`go-libs-http-gin`** | [`skills/go-libs-http-gin/SKILL.md`](skills/go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `urlguard`, `validation` |
+| **`go-libs-http-gin`** | [`skills/go-libs-http-gin/SKILL.md`](skills/go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `idempotency/pgstore`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `urlguard`, `validation` |
 | **`go-libs-data-security`** | [`skills/go-libs-data-security/SKILL.md`](skills/go-libs-data-security/SKILL.md) | `db`, `sqlite`, `rbac`, `rbaccontext`, `hmacauth`, `jwks`, `cryptoutil`, `fieldcrypto`, `telemetry`, `logger` |
 | **`go-libs-foundation`** | [`skills/go-libs-foundation/SKILL.md`](skills/go-libs-foundation/SKILL.md) | `apperror`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `impersonation`, `markdownutil`, `piimask`, `sliceutil`, `spacedrep`, `maputil`, `stringutil`, `timeutil`, `uuidutil` |
 
@@ -491,7 +493,7 @@ Machine-readable LLM context is also published at **[`llms.txt`](llms.txt)** (an
 
 | Repository | Architectural Role | Live Documentation Portal | API Reference (`pkg.go.dev`) |
 | :--- | :--- | :--- | :--- |
-| **[`github.com/abeta-dev/go-libs`](https://github.com/abeta-dev/go-libs)** (`v0.12.0`) | Foundational zero-business-logic Go primitives: HTTP/Gin & stdlib `httpmw` middleware (including feature gates, RFC 8693 impersonation guard & SLI quantiles), strict CORS/URL/RFC 6266 helpers, SSRF `urlguard`, SSE streaming/relay/`Hub`, ETag, loopback CSRF guard, allowlisted `reverseproxy`, AEAD/HKDF field crypto (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `featureflag`, `impersonation`, `markdownutil`, `geoutil`, `csvimport`, `spacedrep`, resilience, concurrency, PostgreSQL & embedded SQLite WAL, RBAC, and OpenTelemetry | [`abeta-dev.github.io/go-libs`](https://abeta-dev.github.io/go-libs/) | [`pkg.go.dev/github.com/abeta-dev/go-libs`](https://pkg.go.dev/github.com/abeta-dev/go-libs) |
+| **[`github.com/abeta-dev/go-libs`](https://github.com/abeta-dev/go-libs)** (`v0.13.0`) | Foundational zero-business-logic Go primitives: HTTP/Gin & stdlib `httpmw` middleware (including feature gates, RFC 8693 impersonation guard & SLI quantiles), strict CORS/URL/RFC 6266 helpers, SSRF `urlguard`, SSE streaming/relay/`Hub`, ETag, loopback CSRF guard, allowlisted `reverseproxy`, AEAD/HKDF field crypto (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `featureflag`, `impersonation`, `markdownutil`, `geoutil`, `csvimport`, `spacedrep`, resilience, concurrency, PostgreSQL (`db`, `idempotency/pgstore`) & embedded SQLite WAL, RBAC, and OpenTelemetry | [`abeta-dev.github.io/go-libs`](https://abeta-dev.github.io/go-libs/) | [`pkg.go.dev/github.com/abeta-dev/go-libs`](https://pkg.go.dev/github.com/abeta-dev/go-libs) |
 | **[`github.com/abeta-dev/go-fintech-india`](https://github.com/abeta-dev/go-fintech-india)** (`v0.7.1`) | Zero-dependency Indian FinTech & statutory compliance engine (`21` domain files: exact `int64` paise `Money` math, GST `CGST+SGST`/`IGST`, TDS + Section 206AA, EPF/EPS & ESIC payroll calculators + ECR/CSV, Form 24Q TDS, Tally Prime XML vouchers, `GSTIN`, `PAN`, `Aadhaar` Verhoeff D5, offline `IFSC`/`MICR`, `UPI`, PII scanner/redactor, webhooks, Indian `FY`/Advance Tax, MCA Schedule III aging) | [`abeta-dev.github.io/go-fintech-india`](https://abeta-dev.github.io/go-fintech-india/) | [`pkg.go.dev/github.com/abeta-dev/go-fintech-india`](https://pkg.go.dev/github.com/abeta-dev/go-fintech-india) |
 | **[`github.com/abeta-dev/go-app-kit`](https://github.com/abeta-dev/go-app-kit)** (`v0.9.3`) | **9** enterprise application workflow engines (`outbox`, `pdf` with Chromium CDP + wkhtmltopdf, `notifications` with 24h cascade router, `audit`, `export`, atomic local & S3/GCS `storage`, flock & Postgres `scheduler`, `expirywatch`, and DPDP/GDPR `consent` ledger) | [`abeta-dev.github.io/go-app-kit`](https://abeta-dev.github.io/go-app-kit/) | [`pkg.go.dev/github.com/abeta-dev/go-app-kit`](https://pkg.go.dev/github.com/abeta-dev/go-app-kit) |
 | **[`github.com/abeta-dev/cloud-native-observability`](https://github.com/abeta-dev/cloud-native-observability)** (`v0.5.1`) | Production LGTM observability stack (Loki, Grafana, Tempo, Prometheus, OTel), Frontend RUM error telemetry, Transactional Outbox/CDC observability, Terraform IaC, ArgoCD GitOps, and Google SRE SLO alerting | [`abeta-dev.github.io/cloud-native-observability`](https://abeta-dev.github.io/cloud-native-observability/) | [`github.com/abeta-dev/cloud-native-observability`](https://github.com/abeta-dev/cloud-native-observability) |
@@ -530,7 +532,7 @@ Please see [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, [SECU
 
 ### 📦 Repository Provenance & Release Record
 
-`go-libs` is available from the Go module proxy at the latest verified published version, `v0.12.0`. The current `origin/main` checkout is a separate baseline history; see [Release Baseline](docs/RELEASE_BASELINE.md) before selecting a release or publishing a reconciliation. For the complete version-by-version delivery record and historical commit errata, see **[CHANGELOG.md](CHANGELOG.md)**. Full semantic versioning contracts and package stability tiers are detailed in **[docs/VERSIONING.md](docs/VERSIONING.md)**.
+`go-libs` is available from the Go module proxy at the latest verified published version, `v0.13.0`. The current `origin/main` checkout is a separate baseline history; see [Release Baseline](docs/RELEASE_BASELINE.md) before selecting a release or publishing a reconciliation. For the complete version-by-version delivery record and historical commit errata, see **[CHANGELOG.md](CHANGELOG.md)**. Full semantic versioning contracts and package stability tiers are detailed in **[docs/VERSIONING.md](docs/VERSIONING.md)**.
 
 ---
 

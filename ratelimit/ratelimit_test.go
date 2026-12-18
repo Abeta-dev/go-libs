@@ -11,24 +11,6 @@ import (
 	"time"
 )
 
-func TestTrimSpace(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"  hello  ", "hello"},
-		{"\thello\t", "hello"},
-		{"hello", "hello"},
-		{"  ", ""},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := trimSpace(tt.input); got != tt.want {
-			t.Errorf("trimSpace(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
-
 func TestRealIP_XFF(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("X-Forwarded-For", " 203.0.113.195 , 198.51.100.100")
@@ -489,8 +471,8 @@ func TestNewWithLimiter_Middleware(t *testing.T) {
 	if rec2.Code != http.StatusTooManyRequests {
 		t.Fatalf("second request code = %d, want 429", rec2.Code)
 	}
-	if rec2.Header().Get("Retry-After") != "1" {
-		t.Errorf("Retry-After = %q, want 1", rec2.Header().Get("Retry-After"))
+	if rec2.Header().Get("Retry-After") != "60" {
+		t.Errorf("Retry-After = %q, want 60", rec2.Header().Get("Retry-After"))
 	}
 
 	// 3. Custom keyFunc
@@ -635,6 +617,9 @@ func TestTokenBucketLimiter_ZeroValue(t *testing.T) {
 	if !lim.Allow("user-1") {
 		t.Fatal("expected Allow to succeed after reset")
 	}
+	if lim.Limit() != 1 {
+		t.Fatalf("expected zero-value Limit() == 1, got %d", lim.Limit())
+	}
 }
 
 func TestSlidingWindowLimiter_ZeroValue(t *testing.T) {
@@ -652,4 +637,273 @@ func TestSlidingWindowLimiter_ZeroValue(t *testing.T) {
 	if !lim.Allow("user-1") {
 		t.Fatal("expected Allow to succeed after reset")
 	}
+	if lim.Limit() != 1 {
+		t.Fatalf("expected zero-value Limit() == 1, got %d", lim.Limit())
+	}
+}
+
+type stubBasicLimiter struct {
+	allow bool
+	rem   int
+}
+
+func (s *stubBasicLimiter) Allow(string) bool       { return s.allow }
+func (s *stubBasicLimiter) AllowN(string, int) bool { return s.allow }
+func (s *stubBasicLimiter) Remaining(string) int    { return s.rem }
+func (s *stubBasicLimiter) Reset(string)            {}
+
+type zeroRetryResultLimiter struct {
+	stubBasicLimiter
+}
+
+func (z *zeroRetryResultLimiter) AllowRemaining(string) (bool, int, time.Duration) {
+	return false, 0, 0
+}
+
+func TestV013_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
+	t.Run("zero_value_token_bucket_limit", func(t *testing.T) {
+		var tb TokenBucketLimiter
+		if tb.Limit() != 1 {
+			t.Fatalf("expected zero-value TokenBucketLimiter.Limit() == 1, got %d", tb.Limit())
+		}
+		var sw SlidingWindowLimiter
+		if sw.Limit() != 1 {
+			t.Fatalf("expected zero-value SlidingWindowLimiter.Limit() == 1, got %d", sw.Limit())
+		}
+	})
+
+	t.Run("dynamic_retry_after_and_custom_key_and_on_limit_and_hooks", func(t *testing.T) {
+		var allowedKeys []string
+		var limitedKeys []string
+		var limitedRetry time.Duration
+		var customHandlerCalled bool
+
+		mw := New(
+			2,
+			10*time.Second, // refillRate = 5s
+			nil,
+			WithKeyFunc(func(r *http.Request) string {
+				return r.Header.Get("X-Tenant")
+			}),
+			WithMetrics(Metrics{
+				OnAllow: func(_ *http.Request, key string, _ int) {
+					allowedKeys = append(allowedKeys, key)
+				},
+				OnLimit: func(_ *http.Request, key string, retryAfter time.Duration) {
+					limitedKeys = append(limitedKeys, key)
+					limitedRetry = retryAfter
+				},
+			}),
+			WithOnLimitHandler(func(w http.ResponseWriter, _ *http.Request, retryAfter time.Duration) {
+				customHandlerCalled = true
+				w.Header().Set("X-Custom-Retry", retryAfter.String())
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte("custom-429"))
+			}),
+			WithLimitHeaders(true),
+			WithMaxKeys(100),
+		)
+
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/items", nil)
+		req.Header.Set("X-Tenant", "tenant-a")
+
+		for i := 0; i < 2; i++ {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("req %d status = %d, want 200", i+1, rec.Code)
+			}
+			if rec.Header().Get("X-RateLimit-Limit") != "2" {
+				t.Fatalf("X-RateLimit-Limit = %q, want 2", rec.Header().Get("X-RateLimit-Limit"))
+			}
+		}
+
+		rec3 := httptest.NewRecorder()
+		h.ServeHTTP(rec3, req)
+		if rec3.Code != http.StatusTooManyRequests || !customHandlerCalled || rec3.Body.String() != "custom-429" {
+			t.Fatalf("custom limit handler failed: code=%d called=%v body=%q", rec3.Code, customHandlerCalled, rec3.Body.String())
+		}
+		if rec3.Header().Get("Retry-After") != "5" {
+			t.Fatalf("Retry-After = %q, want 5", rec3.Header().Get("Retry-After"))
+		}
+		if rec3.Header().Get("RateLimit-Reset") != "5" {
+			t.Fatalf("RateLimit-Reset = %q, want 5 (delta seconds)", rec3.Header().Get("RateLimit-Reset"))
+		}
+		if rec3.Header().Get("X-RateLimit-Reset") == "" || rec3.Header().Get("X-RateLimit-Reset") == "5" {
+			t.Fatalf("expected X-RateLimit-Reset to carry Unix epoch, got %q", rec3.Header().Get("X-RateLimit-Reset"))
+		}
+		if len(allowedKeys) != 2 || len(limitedKeys) != 1 || limitedRetry <= 0 {
+			t.Fatalf("hooks mismatch: allowed=%v limited=%v retry=%v", allowedKeys, limitedKeys, limitedRetry)
+		}
+	})
+
+	t.Run("disable_limit_headers", func(t *testing.T) {
+		mw := New(1, 5*time.Second, WithLimitHeaders(false))
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "203.0.113.10:1234"
+		rec1 := httptest.NewRecorder()
+		h.ServeHTTP(rec1, req)
+		if rec1.Header().Get("RateLimit-Limit") != "" || rec1.Header().Get("X-RateLimit-Remaining") != "" {
+			t.Fatalf("expected no rate limit headers when disabled: %v", rec1.Header())
+		}
+
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, req)
+		if rec2.Code != http.StatusTooManyRequests || rec2.Header().Get("Retry-After") != "" {
+			t.Fatalf("expected 429 without Retry-After when headers disabled: code=%d hdr=%v", rec2.Code, rec2.Header())
+		}
+	})
+
+	t.Run("basic_limiter_and_zero_retry_fallback", func(t *testing.T) {
+		basic := &stubBasicLimiter{allow: true, rem: 7}
+		mw := NewWithLimiterOptions(basic, WithKeyFunc(DefaultKeyFunc))
+		h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		rec1 := httptest.NewRecorder()
+		h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec1.Code != http.StatusOK || rec1.Header().Get("RateLimit-Remaining") != "7" {
+			t.Fatalf("basic allow failed: code=%d rem=%q", rec1.Code, rec1.Header().Get("RateLimit-Remaining"))
+		}
+
+		basic.allow = false
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec2.Code != http.StatusTooManyRequests || rec2.Header().Get("Retry-After") != "1" {
+			t.Fatalf("basic block failed: code=%d retry=%q", rec2.Code, rec2.Header().Get("Retry-After"))
+		}
+
+		// Sub-second / zero retryAfter clamps to Retry-After: 1
+		mwZero := NewWithLimiterOptions(&zeroRetryResultLimiter{})
+		recZero := httptest.NewRecorder()
+		mwZero(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {})).ServeHTTP(recZero, httptest.NewRequest(http.MethodGet, "/", nil))
+		if recZero.Header().Get("Retry-After") != "1" {
+			t.Fatalf("zero retryAfter must clamp to 1, got %q", recZero.Header().Get("Retry-After"))
+		}
+	})
+
+	t.Run("subsecond_retry_after_ceils_to_1", func(t *testing.T) {
+		if got := retryAfterSeconds(250 * time.Millisecond); got != 1 {
+			t.Fatalf("retryAfterSeconds(250ms) = %d, want 1", got)
+		}
+		if got := retryAfterSeconds(1500 * time.Millisecond); got != 2 {
+			t.Fatalf("retryAfterSeconds(1.5s) = %d, want 2", got)
+		}
+	})
+
+	t.Run("max_keys_lru_eviction_and_readonly_remaining", func(t *testing.T) {
+		tb := NewTokenBucket(1, time.Minute, nil, WithMaxKeys(2), WithMaxKeys(0))
+		if !tb.Allow("k1") || !tb.Allow("k2") {
+			t.Fatal("expected k1 and k2 allowed")
+		}
+		// Remaining on unknown key must return full capacity WITHOUT inserting or evicting
+		if rem := tb.Remaining("unknown-probe"); rem != 1 {
+			t.Fatalf("Remaining(unknown) = %d, want 1", rem)
+		}
+		tb.mu.RLock()
+		_, hasUnknown := tb.buckets["unknown-probe"]
+		tbLenBefore := len(tb.buckets)
+		tb.mu.RUnlock()
+		if hasUnknown || tbLenBefore != 2 {
+			t.Fatalf("Remaining(unknown) must not insert/evict; len=%d hasUnknown=%v", tbLenBefore, hasUnknown)
+		}
+
+		// Hitting exhausted k1 promotes k1 in LRU so idle k2 is evicted when k3 arrives
+		if tb.Allow("k1") {
+			t.Fatal("expected k1 exhausted")
+		}
+		if !tb.Allow("k3") {
+			t.Fatal("expected k3 allowed")
+		}
+		tb.mu.RLock()
+		tbLen := len(tb.buckets)
+		_, hasK1 := tb.buckets["k1"]
+		_, hasK2 := tb.buckets["k2"]
+		tb.mu.RUnlock()
+		if tbLen != 2 || !hasK1 || hasK2 {
+			t.Fatalf("expected LRU maxKeys=2 with k2 evicted and exhausted k1 retained; len=%d hasK1=%v hasK2=%v", tbLen, hasK1, hasK2)
+		}
+		if tb.Allow("k1") {
+			t.Fatal("expected retained hot key k1 to remain rate-limited")
+		}
+
+		sw := NewSlidingWindow(1, time.Minute, nil, WithMaxKeys(2))
+		if !sw.Allow("s1") || !sw.Allow("s2") {
+			t.Fatal("expected s1 and s2 allowed")
+		}
+		// Remaining on unknown key must not insert or evict
+		if rem := sw.Remaining("unknown-sw"); rem != 1 {
+			t.Fatalf("sw Remaining(unknown) = %d, want 1", rem)
+		}
+		sw.mu.RLock()
+		_, hasUnknownSW := sw.windows["unknown-sw"]
+		swLenBefore := len(sw.windows)
+		sw.mu.RUnlock()
+		if hasUnknownSW || swLenBefore != 2 {
+			t.Fatalf("sw Remaining(unknown) must not insert/evict; len=%d hasUnknown=%v", swLenBefore, hasUnknownSW)
+		}
+
+		// Hitting exhausted s1 promotes s1 so idle s2 is evicted on s3
+		if sw.Allow("s1") {
+			t.Fatal("expected s1 exhausted")
+		}
+		if !sw.Allow("s3") {
+			t.Fatal("expected s3 allowed")
+		}
+		sw.mu.RLock()
+		swLen := len(sw.windows)
+		_, hasS1 := sw.windows["s1"]
+		_, hasS2 := sw.windows["s2"]
+		sw.mu.RUnlock()
+		if swLen != 2 || !hasS1 || hasS2 {
+			t.Fatalf("expected sliding window LRU maxKeys=2 with s2 evicted and s1 retained; len=%d hasS1=%v hasS2=%v", swLen, hasS1, hasS2)
+		}
+		if sw.Allow("s1") {
+			t.Fatal("expected retained hot key s1 to remain rate-limited")
+		}
+	})
+
+	t.Run("zero_value_concurrent_race_safety_and_remaining_first", func(t *testing.T) {
+		// Calling Remaining first on uninitialized zero-value structs
+		var tbZero TokenBucketLimiter
+		if rem := tbZero.Remaining("unseen"); rem != 1 {
+			t.Fatalf("zero-value tb.Remaining(unseen) = %d, want 1", rem)
+		}
+		var swZero SlidingWindowLimiter
+		if rem := swZero.Remaining("unseen"); rem != 1 {
+			t.Fatalf("zero-value sw.Remaining(unseen) = %d, want 1", rem)
+		}
+
+		// Concurrent operations on brand-new zero-value limiters under -race
+		var tbRace TokenBucketLimiter
+		var swRace SlidingWindowLimiter
+		var wg sync.WaitGroup
+		for i := range 24 {
+			wg.Add(2)
+			go func(id int) {
+				defer wg.Done()
+				_ = tbRace.Limit()
+				_ = tbRace.Remaining("unknown")
+				_, _, _ = tbRace.AllowRemaining("k")
+				if id%4 == 0 {
+					tbRace.Reset("k")
+				}
+			}(i)
+			go func(id int) {
+				defer wg.Done()
+				_ = swRace.Limit()
+				_ = swRace.Remaining("unknown")
+				_, _, _ = swRace.AllowRemaining("k")
+				if id%4 == 0 {
+					swRace.Reset("k")
+				}
+			}(i)
+		}
+		wg.Wait()
+	})
 }

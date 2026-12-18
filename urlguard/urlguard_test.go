@@ -151,6 +151,9 @@ func TestValidateAndClean(t *testing.T) {
 		if got := urlguard.Clean("http://stream.example.com", urlguard.WithAllowedSchemes("wss"), urlguard.WithAllowHTTP()); got != "http://stream.example.com" {
 			t.Fatalf("expected http allowed alongside custom schemes, got %q", got)
 		}
+		if _, err := urlguard.Validate("http://example.com", urlguard.WithAllowHTTP(), urlguard.WithAllowedSchemes("https")); !errors.Is(err, urlguard.ErrSchemeNotAllowed) {
+			t.Fatalf("expected WithAllowedSchemes(\"https\") after WithAllowHTTP() to reject http://, got %v", err)
+		}
 		if got := urlguard.Clean("https://example.com", urlguard.WithAllowedSchemes("  ")); got != "https://example.com" {
 			t.Fatalf("empty WithAllowedSchemes should keep default https, got %q", got)
 		}
@@ -183,6 +186,8 @@ func TestValidateAndClean(t *testing.T) {
 			{"https://example.com:0/", urlguard.ErrInvalidURL},
 			{"https://example.com:70000/", urlguard.ErrInvalidURL},
 			{"https://example.com:notaport/", urlguard.ErrInvalidURL},
+			{"https://example.com:+443/", urlguard.ErrInvalidURL},
+			{"https://example.com:99999999999999999999999/", urlguard.ErrInvalidURL},
 			{"https://.example.com/", urlguard.ErrInvalidURL},
 			{"https://a..b.com/", urlguard.ErrInvalidURL},
 			{"https://./", urlguard.ErrInvalidURL},
@@ -210,6 +215,9 @@ func TestValidateAndClean(t *testing.T) {
 			{"https://printer.local/", urlguard.ErrHostNotAllowed},
 			{"https://metadata.google.internal/", urlguard.ErrHostNotAllowed},
 			{"https://1.0.0.127.in-addr.arpa/", urlguard.ErrHostNotAllowed},
+			{"https://redis:6379/", urlguard.ErrHostNotAllowed},
+			{"https://postgres:5432/", urlguard.ErrHostNotAllowed},
+			{"https://intranet./", urlguard.ErrHostNotAllowed},
 		}
 		for _, tc := range cases {
 			_, err := urlguard.Validate(tc.raw)
@@ -219,6 +227,18 @@ func TestValidateAndClean(t *testing.T) {
 			if cleaned := urlguard.Clean(tc.raw); cleaned != "" {
 				t.Errorf("Clean(%q) = %q, want empty", tc.raw, cleaned)
 			}
+		}
+
+		// Opt-in WithAllowSingleLabelHost(true) permits non-reserved single-label hosts
+		// while keeping reserved hostnames ("localhost", "metadata") blocked.
+		if got := urlguard.Clean("https://redis:6379/cache", urlguard.WithAllowSingleLabelHost(true)); got != "https://redis:6379/cache" {
+			t.Fatalf("expected single-label host allowed with opt-in, got %q", got)
+		}
+		if _, err := urlguard.Validate("https://localhost/", urlguard.WithAllowSingleLabelHost(true)); !errors.Is(err, urlguard.ErrHostNotAllowed) {
+			t.Fatalf("expected localhost still blocked even with WithAllowSingleLabelHost(true), got %v", err)
+		}
+		if _, err := urlguard.Validate("https://metadata/", urlguard.WithAllowSingleLabelHost(true)); !errors.Is(err, urlguard.ErrHostNotAllowed) {
+			t.Fatalf("expected metadata still blocked even with WithAllowSingleLabelHost(true), got %v", err)
 		}
 	})
 }
@@ -330,49 +350,378 @@ func TestSafeDialContext(t *testing.T) {
 func TestSafeCheckRedirect(t *testing.T) {
 	t.Parallel()
 
-	check := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(0), urlguard.WithMaxRedirects(2))
-
 	makeReq := func(raw string) *http.Request {
 		u, err := url.Parse(raw)
 		if err != nil {
 			t.Fatalf("url.Parse(%q): %v", raw, err)
 		}
-		return &http.Request{URL: u}
+		return &http.Request{URL: u, Header: make(http.Header)}
 	}
 
-	// Safe HTTPS redirect within hop budget succeeds.
-	if err := check(makeReq("https://cdn.example.com/file"), []*http.Request{makeReq("https://example.com/")}); err != nil {
-		t.Fatalf("expected safe redirect to succeed, got %v", err)
-	}
+	t.Run("exact_max_redirects_0_1_3_and_negative_ignored", func(t *testing.T) {
+		// maxRedirects = 0 rejects the very first redirect (len(via) == 1)
+		check0 := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(0), urlguard.WithMaxRedirects(-5))
+		if err := check0(makeReq("https://b.example.com"), []*http.Request{makeReq("https://a.example.com")}); !errors.Is(err, urlguard.ErrTooManyRedirects) {
+			t.Fatalf("maxRedirects=0: expected ErrTooManyRedirects on 1st redirect, got %v", err)
+		}
 
-	// Exceeding max redirect hops fails closed.
-	viaTwo := []*http.Request{makeReq("https://a.example.com"), makeReq("https://b.example.com")}
-	if err := check(makeReq("https://c.example.com"), viaTwo); !errors.Is(err, urlguard.ErrTooManyRedirects) {
-		t.Fatalf("expected ErrTooManyRedirects, got %v", err)
-	}
+		// maxRedirects = 1 allows 1st redirect (len(via)==1), rejects 2nd (len(via)==2)
+		check1 := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(1))
+		if err := check1(makeReq("https://b.example.com"), []*http.Request{makeReq("https://a.example.com")}); err != nil {
+			t.Fatalf("maxRedirects=1: expected 1st redirect allowed, got %v", err)
+		}
+		if err := check1(makeReq("https://c.example.com"), []*http.Request{makeReq("https://a.example.com"), makeReq("https://b.example.com")}); !errors.Is(err, urlguard.ErrTooManyRedirects) {
+			t.Fatalf("maxRedirects=1: expected ErrTooManyRedirects on 2nd redirect, got %v", err)
+		}
 
-	// Nil request or nil URL fails closed.
-	if err := check(nil, nil); !errors.Is(err, urlguard.ErrInvalidURL) {
-		t.Fatalf("expected ErrInvalidURL for nil req, got %v", err)
-	}
-	if err := check(&http.Request{}, nil); !errors.Is(err, urlguard.ErrInvalidURL) {
-		t.Fatalf("expected ErrInvalidURL for nil URL, got %v", err)
-	}
+		// maxRedirects = 3 allows 1, 2, 3 redirects, rejects 4th (len(via)==4)
+		check3 := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(3))
+		via3 := []*http.Request{makeReq("https://a.example.com"), makeReq("https://b.example.com"), makeReq("https://c.example.com")}
+		if err := check3(makeReq("https://d.example.com"), via3); err != nil {
+			t.Fatalf("maxRedirects=3: expected 3rd redirect allowed, got %v", err)
+		}
+		via4 := []*http.Request{makeReq("https://a.example.com"), makeReq("https://b.example.com"), makeReq("https://c.example.com"), makeReq("https://d.example.com")}
+		if err := check3(makeReq("https://e.example.com"), via4); !errors.Is(err, urlguard.ErrTooManyRedirects) {
+			t.Fatalf("maxRedirects=3: expected ErrTooManyRedirects on 4th redirect, got %v", err)
+		}
+	})
 
-	// HTTPS -> HTTP protocol downgrade, metadata target, and userinfo injection are blocked.
-	if err := check(makeReq("http://example.com/downgrade"), nil); !errors.Is(err, urlguard.ErrSchemeNotAllowed) {
-		t.Fatalf("expected ErrSchemeNotAllowed on HTTP downgrade, got %v", err)
-	}
-	if err := check(makeReq("https://169.254.169.254/latest/meta-data/"), nil); !errors.Is(err, urlguard.ErrBlockedIP) {
-		t.Fatalf("expected ErrBlockedIP on metadata redirect, got %v", err)
-	}
-	if err := check(makeReq("https://user:pass@example.com/"), nil); !errors.Is(err, urlguard.ErrUserInfoNotAllowed) {
-		t.Fatalf("expected ErrUserInfoNotAllowed on userinfo redirect, got %v", err)
-	}
+	t.Run("strip_sensitive_headers_cross_origin", func(t *testing.T) {
+		check := urlguard.SafeCheckRedirect(urlguard.WithAllowHTTP())
 
-	// Respects WithAllowHTTP when explicitly enabled.
-	checkHTTP := urlguard.SafeCheckRedirect(urlguard.WithAllowHTTP())
-	if err := checkHTTP(makeReq("http://example.com/ok"), nil); err != nil {
-		t.Fatalf("expected HTTP redirect with WithAllowHTTP to succeed, got %v", err)
-	}
+		// Same-origin (including implicit :443 vs explicit :443) preserves auth headers
+		sameReq := makeReq("https://example.com:443/next")
+		sameReq.Header.Set("Authorization", "Bearer secret")
+		sameReq.Header.Set("Cookie", "sid=abc")
+		sameReq.Header.Set("Proxy-Authorization", "Basic p")
+		if err := check(sameReq, []*http.Request{makeReq("https://example.com/start")}); err != nil {
+			t.Fatalf("same-origin redirect failed: %v", err)
+		}
+		if sameReq.Header.Get("Authorization") != "Bearer secret" || sameReq.Header.Get("Cookie") != "sid=abc" || sameReq.Header.Get("Proxy-Authorization") != "Basic p" {
+			t.Fatalf("same-origin redirect must preserve sensitive headers: %v", sameReq.Header)
+		}
+
+		// Cross-host redirect strips Authorization, Cookie, Proxy-Authorization
+		crossHost := makeReq("https://cdn.example.com/file")
+		crossHost.Header.Set("Authorization", "Bearer secret")
+		crossHost.Header.Set("Cookie", "sid=abc")
+		crossHost.Header.Set("Proxy-Authorization", "Basic p")
+		crossHost.Header.Set("X-Trace", "keep-me")
+		if err := check(crossHost, []*http.Request{makeReq("https://example.com/start")}); err != nil {
+			t.Fatalf("cross-host redirect failed: %v", err)
+		}
+		if crossHost.Header.Get("Authorization") != "" || crossHost.Header.Get("Cookie") != "" || crossHost.Header.Get("Proxy-Authorization") != "" {
+			t.Fatalf("cross-host redirect leaked sensitive headers: %v", crossHost.Header)
+		}
+		if crossHost.Header.Get("X-Trace") != "keep-me" {
+			t.Fatalf("cross-host redirect stripped non-sensitive header")
+		}
+
+		// Cross-scheme (http -> https) and cross-port (443 -> 8443) strip sensitive headers
+		crossScheme := makeReq("https://example.com/secure")
+		crossScheme.Header.Set("Authorization", "Bearer secret")
+		if err := check(crossScheme, []*http.Request{makeReq("http://example.com/start")}); err != nil {
+			t.Fatalf("cross-scheme redirect failed: %v", err)
+		}
+		if crossScheme.Header.Get("Authorization") != "" {
+			t.Fatal("cross-scheme redirect must strip Authorization")
+		}
+
+		crossPort := makeReq("https://example.com:8443/alt")
+		crossPort.Header.Set("Authorization", "Bearer secret")
+		if err := check(crossPort, []*http.Request{makeReq("https://example.com/start")}); err != nil {
+			t.Fatalf("cross-port redirect failed: %v", err)
+		}
+		if crossPort.Header.Get("Authorization") != "" {
+			t.Fatal("cross-port redirect must strip Authorization")
+		}
+
+		// Same-origin HTTP implicit :80 and custom scheme default port
+		httpSame := makeReq("http://example.com:80/b")
+		httpSame.Header.Set("Authorization", "Bearer keep")
+		if err := check(httpSame, []*http.Request{makeReq("http://example.com/a")}); err != nil {
+			t.Fatalf("http same-origin redirect failed: %v", err)
+		}
+		if httpSame.Header.Get("Authorization") != "Bearer keep" {
+			t.Fatal("http implicit :80 same-origin should preserve Authorization")
+		}
+
+		wssCheck := urlguard.SafeCheckRedirect(urlguard.WithAllowedSchemes("wss"))
+		wssSame := makeReq("wss://stream.example.com/b")
+		wssSame.Header.Set("Authorization", "Bearer keep-wss")
+		if err := wssCheck(wssSame, []*http.Request{makeReq("wss://stream.example.com/a")}); err != nil {
+			t.Fatalf("wss same-origin redirect failed: %v", err)
+		}
+		if wssSame.Header.Get("Authorization") != "Bearer keep-wss" {
+			t.Fatal("wss same-origin should preserve Authorization")
+		}
+
+		// Opt-out WithStripSensitiveHeadersOnRedirect(false) keeps headers cross-origin
+		checkNoStrip := urlguard.SafeCheckRedirect(urlguard.WithStripSensitiveHeadersOnRedirect(false))
+		keepCross := makeReq("https://other.example.com/next")
+		keepCross.Header.Set("Authorization", "Bearer keep")
+		if err := checkNoStrip(keepCross, []*http.Request{makeReq("https://example.com/start")}); err != nil {
+			t.Fatalf("no-strip redirect failed: %v", err)
+		}
+		if keepCross.Header.Get("Authorization") != "Bearer keep" {
+			t.Fatal("WithStripSensitiveHeadersOnRedirect(false) should preserve headers")
+		}
+	})
+
+	t.Run("two_hop_subdomain_redirect_does_not_leak_credentials_on_hop2", func(t *testing.T) {
+		// Empirical live http.Client PoC: Go's net/http copies Authorization/Cookie
+		// from via[0] onto subdomain redirects on EVERY hop. Comparing only via[len(via)-1]
+		// strips hop 1 (example.com -> sub.example.com) but leaks credentials on hop 2
+		// (sub.example.com/1 -> sub.example.com/2).
+		type capturedHop struct {
+			url       string
+			auth      string
+			cookie    string
+			proxyAuth string
+			trace     string
+		}
+		var hops []capturedHop
+		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			hops = append(hops, capturedHop{
+				url:       req.URL.String(),
+				auth:      req.Header.Get("Authorization"),
+				cookie:    req.Header.Get("Cookie"),
+				proxyAuth: req.Header.Get("Proxy-Authorization"),
+				trace:     req.Header.Get("X-Trace"),
+			})
+			switch req.URL.String() {
+			case "https://example.com/start":
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": {"https://sub.example.com/hop1"}},
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			case "https://sub.example.com/hop1":
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": {"https://sub.example.com/hop2"}},
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			}
+		})
+
+		client := &http.Client{
+			Transport:     transport,
+			CheckRedirect: urlguard.SafeCheckRedirect(),
+		}
+		initReq, err := http.NewRequest(http.MethodGet, "https://example.com/start", http.NoBody)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		initReq.Header.Set("Authorization", "Bearer top-secret")
+		initReq.Header.Set("Cookie", "sid=super-secret")
+		initReq.Header.Set("Proxy-Authorization", "Basic cHJveHk=")
+		initReq.Header.Set("X-Trace", "keep-trace")
+
+		resp, err := client.Do(initReq)
+		if err != nil {
+			t.Fatalf("client.Do failed: %v", err)
+		}
+		_ = resp.Body.Close()
+
+		if len(hops) != 3 {
+			t.Fatalf("expected 3 requests (start + 2 hops), got %d", len(hops))
+		}
+		if hops[0].auth != "Bearer top-secret" || hops[0].cookie != "sid=super-secret" {
+			t.Fatalf("initial request lost credentials: %+v", hops[0])
+		}
+		for i := 1; i <= 2; i++ {
+			if hops[i].auth != "" || hops[i].cookie != "" || hops[i].proxyAuth != "" {
+				t.Fatalf("hop %d (%s) leaked credentials: %+v", i, hops[i].url, hops[i])
+			}
+			if hops[i].trace != "keep-trace" {
+				t.Fatalf("hop %d stripped non-sensitive X-Trace header", i)
+			}
+		}
+
+		// Nil hop entry in via fails closed and strips credentials
+		check := urlguard.SafeCheckRedirect()
+		nilHopReq := makeReq("https://example.com/next")
+		nilHopReq.Header.Set("Authorization", "Bearer secret")
+		if err := check(nilHopReq, []*http.Request{nil}); err != nil {
+			t.Fatalf("check with nil via entry failed: %v", err)
+		}
+		if nilHopReq.Header.Get("Authorization") != "" {
+			t.Fatal("nil via entry must fail closed and strip Authorization")
+		}
+	})
+
+	t.Run("validation_failures", func(t *testing.T) {
+		check := urlguard.SafeCheckRedirect(urlguard.WithMaxRedirects(2))
+
+		if err := check(nil, nil); !errors.Is(err, urlguard.ErrInvalidURL) {
+			t.Fatalf("expected ErrInvalidURL for nil req, got %v", err)
+		}
+		if err := check(&http.Request{}, nil); !errors.Is(err, urlguard.ErrInvalidURL) {
+			t.Fatalf("expected ErrInvalidURL for nil URL, got %v", err)
+		}
+		if err := check(makeReq("http://example.com/downgrade"), nil); !errors.Is(err, urlguard.ErrSchemeNotAllowed) {
+			t.Fatalf("expected ErrSchemeNotAllowed on HTTP downgrade, got %v", err)
+		}
+		if err := check(makeReq("https://169.254.169.254/latest/meta-data/"), nil); !errors.Is(err, urlguard.ErrBlockedIP) {
+			t.Fatalf("expected ErrBlockedIP on metadata redirect, got %v", err)
+		}
+		if err := check(makeReq("https://user:pass@example.com/"), nil); !errors.Is(err, urlguard.ErrUserInfoNotAllowed) {
+			t.Fatalf("expected ErrUserInfoNotAllowed on userinfo redirect, got %v", err)
+		}
+		if err := check(makeReq("https://redis:6379/"), nil); !errors.Is(err, urlguard.ErrHostNotAllowed) {
+			t.Fatalf("expected ErrHostNotAllowed on single-label redirect, got %v", err)
+		}
+	})
+}
+
+func TestSafeDialFuncAndResolveAndValidateIPs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("SafeDialFunc_custom_dial_and_nil_default", func(t *testing.T) {
+		var dialedAddr string
+		dial := urlguard.SafeDialFunc(
+			func(_ context.Context, _, addr string) (net.Conn, error) {
+				dialedAddr = addr
+				c1, c2 := net.Pipe()
+				_ = c2.Close()
+				return c1, nil
+			},
+			urlguard.WithResolver(stubResolver{ips: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}),
+		)
+
+		conn, err := dial(ctx, "tcp", "example.com:443")
+		if err != nil {
+			t.Fatalf("SafeDialFunc failed: %v", err)
+		}
+		_ = conn.Close()
+		if dialedAddr != "93.184.216.34:443" {
+			t.Fatalf("dialedAddr = %q, want 93.184.216.34:443", dialedAddr)
+		}
+
+		// Nil dialFn uses default net.Dialer and still rejects blocked targets
+		nilDial := urlguard.SafeDialFunc(nil)
+		if _, err := nilDial(ctx, "tcp", "redis:6379"); !errors.Is(err, urlguard.ErrHostNotAllowed) {
+			t.Fatalf("expected ErrHostNotAllowed for redis:6379, got %v", err)
+		}
+		// Control characters, whitespace, backslashes, and signed ports must be rejected by SafeDialFunc
+		for _, badAddr := range []string{
+			"example.com\r\n:443",
+			"example.com\x00:443",
+			`example.com\evil:443`,
+			"example.com :443",
+			"evil\u00a0.com:443",
+			"example.com:+443",
+			"example.com:-80",
+		} {
+			if _, err := nilDial(ctx, "tcp", badAddr); !errors.Is(err, urlguard.ErrInvalidURL) {
+				t.Fatalf("SafeDialFunc(%q) = %v, want ErrInvalidURL", badAddr, err)
+			}
+		}
+	})
+
+	t.Run("SafeDialFunc_context_cancellation_fails_fast", func(t *testing.T) {
+		multiIPs := []netip.Addr{
+			netip.MustParseAddr("93.184.216.34"),
+			netip.MustParseAddr("1.1.1.1"),
+		}
+
+		// 1. Already-canceled context fails fast before dialing any IP
+		canceledCtx, cancelNow := context.WithCancel(context.Background())
+		cancelNow()
+		dialCalls := 0
+		dialPreCanceled := urlguard.SafeDialFunc(
+			func(_ context.Context, _, _ string) (net.Conn, error) {
+				dialCalls++
+				return nil, errors.New("should not dial")
+			},
+			urlguard.WithResolver(stubResolver{ips: multiIPs}),
+		)
+		if _, err := dialPreCanceled(canceledCtx, "tcp", "example.com:443"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if dialCalls != 0 {
+			t.Fatalf("expected 0 dial calls on pre-canceled context, got %d", dialCalls)
+		}
+
+		// 2. Context canceled during first IP dial breaks immediately without dialing second IP
+		liveCtx, cancelDuring := context.WithCancel(context.Background())
+		midDialCalls := 0
+		dialMidCanceled := urlguard.SafeDialFunc(
+			func(_ context.Context, _, _ string) (net.Conn, error) {
+				midDialCalls++
+				cancelDuring()
+				return nil, errors.New("dial canceled")
+			},
+			urlguard.WithResolver(stubResolver{ips: multiIPs}),
+		)
+		if _, err := dialMidCanceled(liveCtx, "tcp", "example.com:443"); err == nil {
+			t.Fatal("expected dial error when canceled mid-dial")
+		}
+		if midDialCalls != 1 {
+			t.Fatalf("expected 1 dial call before breaking on canceled context, got %d", midDialCalls)
+		}
+	})
+
+	t.Run("ResolveAndValidateIPs", func(t *testing.T) {
+		// Control characters, whitespace, and backslashes rejected
+		for _, badHost := range []string{"example.com\r\n", "example.com\x00", `example.com\evil`, "example.com ", "evil\u00a0.com"} {
+			if _, err := urlguard.ResolveAndValidateIPs(ctx, badHost); !errors.Is(err, urlguard.ErrInvalidURL) {
+				t.Fatalf("ResolveAndValidateIPs(%q) = %v, want ErrInvalidURL", badHost, err)
+			}
+		}
+		// IP literal path
+		ips, err := urlguard.ResolveAndValidateIPs(ctx, "93.184.216.34")
+		if err != nil || len(ips) != 1 || ips[0].String() != "93.184.216.34" {
+			t.Fatalf("ResolveAndValidateIPs literal = (%v, %v)", ips, err)
+		}
+
+		// Blocked IP literal
+		if _, err := urlguard.ResolveAndValidateIPs(ctx, "127.0.0.1"); !errors.Is(err, urlguard.ErrBlockedIP) {
+			t.Fatalf("expected ErrBlockedIP for 127.0.0.1, got %v", err)
+		}
+
+		// Blocked single-label host
+		if _, err := urlguard.ResolveAndValidateIPs(ctx, "redis"); !errors.Is(err, urlguard.ErrHostNotAllowed) {
+			t.Fatalf("expected ErrHostNotAllowed for redis, got %v", err)
+		}
+
+		// DNS resolution success
+		resolved, err := urlguard.ResolveAndValidateIPs(
+			ctx,
+			"example.com",
+			urlguard.WithResolver(stubResolver{ips: []netip.Addr{
+				netip.MustParseAddr("93.184.216.34"),
+				netip.MustParseAddr("2606:4700:4700::1111"),
+			}}),
+		)
+		if err != nil || len(resolved) != 2 || resolved[0].String() != "93.184.216.34" {
+			t.Fatalf("ResolveAndValidateIPs DNS = (%v, %v)", resolved, err)
+		}
+
+		// DNS resolution error / blocked IP
+		if _, err := urlguard.ResolveAndValidateIPs(
+			ctx,
+			"rebind.example.com",
+			urlguard.WithResolver(stubResolver{ips: []netip.Addr{netip.MustParseAddr("169.254.169.254")}}),
+		); !errors.Is(err, urlguard.ErrBlockedIP) {
+			t.Fatalf("expected ErrBlockedIP on rebind resolution, got %v", err)
+		}
+	})
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

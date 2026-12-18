@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -132,6 +133,98 @@ func TestRecoveryREDMetricsAndEndpoint(t *testing.T) {
 	hUnmatched.ServeHTTP(recUnmatched, httptest.NewRequest(http.MethodGet, "/raw-panic", nil))
 	if recUnmatched.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on unmatched panic, got %d", recUnmatched.Code)
+	}
+
+	// Custom RecoveryErrorWriter
+	hCustomErr := httpmw.Recovery(
+		httpmw.WithRecoveryLogger(recLog),
+		httpmw.WithRecoveryErrorWriter(nil),
+		httpmw.WithRecoveryErrorWriter(func(w http.ResponseWriter, _ *http.Request, _ any) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"title":"custom"}`))
+		}),
+	)(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		panic("custom-boom")
+	}))
+	recCustom := httptest.NewRecorder()
+	hCustomErr.ServeHTTP(recCustom, httptest.NewRequest(http.MethodGet, "/custom-panic", nil))
+	if recCustom.Code != http.StatusInternalServerError || recCustom.Body.String() != `{"title":"custom"}` {
+		t.Fatalf("custom recovery error writer failed: code=%d body=%q", recCustom.Code, recCustom.Body.String())
+	}
+
+	// Mid-stream panic after headers committed must not write duplicate 500
+	hMidStream := httpmw.Recovery(httpmw.WithRecoveryLogger(recLog))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("started"))
+		panic("mid-stream-boom")
+	}))
+	recMid := httptest.NewRecorder()
+	hMidStream.ServeHTTP(recMid, httptest.NewRequest(http.MethodGet, "/mid-stream", nil))
+	if recMid.Code != http.StatusOK || recMid.Body.String() != "started" {
+		t.Fatalf("mid-stream panic corrupted response: code=%d body=%q", recMid.Code, recMid.Body.String())
+	}
+
+	// Panic after Flush() (without explicit WriteHeader/Write) must not write duplicate 500
+	flushErrWriterCalled := false
+	hFlushPanic := httpmw.Recovery(
+		httpmw.WithRecoveryLogger(recLog),
+		httpmw.WithRecoveryErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+			flushErrWriterCalled = true
+		}),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		rc := http.NewResponseController(w)
+		if err := rc.Flush(); err != nil {
+			t.Fatalf("Flush failed: %v", err)
+		}
+		panic("after-flush-boom")
+	}))
+	recFlush := httptest.NewRecorder()
+	hFlushPanic.ServeHTTP(recFlush, httptest.NewRequest(http.MethodGet, "/flush-panic", nil))
+	if flushErrWriterCalled || recFlush.Code != http.StatusOK || recFlush.Body.Len() != 0 {
+		t.Fatalf("panic after Flush wrote unexpected response: errWriter=%v code=%d body=%q", flushErrWriterCalled, recFlush.Code, recFlush.Body.String())
+	}
+
+	// http.ErrAbortHandler must be re-panicked untouched
+	func() {
+		defer func() {
+			err, ok := recover().(error)
+			if !ok || !errors.Is(err, http.ErrAbortHandler) {
+				t.Fatalf("expected http.ErrAbortHandler re-panic, got %v", err)
+			}
+		}()
+		httpmw.Recovery(httpmw.WithRecoveryLogger(recLog))(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+			panic(http.ErrAbortHandler)
+		})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/abort", nil))
+	}()
+
+	// Panicking RecoveryErrorWriter is contained cleanly after logging
+	hPanicWriter := httpmw.Recovery(
+		httpmw.WithRecoveryLogger(recLog),
+		httpmw.WithRecoveryErrorWriter(func(_ http.ResponseWriter, _ *http.Request, _ any) {
+			panic("error-writer-boom")
+		}),
+	)(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		panic("handler-boom")
+	}))
+	hPanicWriter.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic-writer", nil))
+
+	// 1xx interim status (103 Early Hints) does not lock headerWritten before final status or panic
+	spy103 := &multiCodeRecorder{header: make(http.Header)}
+	httpmw.Recovery(httpmw.WithRecoveryLogger(recLog))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusCreated)
+	})).ServeHTTP(spy103, httptest.NewRequest(http.MethodGet, "/early-hints", nil))
+	if len(spy103.codes) != 2 || spy103.codes[0] != http.StatusEarlyHints || spy103.codes[1] != http.StatusCreated {
+		t.Fatalf("expected [103, 201], got %v", spy103.codes)
+	}
+	spy103Panic := &multiCodeRecorder{header: make(http.Header)}
+	httpmw.Recovery(httpmw.WithRecoveryLogger(recLog))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		panic("panic-after-103")
+	})).ServeHTTP(spy103Panic, httptest.NewRequest(http.MethodGet, "/early-hints-panic", nil))
+	if len(spy103Panic.codes) != 2 || spy103Panic.codes[0] != http.StatusEarlyHints || spy103Panic.codes[1] != http.StatusInternalServerError {
+		t.Fatalf("expected [103, 500], got %v", spy103Panic.codes)
 	}
 
 	// 4xx and 2xx metrics
@@ -266,3 +359,12 @@ func TestPermissionsTenantSSEAndStaticHelpers(t *testing.T) {
 		t.Fatalf("PrecompressedFS failed: %d", recFS.Code)
 	}
 }
+
+type multiCodeRecorder struct {
+	header http.Header
+	codes  []int
+}
+
+func (m *multiCodeRecorder) Header() http.Header         { return m.header }
+func (m *multiCodeRecorder) WriteHeader(statusCode int)  { m.codes = append(m.codes, statusCode) }
+func (m *multiCodeRecorder) Write(b []byte) (int, error) { return len(b), nil }

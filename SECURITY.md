@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-`go-libs` provides security updates for the current release series (currently v0.12.0):
+`go-libs` provides security updates for the current release series (currently v0.13.0):
 
 | Version Series | Status             | Security Updates |
 | -------------- | ------------------ | ---------------- |
-| 0.12.x         | **Active / Current** | :white_check_mark: Yes |
-| 0.11.x         | Maintenance        | :white_check_mark: Yes |
-| < 0.11.0       | End-of-Life        | :x: No           |
+| 0.13.x         | **Active / Current** | :white_check_mark: Yes |
+| 0.12.x         | Maintenance        | :white_check_mark: Yes |
+| < 0.12.0       | End-of-Life        | :x: No           |
 
 ---
 

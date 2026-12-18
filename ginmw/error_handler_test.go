@@ -85,7 +85,8 @@ func TestErrorHandler_GenericErrorWithoutLogger(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "INTERNAL_ERROR")
-	assert.Contains(t, w.Body.String(), "unexpected database drop")
+	assert.Contains(t, w.Body.String(), "internal server error")
+	assert.NotContains(t, w.Body.String(), "unexpected database drop")
 
 	assert.Equal(t, codes.Error, span.status)
 	assert.Equal(t, "unexpected database drop", span.statusDesc)

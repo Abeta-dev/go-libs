@@ -5,6 +5,7 @@ package httpmw
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -38,11 +39,16 @@ type statusResponseWriter struct {
 }
 
 func (w *statusResponseWriter) WriteHeader(code int) {
-	if !w.headerWritten {
-		w.statusCode = code
-		w.headerWritten = true
-		w.ResponseWriter.WriteHeader(code)
+	if w.headerWritten {
+		return
 	}
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	w.statusCode = code
+	w.headerWritten = true
+	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *statusResponseWriter) Write(p []byte) (int, error) {
@@ -56,6 +62,7 @@ func (w *statusResponseWriter) Write(p []byte) (int, error) {
 
 func (w *statusResponseWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.headerWritten = true
 		f.Flush()
 	}
 }
@@ -66,8 +73,13 @@ func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
 
 // ── Recovery (pure stdlib, zero OTel) ─────────────────────────────────────────
 
+// RecoveryErrorWriter writes a custom HTTP error response after a panic is
+// recovered and before any response headers have been committed.
+type RecoveryErrorWriter func(w http.ResponseWriter, r *http.Request, recovered any)
+
 type recoveryConfig struct {
-	logger *slog.Logger
+	logger      *slog.Logger
+	errorWriter RecoveryErrorWriter
 }
 
 // RecoveryOption configures the stdlib Recovery middleware.
@@ -82,9 +94,21 @@ func WithRecoveryLogger(l *slog.Logger) RecoveryOption {
 	}
 }
 
+// WithRecoveryErrorWriter overrides the default HTTP 500 JSON error envelope
+// when a panic is recovered before any response headers have been written.
+func WithRecoveryErrorWriter(fn func(w http.ResponseWriter, r *http.Request, recovered any)) RecoveryOption {
+	return func(c *recoveryConfig) {
+		if fn != nil {
+			c.errorWriter = fn
+		}
+	}
+}
+
 // Recovery traps panics in downstream net/http handlers, logs structured stack
-// traces via slog, and returns a safe HTTP 500 JSON response without pulling
-// OpenTelemetry or Gin dependencies.
+// traces via slog, and returns a safe HTTP 500 JSON response (or invokes
+// WithRecoveryErrorWriter) if headers have not already been committed, without
+// pulling OpenTelemetry or Gin dependencies. Per the net/http.Server contract,
+// http.ErrAbortHandler is re-panicked immediately.
 func Recovery(opts ...RecoveryOption) Middleware {
 	cfg := recoveryConfig{
 		logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
@@ -97,8 +121,12 @@ func Recovery(opts ...RecoveryOption) Middleware {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sw := &statusResponseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 			defer func() {
 				if rec := recover(); rec != nil {
+					if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+						panic(rec)
+					}
 					route := r.Pattern
 					if route == "" {
 						route = r.URL.Path
@@ -110,13 +138,27 @@ func Recovery(opts ...RecoveryOption) Middleware {
 						slog.String("path", r.URL.Path),
 						slog.String("stack", string(debug.Stack())),
 					)
+					if sw.headerWritten {
+						return
+					}
+					if cfg.errorWriter != nil {
+						invokeRecoveryErrorWriter(cfg.errorWriter, w, r, rec)
+						return
+					}
 					writeJSONStatus(w, http.StatusInternalServerError,
 						`{"error":"Internal Server Error","code":"INTERNAL_ERROR"}`)
 				}
 			}()
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(sw, r)
 		})
 	}
+}
+
+func invokeRecoveryErrorWriter(writer RecoveryErrorWriter, w http.ResponseWriter, r *http.Request, rec any) {
+	defer func() {
+		_ = recover()
+	}()
+	writer(w, r, rec)
 }
 
 // ── Logger ────────────────────────────────────────────────────────────────────

@@ -57,7 +57,8 @@
 /httputil/          @umesh0492
 /loopbackguard/     @umesh0492
 /pagination/        @umesh0492
-/idempotency/       @umesh0492
+/idempotency/         @umesh0492
+/idempotency/pgstore/ @umesh0492
 /health/            @umesh0492
 /requestid/         @umesh0492
 /recovery/          @umesh0492

@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.12.0` / `v0.12.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.13.0` / `v0.13.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -28,7 +28,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
-### Complete Inventory (55 Packages: 28 Stable, 27 Early, 0 Deprecated)
+### Complete Inventory (56 Packages: 28 Stable, 28 Early, 0 Deprecated)
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
@@ -49,7 +49,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `pagination` | **Stable** | 100.0% | Offset-based request query parser and generic slice pagination. API frozen. |
 | `rbac` | **Stable** | 100.0% | Role-based access control engine with wildcard matching. Low risk. |
 | `rbaccontext` | **Stable** | 100.0% | Context permission attachment and evaluation helpers. Low risk. |
-| `recovery` | **Stable** | 100.0% | Panic recovery middleware with structured logging, custom `WithPanicHook`, and `WithDisableDefaultLog`. Low risk. |
+| `recovery` | **Stable** | 100.0% | Panic recovery middleware (`http.ErrAbortHandler`-compliant, `headerWritten` guarded) with structured logging, `WithPanicHook`, `WithErrorWriter`, and `WithDisableDefaultLog`. Low risk. |
 | `requestid` | **Stable** | 100.0% | W3C correlation ID middleware and context propagator. API frozen. |
 | `retry` | **Stable** | 100.0% | Context-aware exponential backoff with full jitter. Low risk. |
 | `securityheaders` | **Stable** | 100.0% | OWASP recommended defensive HTTP security headers with `WithDisableHSTS`, `WithCacheControl`, and per-request `WithCSPResolver`. Low risk. |
@@ -64,9 +64,10 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `clock` | **Early** | 100.0% | Mockable time abstraction with RealClock and advanceable FakeClock. API undergoing stabilization. |
 | `db` | **Early** | 100.0% | pgx connection pool wrapper and transaction runner. Hardened against connection leaks. |
 | `httpclient` | **Early** | 100.0% | Resilient composed HTTP client (`DefaultTransport`, `NewInstrumented`, rate limiting, circuit breaking, retries). API undergoing stabilization. |
-| `idempotency` | **Early** | 100.0% | In-memory and PostgreSQL idempotency stores with bounded TTL response retention. |
+| `idempotency` | **Early** | 100.0% | In-memory idempotency store and tenant-scoped, bounded-buffer middleware (`WithKeyScope`, `WithMaxResponseBytes`); root `PGStore` helpers deprecated since `v0.13.0` (remove in `>= v0.15.0`). |
+| `idempotency/pgstore` | **Early** | 100.0% | Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` with atomic lease reclaim and minimal `DBTX` interface. |
 | `logger` | **Early** | 100.0% | Context-aware structured logging with slog, sampling, pluggable value scrubbers, zero-OTel trace correlation, and sensitive field redaction. |
-| `ratelimit` | **Early** | 100.0% | In-memory rate limiting with Token Bucket and Sliding Window algorithms. |
+| `ratelimit` | **Early** | 100.0% | In-memory Token Bucket & Sliding Window limiters with bounded `WithMaxKeys`, atomic `AllowRemaining`, dynamic `Retry-After`, and strict `RealIPWithOptions`. |
 | `telemetry` | **Early** | 100.0% | OpenTelemetry distributed tracing wrapper with global/instance-scoped providers (`WithTracerProvider`) and `TraceAndSpanID`. |
 | `etag` | **Early** | 100.0% | RFC 9110 ETag / If-None-Match (304) and version-gated JSON middleware with client auto-bust. |
 | `httpmw` | **Early** | 100.0% | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite (`Timeout`, `Logger`, `Recovery`, `REDMetrics`, `ETag`, `SSE`) with full `ginmw` parity. |
@@ -79,9 +80,9 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `hmacauth` | **Early** | 100.0% | Zero-dependency canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard. |
 | `reverseproxy` | **Early** | 100.0% | Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing. |
 | `configlayer` | **Early** | 100.0% | Zero-dependency generic layered configuration resolver with restrictive merge policies, allowlists, and hard bounds clamping. |
-| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, constant-time `VerifyBlindIndex`, and legacy-key fallback. |
+| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, wire-compatibility encoding/KDF/normalizer/passthrough options, constant-time `VerifyBlindIndex`, and legacy-key fallback. |
 | `markdownutil` | **Early** | 100.0% | Zero-dependency linear-time `O(n)` safe Markdown inline link sanitizer and extractor. |
-| `urlguard` | **Early** | 100.0% | Zero-dependency SSRF-safe outbound URL validator, private/metadata IP classifier, `SafeCheckRedirect` guard, and DNS-rebinding-resistant dialer. |
+| `urlguard` | **Early** | 100.0% | Zero-dependency SSRF-safe outbound URL validator, single-label host defense, private/metadata IP classifier, cross-origin credential-stripping `SafeCheckRedirect`, `SafeDialFunc`, and `ResolveAndValidateIPs`. |
 | `csvimport` | **Early** | 100.0% | Zero-dependency memory-bounded CSV ingestion with UTF-8 BOM handling, header normalization, alias resolution, ragged-row safety, and 1-based line tracking. |
 | `geoutil` | **Early** | 100.0% | Zero-dependency WGS84 spherical Haversine distance, forward azimuth bearing, circular/polygonal geofencing, and travel ETA estimation. |
 | `spacedrep` | **Early** | 100.0% | Zero-dependency deterministic pure-math FSRS v4.5 spaced-repetition memory scheduling algorithm. |
