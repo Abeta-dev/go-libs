@@ -8,6 +8,7 @@
 | -------------- | ------------------ | ---------------- |
 | 0.17.x         | **Active / Current** | :white_check_mark: Yes |
 | 0.16.x         | Maintenance        | :white_check_mark: Yes |
+| 0.15.x         | Maintenance        | :white_check_mark: Yes |
 | 0.14.x         | Maintenance        | :white_check_mark: Yes |
 | < 0.14.0       | End-of-Life        | :x: No           |
 

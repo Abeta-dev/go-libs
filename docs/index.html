@@ -1899,8 +1899,8 @@ func main() {
         name: "ginmw",
         category: "framework",
         coverage: "100.0%",
-        desc: "Hardened Gin middleware suite (CORSWithConfig, Timeout, switched-tenant RequireTenant, RequireFeature, ImpersonationGuard, filtered Logger, canonical SLI REDMetrics + WithSkipFunc/WithMetricsRouteResolver/Quantile/Snapshot/WithRuntimeMetrics, Compress, EdgeCache, ETag, LoopbackGuard, SSE, JWT, RBAC).",
-        exports: ["CORS", "CORSWithConfig", "Timeout", "RequireTenant", "RequireFeature", "ImpersonationGuard", "NewMetricsTracker", "WithRuntimeMetrics", "WithSkipFunc", "MetricsSnapshot", "EdgeCache", "ETag", "LoopbackGuard", "SSE"]
+        desc: "Hardened Gin middleware suite (CORSWithConfig, Timeout, secure-default RateLimitWithLimiter / GlobalRateLimitWithOptions / AuthRateLimitWithOptions / RateLimitWithLimiterOptions, switched-tenant RequireTenant, RequireFeature, ImpersonationGuard, filtered Logger, canonical SLI REDMetrics + WithSkipFunc/WithMetricsRouteResolver/Quantile/Snapshot/WithRuntimeMetrics, Compress, EdgeCache, ETag, LoopbackGuard, SSE, JWT, RBAC).",
+        exports: ["CORS", "CORSWithConfig", "Timeout", "GlobalRateLimitWithOptions", "AuthRateLimitWithOptions", "RateLimitWithLimiterOptions", "RequireTenant", "RequireFeature", "ImpersonationGuard", "NewMetricsTracker", "WithRuntimeMetrics", "WithSkipFunc", "MetricsSnapshot", "EdgeCache", "ETag", "LoopbackGuard", "SSE"]
       },
       {
         name: "health",
@@ -2032,8 +2032,8 @@ func main() {
         name: "ratelimit",
         category: "resilience",
         coverage: "100.0%",
-        desc: "Bounded in-memory Token Bucket & Sliding Window rate limiters with WithMaxKeys eviction, atomic AllowRemaining, dynamic Retry-After, strict RealIPWithOptions, and custom hooks.",
-        exports: ["TokenBucketLimiter", "SlidingWindowLimiter", "NewTokenBucket", "NewSlidingWindow", "NewWithLimiterOptions", "RealIPWithOptions", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "AllowRemaining"]
+        desc: "Bounded in-memory Token Bucket & Sliding Window rate limiters with canonical IPv6/IPv4-mapped ExtractIP, WithIPv6PrefixMask, WithMaxKeys eviction, atomic AllowRemaining, dynamic Retry-After, strict RealIPWithOptions, and custom hooks.",
+        exports: ["TokenBucketLimiter", "SlidingWindowLimiter", "NewTokenBucket", "NewSlidingWindow", "NewWithLimiterOptions", "RealIPWithOptions", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "AllowRemaining"]
       },
       {
         name: "rbac",

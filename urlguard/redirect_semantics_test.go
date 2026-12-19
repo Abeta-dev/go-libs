@@ -46,11 +46,12 @@ func TestSafeCheckRedirect_MaxRedirectsSemantics(t *testing.T) {
 			t.Run(fmt.Sprintf("max_%d_hops_%d", maxRedirects, hops), func(t *testing.T) {
 				t.Parallel()
 				srv := redirectChainServer(t, hops)
-				client := &http.Client{CheckRedirect: urlguard.SafeCheckRedirect(
+				client := srv.Client()
+				client.CheckRedirect = urlguard.SafeCheckRedirect(
 					urlguard.WithAllowHTTP(),
 					urlguard.WithAllowPrivateIPs(),
 					urlguard.WithMaxRedirects(maxRedirects),
-				)}
+				)
 				resp, err := client.Get(srv.URL + "/hop/0") //nolint:noctx // deterministic local fixture
 				if resp != nil {
 					_ = resp.Body.Close()
@@ -77,7 +78,8 @@ func TestSafeCheckRedirect_DefaultAllowsTenHops(t *testing.T) {
 	}
 	for hops, wantErr := range map[int]bool{10: false, 11: true} {
 		srv := redirectChainServer(t, hops)
-		client := &http.Client{CheckRedirect: urlguard.SafeCheckRedirect(urlguard.WithAllowHTTP(), urlguard.WithAllowPrivateIPs())}
+		client := srv.Client()
+		client.CheckRedirect = urlguard.SafeCheckRedirect(urlguard.WithAllowHTTP(), urlguard.WithAllowPrivateIPs())
 		resp, err := client.Get(srv.URL + "/hop/0") //nolint:noctx // deterministic local fixture
 		if resp != nil {
 			_ = resp.Body.Close()

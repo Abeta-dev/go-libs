@@ -47,7 +47,7 @@ r.Use(
 	ginmw.Logger(ginmw.WithMinStatus(400), ginmw.WithSlowThreshold(500*time.Millisecond)), // 5. Filtered structured logging
 	ginmw.Telemetry("order-service"),                 // 6. Root OpenTelemetry span & W3C propagation
 	ginmw.REDMetrics(ginmw.NewMetricsTracker(ginmw.WithServiceName("order-service"), ginmw.WithRuntimeMetrics())), // 6b. Canonical SLI RED metrics + runtime gauges (Snapshot/Quantile + MetricsEndpoint)
-	ginmw.GlobalRateLimit(),                          // 7. TokenBucket IP rate limit keyed by direct peer; behind a proxy use ginmw.GlobalRateLimitWithOptions(ratelimit.WithTrustedProxies(...))
+	ginmw.GlobalRateLimit(),                          // 7. TokenBucket IP rate limit keyed by canonical direct peer; behind a proxy use ginmw.GlobalRateLimitWithOptions(ratelimit.WithTrustedProxies(...), ratelimit.WithStrictXFFSuffix(), ratelimit.WithIgnoreXRealIP(), ratelimit.WithIPv6PrefixMask(64), ratelimit.WithMaxKeys(100_000)) (or RateLimitWithLimiterOptions for custom limiters)
 	ginmw.AuthMiddleware(),                           // 8. Validate Bearer JWT claims (via SetJWTSecret)
 	ginmw.RBAC(permissionProvider),                   // 9. Resolve permissions into rbaccontext
 	ginmw.Idempotency(idemStore),                     // 10. Two-phase lock on mutating endpoints

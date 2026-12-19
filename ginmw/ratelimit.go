@@ -4,12 +4,14 @@
 package ginmw
 
 import (
+	"context"
 	"net/http"
-	"strconv"
 
 	"github.com/abeta-dev/go-libs/ratelimit"
 	"github.com/gin-gonic/gin"
 )
+
+type rateLimitKeyCtxKey struct{}
 
 // GlobalRateLimit applies standard API protection: 200 req/min per IP.
 func GlobalRateLimit() gin.HandlerFunc {
@@ -45,53 +47,42 @@ func wrapRateLimitMiddleware(mw func(http.Handler) http.Handler) gin.HandlerFunc
 // c.ClientIP() (which trusts every proxy unless Engine.SetTrustedProxies is called);
 // pass LegacyClientIPKeyFunc to restore the old behavior explicitly.
 func RateLimitWithLimiter(limiter ratelimit.Limiter, keyFunc ...func(*gin.Context) string) gin.HandlerFunc {
-	kf := func(c *gin.Context) string {
-		return ratelimit.DefaultKeyFunc(c.Request)
+	if len(keyFunc) == 0 || keyFunc[0] == nil {
+		return wrapRateLimitMiddleware(ratelimit.NewWithLimiterOptions(limiter))
 	}
-	if len(keyFunc) > 0 && keyFunc[0] != nil {
-		kf = keyFunc[0]
-	}
+	kf := keyFunc[0]
+	wrapped := wrapRateLimitMiddleware(ratelimit.NewWithLimiterOptions(limiter, ratelimit.WithKeyFunc(func(r *http.Request) string {
+		key, _ := r.Context().Value(rateLimitKeyCtxKey{}).(string)
+		return key
+	})))
 	return func(c *gin.Context) {
-		key := kf(c)
-		if !limiter.Allow(key) {
-			c.Header("RateLimit-Remaining", "0")
-			c.Header("X-RateLimit-Remaining", "0")
-			c.Header("Retry-After", "1")
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"error": "too many requests",
-				"code":  "RATE_LIMITED",
-			})
-			return
-		}
-		rem := limiter.Remaining(key)
-		c.Header("RateLimit-Remaining", strconv.Itoa(rem))
-		c.Header("X-RateLimit-Remaining", strconv.Itoa(rem))
-		c.Next()
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), rateLimitKeyCtxKey{}, kf(c)))
+		wrapped(c)
 	}
 }
 
 // GlobalRateLimitWithOptions is GlobalRateLimit (200 req/min per client) configured with
 // ratelimit options such as WithTrustedProxies, WithIgnoreXRealIP, WithStrictXFFSuffix,
-// WithMaxKeys, WithKeyFunc, and WithMetrics.
+// WithIPv6PrefixMask, WithMaxKeys, WithKeyFunc, and WithMetrics.
 func GlobalRateLimitWithOptions(opts ...ratelimit.Option) gin.HandlerFunc {
 	return wrapRateLimitMiddleware(ratelimit.NewGlobal(opts...))
 }
 
 // AuthRateLimitWithOptions is AuthRateLimit (10 req/min per client) configured with
-// ratelimit options such as WithTrustedProxies, WithIgnoreXRealIP, and WithStrictXFFSuffix.
+// ratelimit options such as WithTrustedProxies, WithIgnoreXRealIP, WithStrictXFFSuffix,
+// and WithIPv6PrefixMask.
 func AuthRateLimitWithOptions(opts ...ratelimit.Option) gin.HandlerFunc {
 	return wrapRateLimitMiddleware(ratelimit.NewAuth(opts...))
 }
 
-// RateLimitWithLimiterOptions applies rate limiting using any ratelimit.Limiter with the
-// client key resolved by ratelimit.KeyFuncWithRealIPOptions. Forwarding headers are only
-// honoured when the direct peer is inside an explicitly configured trusted proxy range
-// (ratelimit.WithTrustedProxies / WithTrustedIPNets / WithDefaultTrustedProxies).
+// RateLimitWithLimiterOptions applies rate limiting using any ratelimit.Limiter configured
+// with ratelimit options (RealIPOption is an alias for Option), including
+// WithTrustedProxies, WithTrustedIPNets, WithDefaultTrustedProxies, WithIgnoreXRealIP,
+// WithStrictXFFSuffix, WithIPv6PrefixMask, WithKeyFunc, WithOnLimitHandler,
+// WithLimitHeaders, WithMetrics, and WithClock. Forwarding headers are only honoured when
+// the direct peer is inside an explicitly configured trusted proxy range.
 func RateLimitWithLimiterOptions(limiter ratelimit.Limiter, opts ...ratelimit.RealIPOption) gin.HandlerFunc {
-	kf := ratelimit.KeyFuncWithRealIPOptions(opts...)
-	return RateLimitWithLimiter(limiter, func(c *gin.Context) string {
-		return kf(c.Request)
-	})
+	return wrapRateLimitMiddleware(ratelimit.NewWithLimiterOptions(limiter, opts...))
 }
 
 // LegacyClientIPKeyFunc keys rate limits by gin's c.ClientIP(), which honours
