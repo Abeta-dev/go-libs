@@ -234,6 +234,7 @@
         "oauthstate/",
         "revocation/",
         "telemetry/",
+        "telemetry/otlp/",
         "logger/"
       ],
       "packages": [

@@ -35,6 +35,8 @@ jobs:
               - 'go.sum'
               - 'examples/microservice/go.mod'
               - 'examples/microservice/go.sum'
+              - 'telemetry/otlp/go.mod'
+              - 'telemetry/otlp/go.sum'
               - 'Makefile'
               - 'scripts/**'
               - '.github/workflows/ci.yml'
@@ -72,6 +74,13 @@ jobs:
         with:
           version: v2.13.2
           args: --timeout=5m
+
+      - name: Run golangci-lint (telemetry/otlp submodule)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.13.2
+          working-directory: telemetry/otlp
+          args: -c ../../.golangci.yml --timeout=5m
 
   test:
     name: Test & Race (${{ matrix.go-version }})
@@ -113,6 +122,18 @@ jobs:
         run: |
           cd examples/microservice
           go build -v .
+
+      - name: Verify telemetry/otlp Submodule (mod verify, vet, race, 100% coverage)
+        if: matrix.go-version == '1.26.x'
+        run: |
+          cd telemetry/otlp
+          go mod verify
+          go vet ./...
+          go test -race -coverprofile=coverage.out ./...
+          COV=$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}')
+          rm -f coverage.out
+          echo "telemetry/otlp coverage: ${COV}"
+          test "${COV}" = "100.0%"
 
   scale-test:
     name: Scale & Load Tests (-tags=scale)

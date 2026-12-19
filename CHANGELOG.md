@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-19
+
+### Added
+- `telemetry/otlp`: Added optional standalone OTLP/HTTP bootstrap submodule (`ErrInvalidConfig`, `Option`, `WithServiceName`, `WithServiceVersion`, `WithEnvironment`, `WithResourceAttributes`, `WithEndpoint`, `WithInsecure`, `WithHeaders`, `WithTimeout`, `WithGzip`, `WithSampler`, `WithMetricInterval`, `WithEnvLookup`, `WithSpanExporter`, `WithMetricReader`, `Provider`, `New`, `Init`, `TracerProvider`, `MeterProvider`, `Propagator`, `TracesEnabled`, `MetricsEnabled`, `Enabled`, `Shutdown`) in its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero coupling to root `go.mod`). Configures traces and metrics from standard `OTEL_*` environment variables with explicit option overrides, safe no-op providers when unconfigured or `OTEL_SDK_DISABLED=true`, `deployment.environment.name` resource attributes, idempotent deadline-bounded `Shutdown(ctx)` joining errors with `errors.Join`, and `100.0%` coverage via in-process `httptest.Server` fixtures.
+
+### Documentation
+- **Release `v0.17.0` Submodule, CI & Grounding Sync**: Added `telemetry/otlp/README.md`, wired `telemetry/otlp` into `.github/workflows/ci.yml` (`golangci-lint`, `go mod verify`, `go vet`, `-race`, `100.0%` coverage), `.github/dependabot.yml`, `.github/CODEOWNERS`, and `.github/module-agents.json`, documented the standalone submodule in `docs/CODEGRAPH.md`, and synchronized `AGENTS.md`, `README.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `llms.txt` / `docs/llms.txt`, `docs/index.html`, `skills/*/SKILL.md`, and `.github` agent instructions (root module remains 64 packages / 51 Depth-0 leaves / 58 minimal-footprint leaves / 1542 AST symbols; not yet tagged or released).
+
 ## [0.16.0] - 2026-12-18
 
 ### Security

@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: MIT
+
+package otlp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
+)
+
+// Provider owns the OpenTelemetry trace and metric pipelines created by New or Init.
+// A Provider whose signals are not configured hands out no-op providers, so callers never need nil checks.
+type Provider struct {
+	tp   *sdktrace.TracerProvider
+	mp   *sdkmetric.MeterProvider
+	prop propagation.TextMapPropagator
+
+	once sync.Once
+	err  error
+}
+
+// TracerProvider returns the trace provider (a no-op provider when tracing is not configured).
+func (p *Provider) TracerProvider() trace.TracerProvider {
+	if p.tp == nil {
+		return tracenoop.NewTracerProvider()
+	}
+	return p.tp
+}
+
+// MeterProvider returns the meter provider (a no-op provider when metrics are not configured).
+func (p *Provider) MeterProvider() metric.MeterProvider {
+	if p.mp == nil {
+		return metricnoop.NewMeterProvider()
+	}
+	return p.mp
+}
+
+// Propagator returns the configured text-map propagator (OTEL_PROPAGATORS, default tracecontext+baggage).
+func (p *Provider) Propagator() propagation.TextMapPropagator { return p.prop }
+
+// TracesEnabled reports whether a real trace pipeline was created.
+func (p *Provider) TracesEnabled() bool { return p.tp != nil }
+
+// MetricsEnabled reports whether a real metric pipeline was created.
+func (p *Provider) MetricsEnabled() bool { return p.mp != nil }
+
+// Enabled reports whether any signal is active. When false the Provider is a pure no-op.
+func (p *Provider) Enabled() bool { return p.tp != nil || p.mp != nil }
+
+// Shutdown flushes and stops both pipelines. It is safe to call more than once and from
+// multiple goroutines; every call returns the result of the first. Pass a context with a
+// deadline to bound the final flush.
+func (p *Provider) Shutdown(ctx context.Context) error {
+	p.once.Do(func() {
+		var errs []error
+		if p.tp != nil {
+			errs = append(errs, p.tp.Shutdown(ctx))
+		}
+		if p.mp != nil {
+			errs = append(errs, p.mp.Shutdown(ctx))
+		}
+		p.err = errors.Join(errs...)
+	})
+	return p.err
+}
+
+// New builds an instance-scoped Provider from options and OpenTelemetry environment variables
+// without touching process-global state. Signals with no configured endpoint (and no injected
+// exporter), or disabled by OTEL_SDK_DISABLED / OTEL_<SIGNAL>_EXPORTER=none, are no-ops.
+func New(ctx context.Context, opts ...Option) (*Provider, error) {
+	return build(ctx, newConfig(opts))
+}
+
+// Init is New plus registration of the tracer provider, meter provider, and propagator as the
+// OpenTelemetry globals. Only active signals are registered: an unconfigured Provider leaves the
+// globals untouched. Callers should defer Shutdown.
+func Init(ctx context.Context, opts ...Option) (*Provider, error) {
+	p, err := New(ctx, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if p.tp != nil {
+		otel.SetTracerProvider(p.tp)
+	}
+	if p.mp != nil {
+		otel.SetMeterProvider(p.mp)
+	}
+	if p.Enabled() {
+		otel.SetTextMapPropagator(p.prop)
+	}
+	return p, nil
+}
+
+func build(ctx context.Context, c *config) (*Provider, error) {
+	prop, err := propagatorFromEnv(c.env(envPropagators))
+	if err != nil {
+		return nil, err
+	}
+	p := &Provider{prop: prop}
+	if c.sdkDisabled() {
+		return p, nil
+	}
+	res, err := c.resource()
+	if err != nil {
+		return nil, err
+	}
+	tracesURL, tracesOn, err := c.signalActive(signalTraces, c.traceExporter != nil)
+	if err != nil {
+		return nil, err
+	}
+	metricsURL, metricsOn, err := c.signalActive(signalMetrics, c.metricReader != nil)
+	if err != nil {
+		return nil, err
+	}
+	if tracesOn {
+		if p.tp, err = c.buildTraces(ctx, res, tracesURL); err != nil {
+			return nil, err
+		}
+	}
+	if metricsOn {
+		if p.mp, err = c.buildMetrics(ctx, res, metricsURL); err != nil {
+			if p.tp != nil {
+				err = errors.Join(err, p.tp.Shutdown(ctx))
+			}
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// signalActive decides whether a signal gets a real pipeline and returns its resolved
+// OTLP/HTTP endpoint URL (empty when injected or disabled). An injected component always
+// enables the signal; otherwise a configured endpoint is required and OTEL_<SIGNAL>_EXPORTER must not be "none".
+func (c *config) signalActive(s signal, injected bool) (endpointURL string, active bool, err error) {
+	allowed, err := c.exporterEnabled(s)
+	if err != nil {
+		return "", false, err
+	}
+	if !allowed {
+		return "", false, nil
+	}
+	if injected {
+		return "", true, nil
+	}
+	u, err := c.resolveEndpoint(s)
+	return u, u != "", err
+}
+
+func (c *config) resource() (*resource.Resource, error) {
+	envAttrs, err := parseKeyValues(envResourceAttrs, c.env(envResourceAttrs))
+	if err != nil {
+		return nil, err
+	}
+	merged := make(map[string]string, len(envAttrs)+3)
+	for k, v := range envAttrs {
+		merged[k] = v
+	}
+	if v := c.env(envServiceName); v != "" {
+		merged["service.name"] = v
+	}
+	if c.serviceName != "" {
+		merged["service.name"] = c.serviceName
+	}
+	if c.serviceVersion != "" {
+		merged["service.version"] = c.serviceVersion
+	}
+	if c.environment != "" {
+		merged["deployment.environment.name"] = c.environment
+	}
+	kvs := make([]attribute.KeyValue, 0, len(merged)+len(c.attrs))
+	for k, v := range merged {
+		kvs = append(kvs, attribute.String(k, v))
+	}
+	kvs = append(kvs, c.attrs...)
+	return resource.Merge(resource.Default(), resource.NewSchemaless(kvs...))
+}
+
+func (c *config) buildTraces(ctx context.Context, res *resource.Resource, endpointURL string) (*sdktrace.TracerProvider, error) {
+	sampler, err := c.resolveSampler()
+	if err != nil {
+		return nil, err
+	}
+	exp := c.traceExporter
+	if exp == nil {
+		hs, herr := c.resolveHTTP(signalTraces, endpointURL)
+		if herr != nil {
+			return nil, herr
+		}
+		factory := c.newTraceExporter
+		if factory == nil {
+			factory = defaultTraceExporter
+		}
+		if exp, err = factory(ctx, hs); err != nil {
+			return nil, fmt.Errorf("otlp: create trace exporter: %w", err)
+		}
+	}
+	return sdktrace.NewTracerProvider(
+		sdktrace.WithBatcher(exp),
+		sdktrace.WithResource(res),
+		sdktrace.WithSampler(sampler),
+	), nil
+}
+
+func (c *config) buildMetrics(ctx context.Context, res *resource.Resource, endpointURL string) (*sdkmetric.MeterProvider, error) {
+	reader := c.metricReader
+	if reader == nil {
+		hs, err := c.resolveHTTP(signalMetrics, endpointURL)
+		if err != nil {
+			return nil, err
+		}
+		interval, err := c.resolveMetricInterval()
+		if err != nil {
+			return nil, err
+		}
+		factory := c.newMetricExporter
+		if factory == nil {
+			factory = defaultMetricExporter
+		}
+		exp, err := factory(ctx, hs)
+		if err != nil {
+			return nil, fmt.Errorf("otlp: create metric exporter: %w", err)
+		}
+		var ropts []sdkmetric.PeriodicReaderOption
+		if interval > 0 {
+			ropts = append(ropts, sdkmetric.WithInterval(interval))
+		}
+		reader = sdkmetric.NewPeriodicReader(exp, ropts...)
+	}
+	return sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(res)), nil
+}
+
+func defaultTraceExporter(ctx context.Context, hs httpSettings) (sdktrace.SpanExporter, error) {
+	opts := []otlptracehttp.Option{otlptracehttp.WithEndpointURL(hs.url)}
+	if len(hs.headers) > 0 {
+		opts = append(opts, otlptracehttp.WithHeaders(hs.headers))
+	}
+	if hs.timeout > 0 {
+		opts = append(opts, otlptracehttp.WithTimeout(hs.timeout))
+	}
+	if hs.gzip {
+		opts = append(opts, otlptracehttp.WithCompression(otlptracehttp.GzipCompression))
+	}
+	return otlptracehttp.New(ctx, opts...)
+}
+
+func defaultMetricExporter(ctx context.Context, hs httpSettings) (sdkmetric.Exporter, error) {
+	opts := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpointURL(hs.url)}
+	if len(hs.headers) > 0 {
+		opts = append(opts, otlpmetrichttp.WithHeaders(hs.headers))
+	}
+	if hs.timeout > 0 {
+		opts = append(opts, otlpmetrichttp.WithTimeout(hs.timeout))
+	}
+	if hs.gzip {
+		opts = append(opts, otlpmetrichttp.WithCompression(otlpmetrichttp.GzipCompression))
+	}
+	return otlpmetrichttp.New(ctx, opts...)
+}
+
+func propagatorFromEnv(raw string) (propagation.TextMapPropagator, error) {
+	if raw == "" {
+		return propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}), nil
+	}
+	var props []propagation.TextMapPropagator
+	for _, name := range strings.Split(raw, ",") {
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "tracecontext":
+			props = append(props, propagation.TraceContext{})
+		case "baggage":
+			props = append(props, propagation.Baggage{})
+		case "none", "":
+		default:
+			return nil, fmt.Errorf("%w: %s=%q (supported: tracecontext, baggage, none)", ErrInvalidConfig, envPropagators, name)
+		}
+	}
+	return propagation.NewCompositeTextMapPropagator(props...), nil
+}

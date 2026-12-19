@@ -1,14 +1,14 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.16.0)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.17.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.16.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.17.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.16.0`) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.17.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
 | **Exported AST Symbols** | `1542` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
@@ -468,3 +468,13 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Metrics` (`workerpool/workerpool.go:23`), `Option` (`workerpool/workerpool.go:32`), `Pool` (`workerpool/workerpool.go:56`)
 - **Functions / Methods**: `WithLogger` (`workerpool/workerpool.go:35`), `WithPanicHandler` (`workerpool/workerpool.go:42`), `WithMetrics` (`workerpool/workerpool.go:49`), `New` (`workerpool/workerpool.go:72`), `*Pool.Submit` (`workerpool/workerpool.go:163`), `*Pool.SubmitContext` (`workerpool/workerpool.go:197`), `*Pool.Stop` (`workerpool/workerpool.go:240`), `*Pool.StopWait` (`workerpool/workerpool.go:251`), `*Pool.Drain` (`workerpool/workerpool.go:258`), `*Pool.IsClosed` (`workerpool/workerpool.go:263`)
 - **Constants / Vars**: `ErrPoolClosed` (`workerpool/workerpool.go:17`), `ErrQueueFull` (`workerpool/workerpool.go:20`)
+
+---
+
+## 4. Standalone Submodule: `telemetry/otlp` (`26` exported symbols)
+
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero coupling to root `go.mod`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1542` root symbols).
+
+- **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:23`)
+- **Types**: `Option` (`telemetry/otlp/otlp.go:87`), `Provider` (`telemetry/otlp/provider.go:28`)
+- **Functions / Methods**: `WithServiceName` (`telemetry/otlp/otlp.go:90`), `WithServiceVersion` (`telemetry/otlp/otlp.go:93`), `WithEnvironment` (`telemetry/otlp/otlp.go:97`), `WithResourceAttributes` (`telemetry/otlp/otlp.go:100`), `WithEndpoint` (`telemetry/otlp/otlp.go:107`), `WithInsecure` (`telemetry/otlp/otlp.go:110`), `WithHeaders` (`telemetry/otlp/otlp.go:114`), `WithTimeout` (`telemetry/otlp/otlp.go:126`), `WithGzip` (`telemetry/otlp/otlp.go:135`), `WithSampler` (`telemetry/otlp/otlp.go:138`), `WithMetricInterval` (`telemetry/otlp/otlp.go:148`), `WithEnvLookup` (`telemetry/otlp/otlp.go:158`), `WithSpanExporter` (`telemetry/otlp/otlp.go:168`), `WithMetricReader` (`telemetry/otlp/otlp.go:178`), `*Provider.TracerProvider` (`telemetry/otlp/provider.go:38`), `*Provider.MeterProvider` (`telemetry/otlp/provider.go:46`), `*Provider.Propagator` (`telemetry/otlp/provider.go:54`), `*Provider.TracesEnabled` (`telemetry/otlp/provider.go:57`), `*Provider.MetricsEnabled` (`telemetry/otlp/provider.go:60`), `*Provider.Enabled` (`telemetry/otlp/provider.go:63`), `*Provider.Shutdown` (`telemetry/otlp/provider.go:68`), `New` (`telemetry/otlp/provider.go:85`), `Init` (`telemetry/otlp/provider.go:92`)

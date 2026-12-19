@@ -73,3 +73,11 @@ tracer := tp.Tracer("order-service")
 _ = tracer
 ```
 
+## OTLP/HTTP Exporter Bootstrap (`telemetry/otlp`)
+
+For production OTLP/HTTP export (traces + metrics) from standard `OTEL_*` environment variables without pulling the OpenTelemetry SDK or exporters into the root `go-libs` module, use the standalone submodule [`telemetry/otlp`](otlp/README.md):
+
+```bash
+go get github.com/abeta-dev/go-libs/telemetry/otlp@v0.17.0
+```
+
