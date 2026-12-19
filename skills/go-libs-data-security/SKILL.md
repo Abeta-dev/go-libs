@@ -1,9 +1,9 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), deep upload content verification (fileguard), OAuth2 CSRF/PKCE/sealed AAD tokens & error classifier (oauthstate), fail-closed LRU JTI/subject revocation checker (revocation), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + HMAC hex/Base64 + signed JSON tokens + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.16.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, fileguard, oauthstate, revocation, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), deep upload content verification (fileguard), OAuth2 CSRF/PKCE/sealed AAD tokens & error classifier (oauthstate), fail-closed LRU JTI/subject revocation checker (revocation), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + HMAC hex/Base64 + signed JSON tokens + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.17.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, fileguard, oauthstate, revocation, telemetry, logger — 100.0% statement coverage).
 ---
 
-# `go-libs-data-security` Subskill (`@v0.16.0` · `100.0%` coverage)
+# `go-libs-data-security` Subskill (`@v0.17.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/db`
@@ -18,6 +18,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/oauthstate`
 - `github.com/abeta-dev/go-libs/revocation`
 - `github.com/abeta-dev/go-libs/telemetry`
+- `github.com/abeta-dev/go-libs/telemetry/otlp` (standalone submodule, separate `go.mod`)
 - `github.com/abeta-dev/go-libs/logger`
 
 ## 1. PostgreSQL Pool, `DBTX` / `TxBeginner` & Transactions (`db`)
@@ -63,5 +64,6 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 ## 4. OpenTelemetry & Context-Aware `slog` Logging (`telemetry`, `logger`)
 
 - Initialize OpenTelemetry tracing in `main.go` via `telemetry.NewTracerProvider(telemetry.WithServiceName("order-service"), telemetry.WithTracerProvider(sdkTP))` (or `telemetry.InitProvider(tp)`) and create child spans with `telemetry.StartSpan(ctx, "service", "operation")`.
+- For full OTLP/HTTP traces & metrics export from `OTEL_*` environment variables without pulling OTel SDK/exporters into root `go-libs`, import standalone submodule `github.com/abeta-dev/go-libs/telemetry/otlp@v0.17.0` (`otlp.New`/`otlp.Init`, `WithTLSConfig`, `WithHTTPClient`, `WithPropagator`, `WithCompression`, hermetic `WithEnvLookup`, nil-safe `ForceFlush`/`Shutdown`).
 - Correlate `slog` records with W3C trace/span IDs without adding OTel dependencies to `logger` via `logger.NewTraceContextHandler(baseHandler, telemetry.TraceAndSpanID)`.
 - Use `logger.FromContext(ctx)` paired with `logger.NewRedactingHandler(base, logger.WithValueScrubber(...))` and `logger.NewSamplingHandler` so logs automatically redact sensitive keys, scrub OTPs/secrets, and include request correlation attributes.

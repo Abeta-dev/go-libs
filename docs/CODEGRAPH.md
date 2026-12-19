@@ -1,14 +1,14 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.16.0)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.17.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.16.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.17.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.16.0`) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.17.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
 | **Exported AST Symbols** | `1543` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
@@ -468,3 +468,13 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Metrics` (`workerpool/workerpool.go:23`), `Option` (`workerpool/workerpool.go:32`), `Pool` (`workerpool/workerpool.go:56`)
 - **Functions / Methods**: `WithLogger` (`workerpool/workerpool.go:35`), `WithPanicHandler` (`workerpool/workerpool.go:42`), `WithMetrics` (`workerpool/workerpool.go:49`), `New` (`workerpool/workerpool.go:72`), `*Pool.Submit` (`workerpool/workerpool.go:163`), `*Pool.SubmitContext` (`workerpool/workerpool.go:197`), `*Pool.Stop` (`workerpool/workerpool.go:240`), `*Pool.StopWait` (`workerpool/workerpool.go:251`), `*Pool.Drain` (`workerpool/workerpool.go:258`), `*Pool.IsClosed` (`workerpool/workerpool.go:263`)
 - **Constants / Vars**: `ErrPoolClosed` (`workerpool/workerpool.go:17`), `ErrQueueFull` (`workerpool/workerpool.go:20`)
+
+---
+
+## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
+
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.17.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1543` root symbols).
+
+- **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:28`)
+- **Types**: `Option` (`telemetry/otlp/otlp.go:96`), `Provider` (`telemetry/otlp/provider.go:29`)
+- **Functions / Methods**: `WithServiceName` (`telemetry/otlp/otlp.go:99`), `WithServiceVersion` (`telemetry/otlp/otlp.go:102`), `WithEnvironment` (`telemetry/otlp/otlp.go:106`), `WithResourceAttributes` (`telemetry/otlp/otlp.go:109`), `WithEndpoint` (`telemetry/otlp/otlp.go:116`), `WithInsecure` (`telemetry/otlp/otlp.go:119`), `WithHeaders` (`telemetry/otlp/otlp.go:123`), `WithTimeout` (`telemetry/otlp/otlp.go:143`), `WithCompression` (`telemetry/otlp/otlp.go:153`), `WithGzip` (`telemetry/otlp/otlp.go:164`), `WithTLSConfig` (`telemetry/otlp/otlp.go:168`), `WithHTTPClient` (`telemetry/otlp/otlp.go:179`), `WithPropagator` (`telemetry/otlp/otlp.go:188`), `WithSampler` (`telemetry/otlp/otlp.go:197`), `WithMetricInterval` (`telemetry/otlp/otlp.go:207`), `WithEnvLookup` (`telemetry/otlp/otlp.go:217`), `WithSpanExporter` (`telemetry/otlp/otlp.go:227`), `WithMetricReader` (`telemetry/otlp/otlp.go:237`), `*Provider.TracerProvider` (`telemetry/otlp/provider.go:39`), `*Provider.MeterProvider` (`telemetry/otlp/provider.go:47`), `*Provider.Propagator` (`telemetry/otlp/provider.go:56`), `*Provider.TracesEnabled` (`telemetry/otlp/provider.go:64`), `*Provider.MetricsEnabled` (`telemetry/otlp/provider.go:67`), `*Provider.Enabled` (`telemetry/otlp/provider.go:70`), `*Provider.ForceFlush` (`telemetry/otlp/provider.go:74`), `*Provider.Shutdown` (`telemetry/otlp/provider.go:91`), `New` (`telemetry/otlp/provider.go:111`), `Init` (`telemetry/otlp/provider.go:118`)

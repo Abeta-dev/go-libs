@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.16.0` / `v0.16.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.17.0` / `v0.17.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -68,7 +68,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `idempotency/pgstore` | **Early** | 100.0% | Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` with atomic lease reclaim and minimal `DBTX` interface. |
 | `logger` | **Early** | 100.0% | Context-aware structured logging with slog, sampling, pluggable value scrubbers, zero-OTel trace correlation, and sensitive field redaction. |
 | `ratelimit` | **Early** | 100.0% | In-memory Token Bucket & Sliding Window limiters with bounded `WithMaxKeys`, atomic `AllowRemaining`, dynamic `Retry-After`, and strict `RealIPWithOptions`. |
-| `telemetry` | **Early** | 100.0% | OpenTelemetry distributed tracing wrapper with global/instance-scoped providers (`WithTracerProvider`) and `TraceAndSpanID`. |
+| `telemetry` | **Early** | 100.0% | OpenTelemetry distributed tracing wrapper with global/instance-scoped providers (`WithTracerProvider`) and `TraceAndSpanID`. Opt-in OTLP/HTTP bootstrap lives in standalone submodule `telemetry/otlp` (`go.mod` isolated). |
 | `etag` | **Early** | 100.0% | RFC 9110 ETag / If-None-Match (304) and version-gated JSON middleware with client auto-bust. |
 | `httpmw` | **Early** | 100.0% | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite (`MetricsTracker`, `RequireTenant`, `Logger`, `Recovery`, `LoopbackOnly`, `EdgeCache`, `Idempotency`, `Timeout`, `RequireFeature`, `ImpersonationGuard`, `ETag`, `SSE`, `ErrorWriter`) with full `ginmw` parity. |
 | `loopbackguard` | **Early** | 100.0% | Local-first loopback address guard (`IsLoopbackRemoteAddr`, `ValidateLoopbackAddr`), DNS-rebinding Host allowlist, Same-Origin & CSRF verification. |

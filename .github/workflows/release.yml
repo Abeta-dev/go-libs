@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - 'v*'
+      - 'telemetry/otlp/v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing immutable SemVer tag to release (for example v0.3.1 or v0.3.1-rc.1)'
+        description: 'Existing immutable SemVer tag to release (for example v0.17.0 or telemetry/otlp/v0.17.0)'
         required: true
         type: string
 
@@ -27,11 +28,21 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
-            echo "Release tag must use vMAJOR.MINOR.PATCH or a SemVer prerelease: $TAG" >&2
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            SEMVER="$TAG"
+            IS_SUBMODULE="false"
+          elif [[ "$TAG" =~ ^telemetry/otlp/(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?)$ ]]; then
+            SEMVER="${BASH_REMATCH[1]}"
+            IS_SUBMODULE="true"
+          else
+            echo "Release tag must use vMAJOR.MINOR.PATCH or telemetry/otlp/vMAJOR.MINOR.PATCH (optional SemVer prerelease): $TAG" >&2
             exit 1
           fi
+          ARTIFACT_SLUG="$(printf '%s' "$TAG" | tr '/' '-')"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "semver=$SEMVER" >> "$GITHUB_OUTPUT"
+          echo "is_submodule=$IS_SUBMODULE" >> "$GITHUB_OUTPUT"
+          echo "artifact_slug=$ARTIFACT_SLUG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout immutable release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,14 +77,15 @@ jobs:
         run: |
           go mod verify
           ./scripts/check_version.sh
-          go test ./...
+          go test -race ./...
+          (cd telemetry/otlp && go mod verify && go test -race ./...)
           ./scripts/verify_release.sh "$GIT_TAG"
 
       - name: Upload release verification manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-manifest-${{ steps.release.outputs.tag }}
+          name: release-manifest-${{ steps.release.outputs.artifact_slug }}
           path: release-manifest.json
           retention-days: 90
 
@@ -89,11 +101,18 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
-            echo "Release tag must use vMAJOR.MINOR.PATCH or a SemVer prerelease: $TAG" >&2
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            SEMVER="$TAG"
+          elif [[ "$TAG" =~ ^telemetry/otlp/(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?)$ ]]; then
+            SEMVER="${BASH_REMATCH[1]}"
+          else
+            echo "Release tag must use vMAJOR.MINOR.PATCH or telemetry/otlp/vMAJOR.MINOR.PATCH (optional SemVer prerelease): $TAG" >&2
             exit 1
           fi
+          ARTIFACT_SLUG="$(printf '%s' "$TAG" | tr '/' '-')"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "semver=$SEMVER" >> "$GITHUB_OUTPUT"
+          echo "artifact_slug=$ARTIFACT_SLUG" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +122,7 @@ jobs:
       - name: Download release verification manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-manifest-${{ steps.release.outputs.tag }}
+          name: release-manifest-${{ steps.release.outputs.artifact_slug }}
           path: .
 
       - name: Check release status
@@ -124,15 +143,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_SEMVER: ${{ steps.release.outputs.semver }}
         run: |
           NOTES=$(mktemp)
-          awk -v ver="${TAG#v}" '
+          awk -v ver="${RELEASE_SEMVER#v}" '
             index($0, "## [" ver "]") == 1 { found=1; print; next }
             found && /^## \[/ { exit }
             found { print }
           ' CHANGELOG.md > "$NOTES"
           test -s "$NOTES" || {
-            echo "No CHANGELOG section found for $TAG" >&2
+            echo "No CHANGELOG section found for $TAG ($RELEASE_SEMVER)" >&2
             exit 1
           }
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES" release-manifest.json

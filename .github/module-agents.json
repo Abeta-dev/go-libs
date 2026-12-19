@@ -235,6 +235,7 @@
         "oauthstate/",
         "revocation/",
         "telemetry/",
+        "telemetry/otlp/",
         "logger/"
       ],
       "packages": [
@@ -251,6 +252,9 @@
         "revocation",
         "telemetry",
         "logger"
+      ],
+      "submodules": [
+        "telemetry/otlp"
       ],
       "rules": [
         "100.0% statement coverage across data, security, and observability packages",
