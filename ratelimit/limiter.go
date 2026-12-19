@@ -59,7 +59,7 @@ func NewWithLimiter(limiter Limiter, keyFunc ...KeyFunc) func(http.Handler) http
 // NewWithLimiterOptions creates standard net/http middleware using any Limiter
 // implementation configured with functional options (WithKeyFunc, WithMetrics,
 // WithOnLimitHandler, WithLimitHeaders, WithClock, WithTrustedProxies,
-// WithIgnoreXRealIP, WithStrictXFFSuffix).
+// WithIgnoreXRealIP, WithStrictXFFSuffix, WithIPv6PrefixMask).
 func NewWithLimiterOptions(limiter Limiter, opts ...Option) Middleware {
 	cfg := applyOptions(opts)
 	return buildLimiterMiddleware(limiter, cfg)

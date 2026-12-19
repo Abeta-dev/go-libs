@@ -301,7 +301,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | Package | Import suffix | Key exports & Description |
 |---|---|---|
 | `httpclient` | `/httpclient` | `DefaultTransport`, `NewInstrumented`, `New(opts...)`, `NewRoundTripper`, `WithRetry`, `WithIdempotentRetryOnly`, `AttemptInfo`, `WithOnAttempt`, `WithCircuitBreaker`, `WithRateLimiter` — resilient composed HTTP transport client with lazy retry buffering and `429`/`Retry-After` handling |
-| `ratelimit` | `/ratelimit` | `New(cap, window, opts...)`, `NewWithLimiterOptions`, `RealIPWithOptions`, `WithStrictXFFSuffix`, `WithIgnoreXRealIP`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `AllowRemaining`, `WithMetrics`, `WithTrustedProxies` — bounded in-memory rate limiting keyed by the direct peer by default (forwarded headers honoured only for explicitly trusted proxies) with dynamic `Retry-After` and RFC/`X-RateLimit-*` headers |
+| `ratelimit` | `/ratelimit` | `New(cap, window, opts...)`, `NewWithLimiterOptions`, `RealIPWithOptions`, `WithStrictXFFSuffix`, `WithIgnoreXRealIP`, `WithIPv6PrefixMask`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `AllowRemaining`, `WithMetrics`, `WithTrustedProxies` — bounded in-memory rate limiting keyed by canonical direct peer by default (IPv4-mapped IPv6 unmapped, forwarded headers honoured only for explicitly trusted proxies) with dynamic `Retry-After` and RFC/`X-RateLimit-*` headers |
 | `securityheaders` | `/securityheaders` | `New(opts...)`, `WithDisableHSTS()`, `WithHSTSOnlyOverHTTPS(bool)`, `WithFrameOptionsResolver(...)`, `WithDisableFrameOptions()`, `WithCOOP(...)`, `WithDisableXSSProtection()`, `WithCacheControl(...)`, `WithCSPResolver(...)` — OWASP defensive security headers (static/dynamic per-request CSP, HSTS, X-Frame, COOP, SDUI cache control) |
 | `bodylimit` | `/bodylimit` | `New(maxBytes)`, `MB(n)`, `KB(n)`, `String(bytes)` — HTTP request body size limiter preventing payload inflation attacks |
 | `compress` | `/compress` | `Middleware(cfg...)`, `New(opts...)`, `WithSkipFunc(...)`, `Negotiate(acceptEncoding)`, `PrecompressedFileServer`, `PrecompressedFS` — SSE/WebSocket-safe RFC 9110 Brotli (`br`) & Gzip (`gzip`) compression plus `.br`/`.gz` static/SPA file server with CSRF `<meta>` injection |
@@ -364,8 +364,8 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 | `ginmw.AdminOnly()` | Restricts route to platform-admin roles |
 | `ginmw.CORS(allowedOrigins)` | Hardened CORS (`*` auto-disables credentials; strict HTTPS DNS label matching; `CORSWithConfig` for full `httputil.CORSConfig`, preview regexes, and `403` preflight rejection) |
 | `ginmw.Timeout(d, opts...)` | Request context deadline middleware (`WithTimeoutExemptPaths` for SSE/WebSocket routes) |
-| `ginmw.GlobalRateLimit()` | IP token-bucket: 200 req/min (flood protection) |
-| `ginmw.AuthRateLimit()` | IP token-bucket: 10 req/min (brute-force protection) |
+| `ginmw.GlobalRateLimit()` | IP token-bucket: 200 req/min keyed by direct peer (behind proxies use `GlobalRateLimitWithOptions`) |
+| `ginmw.AuthRateLimit()` | IP token-bucket: 10 req/min keyed by direct peer (behind proxies use `AuthRateLimitWithOptions`; custom limiters use `RateLimitWithLimiterOptions`) |
 | `ginmw.LimitBodyDefault()` | 2 MB max body for all API routes |
 | `ginmw.LimitBodyAuth()` | 4 KB max body for auth endpoints |
 | `ginmw.Compress(cfg...)` | SSE-safe RFC 9110 Brotli (`br`) & Gzip (`gzip`) response compression and request decompression |
