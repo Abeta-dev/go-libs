@@ -28,14 +28,14 @@ The `idempotency` package provides HTTP middleware and store contracts to guaran
 ### 1. Register Idempotency Middleware (`router.go`)
 ```go
 import (
-    "github.com/abeta-dev/go-libs/idempotency"
     "github.com/abeta-dev/go-libs/ginmw"
+    "github.com/abeta-dev/go-libs/idempotency/pgstore"
 )
 
-// NewMemoryStore is suitable for one process. Use PGStore for multi-replica deployments.
-store, err := idempotency.NewPGStore(pool,
-    idempotency.WithPGLockTTL(30*time.Second),
-    idempotency.WithPGResponseTTL(24*time.Hour),
+// NewMemoryStore is suitable for one process. Use idempotency/pgstore for multi-replica deployments.
+store, err := pgstore.New(pool,
+    pgstore.WithLockTTL(30*time.Second),
+    pgstore.WithResponseTTL(24*time.Hour),
 )
 if err != nil {
     return err
@@ -75,7 +75,7 @@ Content-Type: application/json
 
 ## PostgreSQL Store for Multi-Replica Deployments (`idempotency/pgstore`)
 
-Use the decoupled PostgreSQL adapter subpackage `github.com/abeta-dev/go-libs/idempotency/pgstore` (`pgstore.New`, `pgstore.Store`, `pgstore.SchemaDDL`) for multi-replica PostgreSQL deployments. The root `PGStore` / `NewPGStore` symbols are deprecated since `v0.13.0` (scheduled for removal in `>= v0.15.0`) so non-PostgreSQL consumers can adopt `idempotency` cleanly.
+Use the decoupled PostgreSQL adapter subpackage `github.com/abeta-dev/go-libs/idempotency/pgstore` (`pgstore.New`, `pgstore.Store`, `pgstore.SchemaDDL`) for multi-replica PostgreSQL deployments. The root `PGStore` / `NewPGStore` symbols were removed in `v0.16.0`, so `idempotency` is a pgx-free Depth-0 leaf (standard library only) and non-PostgreSQL consumers never compile PostgreSQL drivers.
 
 ```go
 store, err := pgstore.New(pool,
@@ -86,6 +86,19 @@ store, err := pgstore.New(pool,
 ```
 
 `Lock` first uses `INSERT ... ON CONFLICT DO NOTHING`, then reads the conflicting row. An expired record or `IN_PROGRESS` lease is reclaimed with a conditional update, so only one replica obtains the next lease. `Save` persists the status code, headers, body, and response expiry; `Unlock` removes only an in-progress record.
+
+### Migration from the removed root PostgreSQL helpers (`v0.16.0`)
+
+| Removed (`idempotency`) | Replacement (`idempotency/pgstore`) |
+|---|---|
+| `NewPGStore(pool, opts...)` | `pgstore.New(pool, opts...)` |
+| `PGStore` / `PGOption` | `pgstore.Store` / `pgstore.Option` |
+| `WithPGLockTTL(d)` | `pgstore.WithLockTTL(d)` |
+| `WithPGResponseTTL(d)` | `pgstore.WithResponseTTL(d)` |
+| `WithPGTableName(n)` | `pgstore.WithTableName(n)` |
+| `IdempotencySchemaDDL` | `pgstore.SchemaDDL` |
+
+The table schema, SQL statements, lock/reclaim semantics, and the `idempotency.Store` contract are unchanged: existing tables and in-flight keys keep working with no data migration. `idempotency.DefaultTableName`, `DefaultLockTTL`, and `DefaultResponseTTL` remain available (pgx-free) and are re-exported by `pgstore`.
 
 ## Tenant Isolation & Memory Bounds (`WithKeyScope`, `WithMaxResponseBytes`)
 

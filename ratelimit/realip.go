@@ -5,6 +5,7 @@ package ratelimit
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
@@ -40,6 +41,7 @@ type realIPConfig struct {
 	trustedProxies  []*net.IPNet
 	ignoreXRealIP   bool
 	strictXFFSuffix bool
+	ipv6PrefixBits  int
 }
 
 // WithIgnoreXRealIP disables fallback to the X-Real-IP header when X-Forwarded-For
@@ -59,9 +61,25 @@ func WithStrictXFFSuffix() Option {
 	}
 }
 
+// WithIPv6PrefixMask masks resolved IPv6 client addresses to their /bits network
+// prefix (for example, WithIPv6PrefixMask(64) maps 2001:db8:abcd:12::1 and
+// 2001:db8:abcd:12::ffff to "2001:db8:abcd:12::/64") to mitigate IPv6 host-bit
+// rotation bypass within a subscriber allocation. IPv4 addresses (including
+// unmapped IPv4-mapped IPv6 addresses) and non-IP endpoints are unaffected.
+// Valid values are 1..128 (128 restores exact host keying); out-of-range values
+// are ignored.
+func WithIPv6PrefixMask(bits int) Option {
+	return func(o *options) {
+		if bits > 0 && bits <= 128 {
+			o.realIP.ipv6PrefixBits = bits
+		}
+	}
+}
+
 // RealIPWithOptions extracts the client IP address from an HTTP request using
 // functional options such as WithTrustedProxies, WithTrustedIPNets,
-// WithDefaultTrustedProxies, WithIgnoreXRealIP, and WithStrictXFFSuffix.
+// WithDefaultTrustedProxies, WithIgnoreXRealIP, WithStrictXFFSuffix, and
+// WithIPv6PrefixMask.
 func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 	var cfg options
 	for _, opt := range opts {
@@ -89,6 +107,10 @@ func RealIP(r *http.Request, trusted ...*net.IPNet) string {
 }
 
 func realIPWithConfig(r *http.Request, cfg realIPConfig) string {
+	return applyIPv6PrefixMask(resolveRealIP(r, cfg), cfg.ipv6PrefixBits)
+}
+
+func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	if r == nil {
 		return ""
 	}
@@ -188,7 +210,25 @@ func IsTrusted(ip net.IP, trusted []*net.IPNet) bool {
 	return false
 }
 
-// ExtractIP parses the host IP portion from a RemoteAddr (e.g. "127.0.0.1:8080" -> "127.0.0.1", "[::1]:80" -> "::1").
+func applyIPv6PrefixMask(ip string, bits int) string {
+	if bits <= 0 || bits >= 128 {
+		return ip
+	}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if !addr.Is6() {
+		return ip
+	}
+	return netip.PrefixFrom(addr, bits).Masked().String()
+}
+
+// ExtractIP parses and canonicalizes the host IP portion from a RemoteAddr
+// (e.g. "127.0.0.1:8080" -> "127.0.0.1", "[::1]:80" -> "::1",
+// "[::ffff:203.0.113.9]:443" -> "203.0.113.9", "2001:0DB8::0001" -> "2001:db8::1").
+// Non-IP endpoints (such as Unix domain sockets) are returned trimmed unchanged.
 func ExtractIP(remoteAddr string) string {
 	remoteAddr = strings.TrimSpace(remoteAddr)
 	if remoteAddr == "" {
@@ -199,6 +239,9 @@ func ExtractIP(remoteAddr string) string {
 		host = remoteAddr
 	}
 	host = strings.Trim(host, "[]")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
 	return host
 }
 
@@ -252,7 +295,7 @@ func KeyFuncWithTrustedProxies(cidrs ...string) KeyFunc {
 
 // KeyFuncWithRealIPOptions returns a KeyFunc that extracts the real client IP
 // using pre-compiled RealIPOption settings (such as WithTrustedProxies,
-// WithIgnoreXRealIP, and WithStrictXFFSuffix).
+// WithIgnoreXRealIP, WithStrictXFFSuffix, and WithIPv6PrefixMask).
 func KeyFuncWithRealIPOptions(opts ...RealIPOption) KeyFunc {
 	var cfg options
 	for _, opt := range opts {

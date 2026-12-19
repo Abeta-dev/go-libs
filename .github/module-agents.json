@@ -28,6 +28,7 @@
     "hmacauth",
     "httpmw",
     "httputil",
+    "idempotency",
     "idgen",
     "impersonation",
     "jwks",

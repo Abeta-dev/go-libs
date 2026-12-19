@@ -159,6 +159,10 @@ func WithMaxLength(n int) Option {
 
 // WithMaxRedirects overrides DefaultMaxRedirects (10) for SafeCheckRedirect.
 // Zero disables following redirects altogether; negative values are ignored.
+//
+// Exact semantics (pinned by tests since v0.13.0): n is the number of redirect
+// hops that are allowed. The first n redirects pass, the (n+1)th is rejected with
+// ErrTooManyRedirects. For example n=3 lets a 3-hop chain through and blocks a 4-hop chain.
 func WithMaxRedirects(n int) Option {
 	return func(c *config) {
 		if n >= 0 {
@@ -311,6 +315,11 @@ func Clean(rawURL string, opts ...Option) string {
 // redirect destination with Validate using opts, and strips sensitive auth
 // headers (Authorization, Cookie, Proxy-Authorization) on cross-origin
 // redirects unless disabled with WithStripSensitiveHeadersOnRedirect(false).
+//
+// Hop accounting: net/http passes every request already issued in via, so
+// len(via) equals the ordinal of the redirect being evaluated (1 for the first
+// redirect). A redirect is rejected with ErrTooManyRedirects only when
+// len(via) > maxRedirects, i.e. WithMaxRedirects(N) permits N hops and blocks hop N+1.
 func SafeCheckRedirect(opts ...Option) func(req *http.Request, via []*http.Request) error {
 	cfg := buildConfig(opts)
 	return func(req *http.Request, via []*http.Request) error {

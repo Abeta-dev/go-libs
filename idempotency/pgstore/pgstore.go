@@ -27,9 +27,19 @@ const (
 )
 
 // SchemaDDL defines the canonical PostgreSQL table definition for distributed idempotency.
-//
-//nolint:staticcheck // Single-source-of-truth DDL re-export during N+2 deprecation window (v0.13.0-v0.14.x); inlined when idempotency/postgres.go is removed in v0.15.0.
-const SchemaDDL = idempotency.IdempotencySchemaDDL
+const SchemaDDL = `CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key VARCHAR(255) PRIMARY KEY,
+    status VARCHAR(32) NOT NULL,
+    status_code INT,
+    headers JSONB,
+    body BYTEA,
+    locked_until TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_idempotency_expires_at ON idempotency_keys (expires_at);
+`
 
 var tableNameRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 

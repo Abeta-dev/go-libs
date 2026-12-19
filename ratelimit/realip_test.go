@@ -457,3 +457,144 @@ func TestRealIPWithOptions_StrictXFFAndIgnoreXRealIP(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractIP_CanonicalizationAndEdgeCases(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"ipv4_with_port", "203.0.113.9:443", "203.0.113.9"},
+		{"ipv4_plain", "203.0.113.9", "203.0.113.9"},
+		{"ipv4_mapped_ipv6_bracketed_with_port", "[::ffff:203.0.113.9]:443", "203.0.113.9"},
+		{"ipv4_mapped_ipv6_plain", "::ffff:203.0.113.9", "203.0.113.9"},
+		{"ipv4_mapped_ipv6_hex", "[::FFFF:cb00:7109]:8443", "203.0.113.9"},
+		{"ipv6_leading_zeros_with_port", "[2001:0db8::0001]:443", "2001:db8::1"},
+		{"ipv6_uppercase", "2001:DB8::1", "2001:db8::1"},
+		{"ipv6_expanded_zeros", "2001:0db8:0000:0000:0000:0000:0000:0001", "2001:db8::1"},
+		{"unix_domain_socket_path", "/var/run/app.sock", "/var/run/app.sock"},
+		{"unix_domain_socket_at", "@", "@"},
+		{"empty", "", ""},
+		{"whitespace_only", "   ", ""},
+		{"non_ip_host_port", "localhost:8080", "localhost"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ExtractIP(tt.input); got != tt.want {
+				t.Fatalf("ExtractIP(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRealIPWithOptions_IPv6PrefixMaskAndNormalization(t *testing.T) {
+	t.Run("ipv6_prefix_mask_64_and_48_and_128_override_and_invalid", func(t *testing.T) {
+		reqA := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqA.RemoteAddr = "[2001:0DB8:abcd:0012::0001]:443"
+		reqB := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqB.RemoteAddr = "[2001:db8:abcd:12::ffff]:5555"
+		reqOtherSubnet := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqOtherSubnet.RemoteAddr = "[2001:db8:abcd:13::1]:443"
+
+		if got := RealIPWithOptions(reqA, WithIPv6PrefixMask(64)); got != "2001:db8:abcd:12::/64" {
+			t.Fatalf("reqA /64 = %q, want 2001:db8:abcd:12::/64", got)
+		}
+		if got := RealIPWithOptions(reqB, WithIPv6PrefixMask(64)); got != "2001:db8:abcd:12::/64" {
+			t.Fatalf("reqB /64 = %q, want 2001:db8:abcd:12::/64", got)
+		}
+		if got := RealIPWithOptions(reqOtherSubnet, WithIPv6PrefixMask(64)); got != "2001:db8:abcd:13::/64" {
+			t.Fatalf("reqOtherSubnet /64 = %q, want 2001:db8:abcd:13::/64", got)
+		}
+		if got := RealIPWithOptions(reqA, WithIPv6PrefixMask(48)); got != "2001:db8:abcd::/48" {
+			t.Fatalf("reqA /48 = %q, want 2001:db8:abcd::/48", got)
+		}
+		// 128 overrides an earlier mask back to exact canonical host IP.
+		if got := RealIPWithOptions(reqA, WithIPv6PrefixMask(64), WithIPv6PrefixMask(128)); got != "2001:db8:abcd:12::1" {
+			t.Fatalf("reqA /128 override = %q, want 2001:db8:abcd:12::1", got)
+		}
+		// Out-of-range mask values are ignored.
+		if got := RealIPWithOptions(reqA, WithIPv6PrefixMask(64), WithIPv6PrefixMask(0), WithIPv6PrefixMask(-1), WithIPv6PrefixMask(129)); got != "2001:db8:abcd:12::/64" {
+			t.Fatalf("invalid mask values should be ignored, got %q", got)
+		}
+		if got := RealIPWithOptions(reqA, WithIPv6PrefixMask(0), WithIPv6PrefixMask(129)); got != "2001:db8:abcd:12::1" {
+			t.Fatalf("only invalid mask values should keep unmasked canonical IP, got %q", got)
+		}
+	})
+
+	t.Run("ipv4_mapped_ipv4_unix_socket_and_empty_unaffected_by_ipv6_mask", func(t *testing.T) {
+		cases := []struct {
+			remote string
+			want   string
+		}{
+			{"203.0.113.9:1234", "203.0.113.9"},
+			{"[::ffff:203.0.113.9]:1234", "203.0.113.9"},
+			{"/var/run/app.sock", "/var/run/app.sock"},
+			{"", ""},
+		}
+		for _, tc := range cases {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = tc.remote
+			if got := RealIPWithOptions(req, WithIPv6PrefixMask(64)); got != tc.want {
+				t.Fatalf("RealIPWithOptions(%q, /64) = %q, want %q", tc.remote, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("trusted_proxy_checked_before_ipv6_mask_and_mapped_proxy_recognized", func(t *testing.T) {
+		// Dual-stack socket reports IPv4 trusted proxy as ::ffff:10.0.0.1.
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "[::ffff:10.0.0.1]:443"
+		req.Header.Set("X-Forwarded-For", "2001:0DB8:cafe:0042::99")
+
+		got := RealIPWithOptions(req, WithTrustedProxies("10.0.0.0/8"), WithStrictXFFSuffix(), WithIgnoreXRealIP(), WithIPv6PrefixMask(64))
+		if got != "2001:db8:cafe:42::/64" {
+			t.Fatalf("trusted mapped proxy + XFF IPv6 /64 = %q, want 2001:db8:cafe:42::/64", got)
+		}
+
+		// IPv6 trusted proxy host /128 inside a /64 is verified BEFORE prefix masking.
+		reqV6Proxy := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqV6Proxy.RemoteAddr = "[2001:db8:ffff::1]:443"
+		reqV6Proxy.Header.Set("X-Forwarded-For", "2001:db8:1111:2222::abcd")
+		gotV6 := RealIPWithOptions(reqV6Proxy, WithTrustedProxies("2001:db8:ffff::1/128"), WithStrictXFFSuffix(), WithIgnoreXRealIP(), WithIPv6PrefixMask(64))
+		if gotV6 != "2001:db8:1111:2222::/64" {
+			t.Fatalf("trusted IPv6 proxy + XFF IPv6 /64 = %q, want 2001:db8:1111:2222::/64", gotV6)
+		}
+	})
+
+	t.Run("middleware_prevents_bucket_splitting_and_ipv6_slash64_rotation", func(t *testing.T) {
+		h := New(1, time.Minute, WithIPv6PrefixMask(64))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		// IPv4 + IPv4-mapped IPv6 share one bucket.
+		for i, addr := range []string{"203.0.113.9:1000", "[::ffff:203.0.113.9]:2000"} {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = addr
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := http.StatusOK
+			if i == 1 {
+				want = http.StatusTooManyRequests
+			}
+			if rec.Code != want {
+				t.Fatalf("mapped IPv4 req %d (%s): got %d, want %d", i, addr, rec.Code, want)
+			}
+		}
+
+		// IPv6 host-bit rotation within /64 shares one bucket.
+		for i, addr := range []string{"[2001:db8:abcd:12::1]:1000", "[2001:db8:abcd:12::2]:2000", "[2001:db8:abcd:13::1]:3000"} {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = addr
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := http.StatusOK
+			if i == 1 {
+				want = http.StatusTooManyRequests
+			}
+			if rec.Code != want {
+				t.Fatalf("IPv6 /64 req %d (%s): got %d, want %d", i, addr, rec.Code, want)
+			}
+		}
+	})
+}
