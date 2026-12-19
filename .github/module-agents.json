@@ -253,6 +253,9 @@
         "telemetry",
         "logger"
       ],
+      "submodules": [
+        "telemetry/otlp"
+      ],
       "rules": [
         "100.0% statement coverage across data, security, and observability packages",
         "Constant-time cryptographic comparisons and authenticated AES-256-GCM encryption",

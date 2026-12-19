@@ -1,6 +1,6 @@
 # `telemetry/otlp` — Optional OTLP/HTTP Bootstrap Submodule
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` is an **opt-in OpenTelemetry OTLP/HTTP bootstrap** for traces and metrics. It lives in its own Go module (`telemetry/otlp/go.mod`) so the heavy OpenTelemetry SDK and exporter dependency graph never leaks into consumers of the root `github.com/abeta-dev/go-libs` module or its dependency-light [`telemetry`](../README.md) package.
+`github.com/abeta-dev/go-libs/telemetry/otlp` is an **opt-in OpenTelemetry OTLP/HTTP bootstrap** for traces and metrics. It lives in its own Go module (`telemetry/otlp/go.mod`, released under synchronized dual tags `v0.17.0` and `telemetry/otlp/v0.17.0`) so the heavy OpenTelemetry SDK and exporter dependency graph never leaks into consumers of the root `github.com/abeta-dev/go-libs` module or its dependency-light [`telemetry`](../README.md) package.
 
 ## Install
 
@@ -8,7 +8,7 @@
 go get github.com/abeta-dev/go-libs/telemetry/otlp@v0.17.0
 ```
 
-Because `telemetry/otlp` does not depend on the root `github.com/abeta-dev/go-libs` module, importing it does not pull `gin` or `pgx` into your service.
+Because `telemetry/otlp` has zero `replace` directives and does not depend on the root `github.com/abeta-dev/go-libs` module, importing it does not pull `gin` or `pgx` into your service.
 
 ## Quickstart
 
@@ -51,37 +51,46 @@ func main() {
 
 Use `otlp.New(ctx, opts...)` instead of `otlp.Init(ctx, opts...)` when you want an instance-scoped `*otlp.Provider` without mutating OpenTelemetry process globals (for example, to pass `p.TracerProvider()` into `telemetry.WithTracerProvider`).
 
+## Options & Lifecycle API
+
+- **Entrypoints & Types**: `New`, `Init`, `Provider`, `Option`, `ErrInvalidConfig`
+- **Resource & Identity**: `WithServiceName`, `WithServiceVersion`, `WithEnvironment`, `WithResourceAttributes`
+- **Transport & Auth**: `WithEndpoint`, `WithInsecure`, `WithHeaders` (canonicalized via `http.CanonicalHeaderKey` and validated fail-fast against RFC 7230 names and CRLF/NUL/control bytes), `WithTimeout`, `WithCompression` (`true` -> gzip, `false` -> none), `WithGzip` (sugar for `WithCompression(true)`), `WithTLSConfig` (defensively cloned `*tls.Config`), `WithHTTPClient` (takes precedence over `WithTimeout` and `WithTLSConfig` per OTel semantics)
+- **Sampling, Propagation & Testing Seams**: `WithSampler`, `WithMetricInterval`, `WithPropagator`, `WithEnvLookup` (100% hermetic — never leaks real `os.Environ()` headers, compression, protocol, timeout, or resource attributes), `WithSpanExporter`, `WithMetricReader`
+- **Provider Methods (all nil-receiver safe)**: `TracerProvider()`, `MeterProvider()`, `Propagator()`, `TracesEnabled()`, `MetricsEnabled()`, `Enabled()`, `ForceFlush(ctx)`, `Shutdown(ctx)`
+
 ## Environment Variables & Precedence
 
-Explicit functional options always win over environment variables (except `OTEL_SDK_DISABLED=true`, which disables all signals, and `OTEL_<SIGNAL>_EXPORTER=none`, which disables that signal).
+Explicit functional options always win over environment variables (except `OTEL_SDK_DISABLED=true`, which is evaluated first as an unconditional kill-switch even if other `OTEL_*` variables are invalid, and `OTEL_<SIGNAL>_EXPORTER=none`, which disables that signal).
 
 | Variable | Effect |
 | :--- | :--- |
-| `OTEL_SDK_DISABLED` | `true` (case-insensitive) forces a pure no-op `Provider` with zero exporter creation or network dials. |
+| `OTEL_SDK_DISABLED` | `true` (case-insensitive) unconditionally returns a pure no-op `Provider` before parsing other `OTEL_*` variables. |
 | `OTEL_SERVICE_NAME` | Sets `service.name` (overridden by `WithServiceName`). |
 | `OTEL_RESOURCE_ATTRIBUTES` | W3C baggage-style `k1=v1,k2=v2` resource attributes (percent-decoded). |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base collector URL; `/v1/traces` and `/v1/metrics` are appended. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base collector URL; `/v1/traces` and `/v1/metrics` are appended. Userinfo, empty hostnames, fragments, and control chars are rejected fail-closed without echoing secrets. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full traces URL used as-is (no path appended). |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Full metrics URL used as-is (no path appended). |
-| `OTEL_EXPORTER_OTLP_HEADERS` | Percent-decoded `k=v` headers (signal-specific `TRACES_HEADERS` / `METRICS_HEADERS` override). |
-| `OTEL_EXPORTER_OTLP_INSECURE` | `true` uses `http://` for scheme-less endpoints (default: `https://`). |
-| `OTEL_EXPORTER_OTLP_PROTOCOL` | Only `http/protobuf` (or empty) is accepted; other values fail fast with `ErrInvalidConfig`. |
-| `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip` or `none` (signal-specific overrides supported). |
-| `OTEL_EXPORTER_OTLP_TIMEOUT` | Positive integer milliseconds per export (signal-specific overrides supported). |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Percent-decoded `k=v` headers (signal-specific `TRACES_HEADERS` / `METRICS_HEADERS` override; keys canonicalized via `http.CanonicalHeaderKey`; errors never leak raw values). |
+| `OTEL_EXPORTER_OTLP_INSECURE` | `true` uses `http://` for scheme-less endpoints (default: `https://`; signal-specific `TRACES_INSECURE` / `METRICS_INSECURE` supported). |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | Only `http/protobuf` (or empty) is accepted; other values fail fast with `ErrInvalidConfig` citing the exact env var name. |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip` or `none` (signal-specific overrides supported; overridden by `WithCompression(bool)` / `WithGzip()`). |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` | Positive integer milliseconds per export, bounded against `int64` duration overflow (default `10s`; signal-specific overrides supported). |
 | `OTEL_TRACES_EXPORTER` / `OTEL_METRICS_EXPORTER` | `otlp` (default) or `none`. |
-| `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` (default), `always_on`, `always_off`, `parentbased_always_off`, `traceidratio`, `parentbased_traceidratio`. |
-| `OTEL_METRIC_EXPORT_INTERVAL` | Positive integer milliseconds for the periodic metric reader. |
-| `OTEL_PROPAGATORS` | Comma-separated `tracecontext`, `baggage`, `none` (default: `tracecontext,baggage`). |
+| `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` (default), `always_on`, `always_off`, `parentbased_always_off`, `traceidratio`, `parentbased_traceidratio` (`NaN` / `±Inf` rejected fail-closed). |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Positive integer milliseconds for the periodic metric reader (bounded against `int64` duration overflow). |
+| `OTEL_PROPAGATORS` | Comma-separated `tracecontext`, `baggage`, `none` (default: `tracecontext,baggage`; overridden by `WithPropagator`). |
 
 ## Resource Attribute Note
 
 `WithEnvironment` sets `deployment.environment.name` (the stable OpenTelemetry semantic convention in OTel v1.48+). If a backend still queries the legacy `deployment.environment` key, also pass `otlp.WithResourceAttributes(attribute.String("deployment.environment", env))`.
 
-## Shutdown & Error Semantics
+## Shutdown, Rollback & Error Semantics
 
-- `Shutdown(ctx)` is idempotent (`sync.Once`), safe for concurrent calls, flushes both trace and metric pipelines bounded by `ctx`, and returns `errors.Join` across any pipeline shutdown errors.
-- Unconfigured signals return real OpenTelemetry no-op providers (`tracenoop.NewTracerProvider()`, `metricnoop.NewMeterProvider()`), so callers never need nil checks.
-- Invalid configuration fails fast with a wrapped `otlp.ErrInvalidConfig` instead of silently dropping telemetry; if metrics initialization fails after traces are built, traces are shut down before returning the joined error.
+- `Shutdown(ctx)` is idempotent (`sync.Once`), nil-receiver safe, safe for concurrent calls, flushes both trace and metric pipelines bounded by `ctx`, and returns `errors.Join` across any pipeline shutdown errors.
+- `ForceFlush(ctx)` flushes pending spans and metrics without stopping pipelines, is nil-receiver safe, and joins any flush errors.
+- Unconfigured or `nil` `*Provider` receivers return real OpenTelemetry no-op providers (`tracenoop.NewTracerProvider()`, `metricnoop.NewMeterProvider()`, no-op propagator), so callers never need nil checks.
+- Invalid configuration fails fast with a wrapped `otlp.ErrInvalidConfig` without ever echoing raw header values or URL userinfo credentials; if metrics initialization fails after traces are built, traces are shut down using a detached 5-second timeout (`context.WithoutCancel(ctx)`) before returning the joined error.
 - `Init` leaves global providers and propagators untouched when initialization fails or when no signal is enabled.
 
 ## Verification
@@ -90,6 +99,6 @@ Explicit functional options always win over environment variables (except `OTEL_
 cd telemetry/otlp
 go mod verify
 go vet ./...
-GODEBUG=asyncpreemptoff=1 go test -race -cover ./...
+go test -race -cover ./...
 golangci-lint run -c ../../.golangci.yml ./...
 ```

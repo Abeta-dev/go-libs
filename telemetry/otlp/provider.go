@@ -17,6 +17,7 @@ import (
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
@@ -24,7 +25,7 @@ import (
 )
 
 // Provider owns the OpenTelemetry trace and metric pipelines created by New or Init.
-// A Provider whose signals are not configured hands out no-op providers, so callers never need nil checks.
+// A nil or unconfigured Provider hands out no-op providers, so callers never need nil checks.
 type Provider struct {
 	tp   *sdktrace.TracerProvider
 	mp   *sdkmetric.MeterProvider
@@ -34,38 +35,63 @@ type Provider struct {
 	err  error
 }
 
-// TracerProvider returns the trace provider (a no-op provider when tracing is not configured).
+// TracerProvider returns the trace provider (a no-op provider when p is nil or tracing is not configured).
 func (p *Provider) TracerProvider() trace.TracerProvider {
-	if p.tp == nil {
+	if p == nil || p.tp == nil {
 		return tracenoop.NewTracerProvider()
 	}
 	return p.tp
 }
 
-// MeterProvider returns the meter provider (a no-op provider when metrics are not configured).
+// MeterProvider returns the meter provider (a no-op provider when p is nil or metrics are not configured).
 func (p *Provider) MeterProvider() metric.MeterProvider {
-	if p.mp == nil {
+	if p == nil || p.mp == nil {
 		return metricnoop.NewMeterProvider()
 	}
 	return p.mp
 }
 
-// Propagator returns the configured text-map propagator (OTEL_PROPAGATORS, default tracecontext+baggage).
-func (p *Provider) Propagator() propagation.TextMapPropagator { return p.prop }
+// Propagator returns the configured text-map propagator (OTEL_PROPAGATORS, default tracecontext+baggage),
+// or a no-op propagator when p is nil.
+func (p *Provider) Propagator() propagation.TextMapPropagator {
+	if p == nil || p.prop == nil {
+		return propagation.NewCompositeTextMapPropagator()
+	}
+	return p.prop
+}
 
 // TracesEnabled reports whether a real trace pipeline was created.
-func (p *Provider) TracesEnabled() bool { return p.tp != nil }
+func (p *Provider) TracesEnabled() bool { return p != nil && p.tp != nil }
 
 // MetricsEnabled reports whether a real metric pipeline was created.
-func (p *Provider) MetricsEnabled() bool { return p.mp != nil }
+func (p *Provider) MetricsEnabled() bool { return p != nil && p.mp != nil }
 
 // Enabled reports whether any signal is active. When false the Provider is a pure no-op.
-func (p *Provider) Enabled() bool { return p.tp != nil || p.mp != nil }
+func (p *Provider) Enabled() bool { return p != nil && (p.tp != nil || p.mp != nil) }
 
-// Shutdown flushes and stops both pipelines. It is safe to call more than once and from
-// multiple goroutines; every call returns the result of the first. Pass a context with a
+// ForceFlush flushes pending spans and metrics without stopping the pipelines.
+// Safe to call on a nil or unconfigured Provider and concurrently from multiple goroutines.
+func (p *Provider) ForceFlush(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
+	var errs []error
+	if p.tp != nil {
+		errs = append(errs, p.tp.ForceFlush(ctx))
+	}
+	if p.mp != nil {
+		errs = append(errs, p.mp.ForceFlush(ctx))
+	}
+	return errors.Join(errs...)
+}
+
+// Shutdown flushes and stops both pipelines. It is safe to call on a nil Provider, more than once,
+// and from multiple goroutines; every call returns the result of the first. Pass a context with a
 // deadline to bound the final flush.
 func (p *Provider) Shutdown(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
 	p.once.Do(func() {
 		var errs []error
 		if p.tp != nil {
@@ -107,15 +133,19 @@ func Init(ctx context.Context, opts ...Option) (*Provider, error) {
 }
 
 func build(ctx context.Context, c *config) (*Provider, error) {
-	prop, err := propagatorFromEnv(c.env(envPropagators))
+	if c.sdkDisabled() {
+		prop := c.propagator
+		if prop == nil {
+			prop = defaultPropagator()
+		}
+		return &Provider{prop: prop}, nil
+	}
+	prop, err := c.resolvePropagator()
 	if err != nil {
 		return nil, err
 	}
 	p := &Provider{prop: prop}
-	if c.sdkDisabled() {
-		return p, nil
-	}
-	res, err := c.resource()
+	res, err := c.resource(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +165,9 @@ func build(ctx context.Context, c *config) (*Provider, error) {
 	if metricsOn {
 		if p.mp, err = c.buildMetrics(ctx, res, metricsURL); err != nil {
 			if p.tp != nil {
-				err = errors.Join(err, p.tp.Shutdown(ctx))
+				rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackShutdownTimeout)
+				defer cancel()
+				err = errors.Join(err, p.tp.Shutdown(rbCtx))
 			}
 			return nil, err
 		}
@@ -161,14 +193,14 @@ func (c *config) signalActive(s signal, injected bool) (endpointURL string, acti
 	return u, u != "", err
 }
 
-func (c *config) resource() (*resource.Resource, error) {
+func (c *config) resource(ctx context.Context) (*resource.Resource, error) {
 	envAttrs, err := parseKeyValues(envResourceAttrs, c.env(envResourceAttrs))
 	if err != nil {
 		return nil, err
 	}
 	merged := make(map[string]string, len(envAttrs)+3)
-	for k, v := range envAttrs {
-		merged[k] = v
+	for _, pair := range envAttrs {
+		merged[pair.key] = pair.value
 	}
 	if v := c.env(envServiceName); v != "" {
 		merged["service.name"] = v
@@ -187,7 +219,7 @@ func (c *config) resource() (*resource.Resource, error) {
 		kvs = append(kvs, attribute.String(k, v))
 	}
 	kvs = append(kvs, c.attrs...)
-	return resource.Merge(resource.Default(), resource.NewSchemaless(kvs...))
+	return resource.New(ctx, resource.WithTelemetrySDK(), resource.WithAttributes(kvs...))
 }
 
 func (c *config) buildTraces(ctx context.Context, res *resource.Resource, endpointURL string) (*sdktrace.TracerProvider, error) {
@@ -210,7 +242,7 @@ func (c *config) buildTraces(ctx context.Context, res *resource.Resource, endpoi
 		}
 	}
 	return sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exp),
+		sdktrace.WithBatcher(pinnedResourceSpanExporter{SpanExporter: exp, res: res}),
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sampler),
 	), nil
@@ -239,42 +271,59 @@ func (c *config) buildMetrics(ctx context.Context, res *resource.Resource, endpo
 		if interval > 0 {
 			ropts = append(ropts, sdkmetric.WithInterval(interval))
 		}
-		reader = sdkmetric.NewPeriodicReader(exp, ropts...)
+		reader = sdkmetric.NewPeriodicReader(pinnedResourceMetricExporter{Exporter: exp, res: res}, ropts...)
 	}
 	return sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(res)), nil
 }
 
 func defaultTraceExporter(ctx context.Context, hs httpSettings) (sdktrace.SpanExporter, error) {
-	opts := []otlptracehttp.Option{otlptracehttp.WithEndpointURL(hs.url)}
-	if len(hs.headers) > 0 {
-		opts = append(opts, otlptracehttp.WithHeaders(hs.headers))
-	}
-	if hs.timeout > 0 {
-		opts = append(opts, otlptracehttp.WithTimeout(hs.timeout))
-	}
+	comp := otlptracehttp.NoCompression
 	if hs.gzip {
-		opts = append(opts, otlptracehttp.WithCompression(otlptracehttp.GzipCompression))
+		comp = otlptracehttp.GzipCompression
+	}
+	opts := []otlptracehttp.Option{
+		otlptracehttp.WithEndpointURL(hs.url),
+		otlptracehttp.WithEncoding(otlptracehttp.EncodingProtobuf),
+		otlptracehttp.WithHeaders(hs.headers),
+		otlptracehttp.WithTimeout(hs.timeout),
+		otlptracehttp.WithCompression(comp),
+	}
+	if hs.tlsConfig != nil {
+		opts = append(opts, otlptracehttp.WithTLSClientConfig(hs.tlsConfig))
+	}
+	if hs.httpClient != nil {
+		opts = append(opts, otlptracehttp.WithHTTPClient(hs.httpClient))
 	}
 	return otlptracehttp.New(ctx, opts...)
 }
 
 func defaultMetricExporter(ctx context.Context, hs httpSettings) (sdkmetric.Exporter, error) {
-	opts := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpointURL(hs.url)}
-	if len(hs.headers) > 0 {
-		opts = append(opts, otlpmetrichttp.WithHeaders(hs.headers))
-	}
-	if hs.timeout > 0 {
-		opts = append(opts, otlpmetrichttp.WithTimeout(hs.timeout))
-	}
+	comp := otlpmetrichttp.NoCompression
 	if hs.gzip {
-		opts = append(opts, otlpmetrichttp.WithCompression(otlpmetrichttp.GzipCompression))
+		comp = otlpmetrichttp.GzipCompression
+	}
+	opts := []otlpmetrichttp.Option{
+		otlpmetrichttp.WithEndpointURL(hs.url),
+		otlpmetrichttp.WithHeaders(hs.headers),
+		otlpmetrichttp.WithTimeout(hs.timeout),
+		otlpmetrichttp.WithCompression(comp),
+	}
+	if hs.tlsConfig != nil {
+		opts = append(opts, otlpmetrichttp.WithTLSClientConfig(hs.tlsConfig))
+	}
+	if hs.httpClient != nil {
+		opts = append(opts, otlpmetrichttp.WithHTTPClient(hs.httpClient))
 	}
 	return otlpmetrichttp.New(ctx, opts...)
 }
 
+func defaultPropagator() propagation.TextMapPropagator {
+	return propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
+}
+
 func propagatorFromEnv(raw string) (propagation.TextMapPropagator, error) {
 	if raw == "" {
-		return propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}), nil
+		return defaultPropagator(), nil
 	}
 	var props []propagation.TextMapPropagator
 	for _, name := range strings.Split(raw, ",") {
@@ -289,4 +338,37 @@ func propagatorFromEnv(raw string) (propagation.TextMapPropagator, error) {
 		}
 	}
 	return propagation.NewCompositeTextMapPropagator(props...), nil
+}
+
+// pinnedResourceSpan overrides ReadOnlySpan.Resource so that sdktrace.WithResource's
+// internal merge of resource.Environment() never leaks OS env vars past WithEnvLookup.
+type pinnedResourceSpan struct {
+	sdktrace.ReadOnlySpan
+	res *resource.Resource
+}
+
+func (s pinnedResourceSpan) Resource() *resource.Resource { return s.res }
+
+type pinnedResourceSpanExporter struct {
+	sdktrace.SpanExporter
+	res *resource.Resource
+}
+
+func (e pinnedResourceSpanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	pinned := make([]sdktrace.ReadOnlySpan, len(spans))
+	for i, sp := range spans {
+		pinned[i] = pinnedResourceSpan{ReadOnlySpan: sp, res: e.res}
+	}
+	return e.SpanExporter.ExportSpans(ctx, pinned)
+}
+
+type pinnedResourceMetricExporter struct {
+	sdkmetric.Exporter
+	res *resource.Resource
+}
+
+func (e pinnedResourceMetricExporter) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
+	cloned := *rm
+	cloned.Resource = e.res
+	return e.Exporter.Export(ctx, &cloned)
 }

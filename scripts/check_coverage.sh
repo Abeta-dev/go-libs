@@ -185,6 +185,31 @@ while IFS= read -r line; do
     fi
 done <<< "${PER_PKG_OUTPUT}"
 
+# Verify standalone telemetry/otlp submodule 100.0% statement coverage when present
+if [ -f "${ROOT_DIR}/telemetry/otlp/go.mod" ]; then
+    echo ""
+    echo "========================================================"
+    echo "🛡️ Verifying Standalone Submodule Coverage: telemetry/otlp"
+    echo "========================================================"
+    OTLP_COV_FILE="${ROOT_DIR}/telemetry/otlp/coverage.out"
+    rm -f "${OTLP_COV_FILE}"
+    if (cd "${ROOT_DIR}/telemetry/otlp" && go test -race -coverprofile=coverage.out ./... >/dev/null) && [ -s "${OTLP_COV_FILE}" ]; then
+        OTLP_COV_STR=$(cd "${ROOT_DIR}/telemetry/otlp" && go tool cover -func=coverage.out | awk '/^total:/ {print $3}')
+        rm -f "${OTLP_COV_FILE}"
+        echo "==> Submodule telemetry/otlp Statement Coverage: ${OTLP_COV_STR}"
+        if [ "${OTLP_COV_STR}" != "100.0%" ]; then
+            echo "❌ Submodule telemetry/otlp failed strict requirement: ${OTLP_COV_STR} != 100.0%"
+            FAILED_PACKAGES+=("telemetry/otlp (${OTLP_COV_STR} != 100.0%)")
+        else
+            echo "   - telemetry/otlp: measured ${OTLP_COV_STR} == 100.0% ✅"
+        fi
+    else
+        rm -f "${OTLP_COV_FILE}"
+        echo "❌ Submodule telemetry/otlp tests failed during coverage generation"
+        FAILED_PACKAGES+=("telemetry/otlp (test/coverage generation failed)")
+    fi
+fi
+
 # Generate Shields.io endpoint badge JSON
 COLOR="brightgreen"
 if (( $(echo "${GLOBAL_COV} < 90.0" | bc -l) )); then

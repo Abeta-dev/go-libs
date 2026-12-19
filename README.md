@@ -21,14 +21,14 @@ Shared, zero-business-logic Go libraries and middleware for cloud-native microse
 > - ⚡ **[Performance Benchmarks](BENCHMARKS.md)**  
 > - 📝 **[Decisions & Architecture Records](docs/adr/0001-domain-decoupling-and-audit-sink.md)**  
 
-Each package is independently importable, fully tested with verified statement coverage across critical paths, and has **no dependency on any external business domain layer**. All packages live under one `go.mod` to guarantee version lock-step across every service that imports them.
+Each package is independently importable, fully tested with verified statement coverage across critical paths, and has **no dependency on any external business domain layer**. All 64 root packages live under the root `go.mod` BOM to guarantee version lock-step across every service that imports them, while heavy optional SDK integrations (`telemetry/otlp` in `telemetry/otlp/go.mod`) live in opt-in standalone submodules so their dependency graphs never leak into root module consumers.
 
-### Multi-Package "BOM" Architecture
+### Multi-Package Root "BOM" + Opt-In Standalone Submodules
 
-This repository uses a **Single Module Monorepo** pattern. There is only *one* `go.mod` file at the root of `go-libs`. 
+This repository uses a **Single-Module Root BOM** (`go.mod` at the root of `go-libs`) covering all 64 core packages, paired with opt-in standalone submodules (currently [`telemetry/otlp`](telemetry/otlp/README.md) with its own `telemetry/otlp/go.mod` and synchronized `telemetry/otlp/v0.17.0` release tag) for heavy SDK integrations.
 
 **Why is this the best "BOM" (Bill of Materials) way?**
-By having a single `github.com/abeta-dev/go-libs@v0.17.0` import, you guarantee that all internal packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) are perfectly synced to the same tested release threshold across all your microservices. It prevents version drifting between interconnected middleware packages natively.
+By keeping all 64 core packages under `github.com/abeta-dev/go-libs@v0.17.0` while isolating heavy optional SDK exporters in standalone submodules (`github.com/abeta-dev/go-libs/telemetry/otlp@v0.17.0`), you guarantee version lock-step across interconnected middleware packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) without forcing OpenTelemetry SDK/exporter dependencies into root consumers.
 
 ### Minimal-Footprint Imports
 

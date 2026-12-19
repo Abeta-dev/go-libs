@@ -10,23 +10,26 @@ fmt-check:
 	@test -z "$$(gofmt -l .)" || (echo "❌ Unformatted files detected. Run 'gofmt -w .':" && gofmt -l . && exit 1)
 	@echo "✅ All Go files are formatted with gofmt."
 
-# Run golangci-lint across all packages
+# Run golangci-lint across root packages and standalone submodules
 lint:
 	$(GOLANGCI_LINT) run ./...
+	cd telemetry/otlp && $(GOLANGCI_LINT) run -c ../../.golangci.yml ./...
 
 # Run standard unit tests (fast, excludes scale tests)
 test:
 	go test -v ./...
+	cd telemetry/otlp && go test -v ./...
 
 # Run tests with the Go race detector enabled
 test-race:
 	go test -race ./...
+	cd telemetry/otlp && go test -race ./...
 
 # Run scale and 1-minute load tests
 test-scale:
 	go test -v -tags=scale -timeout=15m ./examples/microservice/...
 
-# Run comprehensive statement coverage gate script (global >=90%, pkg >=85%, ginmw ==100%)
+# Run comprehensive statement coverage gate script (global >=90%, pkg >=85%, ginmw ==100%, telemetry/otlp ==100%)
 coverage:
 	./scripts/check_coverage.sh
 
@@ -45,11 +48,13 @@ fuzz:
 # Run resilience concurrency stress matrix under race detector
 stress:
 	go test -race -count=10 -v ./circuitbreaker/... ./ratelimit/... ./workerpool/... ./cache/... ./idempotency/... ./shutdown/... ./retry/...
+	cd telemetry/otlp && go test -race -count=10 -v ./...
 
-# Tidy go module dependencies
+# Tidy go module dependencies across root and standalone submodules
 tidy:
 	go mod tidy
+	cd telemetry/otlp && go mod tidy
 
 # Clean build and test artifacts
 clean:
-	rm -f coverage.out coverage_ginmw.out
+	rm -f coverage.out coverage_ginmw.out telemetry/otlp/coverage.out
