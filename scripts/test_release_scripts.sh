@@ -25,6 +25,14 @@ git -c user.name='go-libs release fixture' \
 
 GIT_TAG="${TARGET_TAG}" ./scripts/check_version.sh >/dev/null
 
+# Also verify nested telemetry/otlp submodule tag support in check_version.sh.
+SUBMODULE_TAG="telemetry/otlp/${TARGET_TAG}"
+git tag -d "${SUBMODULE_TAG}" >/dev/null 2>&1 || true
+git -c user.name='go-libs release fixture' \
+  -c user.email='release-fixture@invalid.example' \
+  tag -a "${SUBMODULE_TAG}" -m 'submodule tagged-checkout fixture' HEAD
+GIT_TAG="${SUBMODULE_TAG}" ./scripts/check_version.sh >/dev/null
+
 # A successful baseline audit must remain successful after Go creates read-only
 # files in its temporary module cache. The baseline script uses the source
 # checkout's configured remote, so run it there rather than in the fixture clone.
@@ -77,6 +85,14 @@ fi
 rm -f release-manifest.json
 if ./scripts/verify_release.sh invalid >/dev/null 2>&1; then
   echo 'verify_release.sh accepted an invalid release tag' >&2
+  exit 1
+fi
+test -s release-manifest.json
+python3 -m json.tool release-manifest.json >/dev/null
+rm -f release-manifest.json
+
+if ./scripts/verify_release.sh telemetry/otlp/invalid >/dev/null 2>&1; then
+  echo 'verify_release.sh accepted an invalid telemetry/otlp submodule tag' >&2
   exit 1
 fi
 test -s release-manifest.json

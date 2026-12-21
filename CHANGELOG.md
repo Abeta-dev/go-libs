@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-19
+
+### Added
+- `telemetry/otlp`: Added optional standalone OTLP/HTTP bootstrap submodule (`ErrInvalidConfig`, `Option`, `WithServiceName`, `WithServiceVersion`, `WithEnvironment`, `WithResourceAttributes`, `WithEndpoint`, `WithInsecure`, `WithHeaders`, `WithTimeout`, `WithCompression`, `WithGzip`, `WithTLSConfig`, `WithHTTPClient`, `WithPropagator`, `WithSampler`, `WithMetricInterval`, `WithEnvLookup`, `WithSpanExporter`, `WithMetricReader`, `Provider`, `New`, `Init`, `TracerProvider`, `MeterProvider`, `Propagator`, `TracesEnabled`, `MetricsEnabled`, `Enabled`, `ForceFlush`, `Shutdown`) in its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, `golang.org/x/net` `v0.64.0`, `golang.org/x/sys` `v0.51.0`, `golang.org/x/text` `v0.45.0`, zero `replace` directives, zero coupling to root `go.mod`). Configures traces and metrics from standard `OTEL_*` environment variables (including signal-specific `OTEL_EXPORTER_OTLP_[TRACES_|METRICS_]INSECURE`) with explicit option overrides, nil-receiver safety on all `*Provider` methods, `ForceFlush(ctx)`, idempotent concurrent-safe `Shutdown(ctx)` joining errors with `errors.Join`, and `100.0%` statement coverage.
+
+### Security
+- `telemetry/otlp`: Redacted raw header values and endpoint userinfo from all `ErrInvalidConfig` errors (reporting only exact env var name, 1-based entry index, and validated key name), rejected URL userinfo, empty hostnames, fragments, and control characters fail-closed, canonicalized and validated RFC 7230 header names and CRLF/NUL/control header values deterministically via `http.CanonicalHeaderKey` (eliminating env-vs-option auth token collision), sealed `WithEnvLookup` 100% hermetically against real `os.Environ()` headers/compression/protocol/timeout/resource-attribute leaks, rejected `NaN`/`±Inf` in `OTEL_TRACES_SAMPLER_ARG` and `int64` duration overflow in `parseMillis`, evaluated `OTEL_SDK_DISABLED=true` unconditionally before other env parsing, and used a detached 5s timeout (`context.WithoutCancel`) for partial-init trace rollback.
+
+### Documentation
+- **Release `v0.17.0` Multi-Module Release, Supply-Chain, CI & Grounding Sync**: Extended `.github/workflows/release.yml`, `scripts/verify_release.sh`, `scripts/test_release_workflow.sh`, and `scripts/test_release_scripts.sh` for dual-tag releases (`vX.Y.Z` + `telemetry/otlp/vX.Y.Z`) and `telemetry/otlp` verification; wired `telemetry/otlp` into `.github/workflows/ci.yml` (`golangci-lint`, `go mod verify`, `go vet`, `-race`, `100.0%` coverage, `govulncheck`, CycloneDX SBOM), `.github/workflows/codeql.yml` (manual multi-module build), `.github/workflows/nightly.yml` (`-race -count=10`), `scripts/check_coverage.sh`, `scripts/module_agent_review.sh`, `scripts/check_version.sh` (including `telemetry/README.md` & `telemetry/otlp/README.md`), `.github/module-agents.json`, `.github/dependabot.yml`, `.github/CODEOWNERS`, and `Makefile`; regenerated `docs/CODEGRAPH.md` (64 root packages / 51 Depth-0 leaves / 58 minimal-footprint leaves / 1543 root AST symbols + 31 `telemetry/otlp` exported symbols) and synchronized `AGENTS.md`, `README.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `llms.txt` / `docs/llms.txt`, `docs/index.html`, `skills/*/SKILL.md`, `docs_truth_test.go`, and `.github` agent instructions.
+
 ## [0.16.0] - 2026-12-18
 
 ### Security

@@ -41,11 +41,16 @@ if [ "${LATEST_CHANGELOG_VER}" != "${README_GET_VER}" ]; then
 fi
 
 if [ -n "${CURRENT_TAG}" ]; then
-  if ! [[ "${CURRENT_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+  TAG_SEMVER=""
+  if [[ "${CURRENT_TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?)$ ]]; then
+    TAG_SEMVER="${BASH_REMATCH[1]}"
+  elif [[ "${CURRENT_TAG}" =~ ^telemetry/otlp/v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?)$ ]]; then
+    TAG_SEMVER="${BASH_REMATCH[1]}"
+  else
     echo "❌ Error: current tag is not a SemVer release tag: ${CURRENT_TAG}"
     exit 1
   fi
-  if [ "${CURRENT_TAG#v}" != "${README_GET_VER}" ]; then
+  if [ "${TAG_SEMVER}" != "${README_GET_VER}" ]; then
     echo "❌ Error: tagged checkout ${CURRENT_TAG} does not match README.md go get version (v${README_GET_VER})"
     exit 1
   fi
@@ -173,7 +178,7 @@ if [ -z "${GO_BASELINE}" ]; then
   exit 1
 fi
 
-STALE_GO_REFS=$(grep -n -E 'Go `?1\.25(\.0|\+)?`?|go1\.25\+' README.md CONTRIBUTING.md docs/*.md docs/adr/*.md 2>/dev/null || true)
+STALE_GO_REFS=$(grep -n -E 'Go `?1\.25(\.0|\+)?`?|go1\.25\+' README.md CONTRIBUTING.md docs/*.md docs/adr/*.md telemetry/README.md telemetry/otlp/README.md 2>/dev/null || true)
 if [ -n "${STALE_GO_REFS}" ]; then
   echo "❌ Error: Found current documentation claims below the Go ${GO_BASELINE} baseline:"
   echo "${STALE_GO_REFS}"
@@ -181,7 +186,7 @@ if [ -n "${STALE_GO_REFS}" ]; then
 fi
 echo "✅ Current documentation claims match the Go ${GO_BASELINE} baseline."
 
-STALE_TAG_REFS=$(grep -n -E "@v[0-9]+[a-zA-Z0-9._-]*" README.md CONTRIBUTING.md docs/*.md docs/adr/*.md 2>/dev/null | grep -v "@v${README_GET_VER}" | grep -v "RELEASE_BASELINE.md" || true)
+STALE_TAG_REFS=$(grep -n -E "@v[0-9]+[a-zA-Z0-9._-]*" README.md CONTRIBUTING.md docs/*.md docs/adr/*.md telemetry/README.md telemetry/otlp/README.md 2>/dev/null | grep -v "@v${README_GET_VER}" | grep -v "RELEASE_BASELINE.md" || true)
 if [ -n "${STALE_TAG_REFS}" ]; then
   echo "❌ Error: Found stale or invalid module tag references (must match @v${README_GET_VER}):"
   echo "${STALE_TAG_REFS}"

@@ -177,12 +177,32 @@ for agent in activated_agents:
     aid = agent["id"]
     owned_files = sorted(set(agent_files[aid]))
     owned_pkgs = set(agent.get("packages", []))
+    owned_submodules = set(agent.get("submodules", []))
 
-    # Determine which owned Go packages were touched and exist on disk
+    # Determine which owned standalone Go submodules were touched
+    touched_submodules = []
+    for sub in sorted(owned_submodules):
+        sub_prefix = sub + "/"
+        if any(f.startswith(sub_prefix) for f in owned_files) and os.path.isfile(
+            os.path.join(sub, "go.mod")
+        ):
+            touched_submodules.append(sub)
+
+    sub_prefixes = tuple(s + "/" for s in owned_submodules)
+
+    # Determine which owned root Go packages were touched and exist on disk
+    # (excluding files belonging to nested standalone submodules)
     touched_pkgs = []
     for pkg in sorted(owned_pkgs):
         pkg_prefix = pkg + "/"
-        if any(f.startswith(pkg_prefix) for f in owned_files) and os.path.isdir(pkg):
+        if (
+            any(
+                f.startswith(pkg_prefix)
+                and not (sub_prefixes and f.startswith(sub_prefixes))
+                for f in owned_files
+            )
+            and os.path.isdir(pkg)
+        ):
             go_files = [fn for fn in os.listdir(pkg) if fn.endswith(".go")]
             if go_files:
                 touched_pkgs.append(pkg)
@@ -196,6 +216,7 @@ for agent in activated_agents:
     # ------------------------------------------------------------------
     test_passed = True
     test_summary = "✅ N/A (Non-Go Paths)"
+    test_parts = []
 
     if touched_pkgs:
         pkg_args = ["./" + p for p in touched_pkgs]
@@ -203,12 +224,12 @@ for agent in activated_agents:
         passed_cases = len(re.findall(r"^--- PASS:", out, flags=re.MULTILINE))
         failed_cases = re.findall(r"^--- FAIL:\s+(\S+)", out, flags=re.MULTILINE)
         if rc == 0:
-            test_summary = f"✅ PASS (`{passed_cases}` tests, `-race` clean)"
+            test_parts.append(f"`{passed_cases}` tests, `-race` clean")
         else:
             test_passed = False
             overall_passed = False
             fail_names = ", ".join(failed_cases) if failed_cases else "build/test error"
-            test_summary = f"❌ FAIL (`{fail_names}`)"
+            test_parts.append(f"FAIL `{fail_names}`")
             diag_lines = []
             for line in out.splitlines():
                 if (
@@ -227,6 +248,39 @@ for agent in activated_agents:
                     "details": "\n".join(diag_lines),
                 }
             )
+
+    for sub in touched_submodules:
+        rc, out = run_cmd(["go", "test", "-race", "-v", "./..."], cwd=sub)
+        passed_cases = len(re.findall(r"^--- PASS:", out, flags=re.MULTILINE))
+        failed_cases = re.findall(r"^--- FAIL:\s+(\S+)", out, flags=re.MULTILINE)
+        if rc == 0:
+            test_parts.append(f"`{sub}`: `{passed_cases}` tests, `-race` clean")
+        else:
+            test_passed = False
+            overall_passed = False
+            fail_names = ", ".join(failed_cases) if failed_cases else "build/test error"
+            test_parts.append(f"`{sub}` FAIL `{fail_names}`")
+            diag_lines = [
+                line
+                for line in out.splitlines()
+                if "--- FAIL:" in line
+                or ".go:" in line
+                or "FAIL\t" in line
+                or "WARNING: DATA RACE" in line
+            ] or out.splitlines()[-25:]
+            failure_diagnostics.append(
+                {
+                    "agent": agent["handle"],
+                    "category": f"Submodule Unit & Race Tests (`{sub}`)",
+                    "details": "\n".join(diag_lines),
+                }
+            )
+
+    if touched_pkgs or touched_submodules:
+        if test_passed:
+            test_summary = "✅ PASS (" + "; ".join(test_parts) + ")"
+        else:
+            test_summary = "❌ FAIL (" + "; ".join(test_parts) + ")"
     elif aid == "platform-governance":
         gov_checks = []
         if any(f.startswith("scripts/") for f in owned_files) and os.path.isfile(
@@ -278,7 +332,7 @@ for agent in activated_agents:
     # ------------------------------------------------------------------
     cov_passed = True
     cov_summary = "✅ N/A (Non-Package)"
-    if touched_pkgs:
+    if touched_pkgs or touched_submodules:
         pkg_covs = []
         uncovered_funcs = []
         for pkg in touched_pkgs:
@@ -324,6 +378,56 @@ for agent in activated_agents:
                                     f"{parts[0]} ({parts[1]}): {parts[-1]}"
                                 )
                 pkg_covs.append(f"`{pkg}`: {total_pct:.1f}%")
+                if total_pct < required_cov:
+                    cov_passed = False
+                    overall_passed = False
+            finally:
+                if os.path.exists(cov_file):
+                    os.remove(cov_file)
+
+        for sub in touched_submodules:
+            with tempfile.NamedTemporaryFile(suffix=".cov", delete=False) as tf:
+                cov_file = tf.name
+            try:
+                rc, out = run_cmd(
+                    ["go", "test", f"-coverprofile={cov_file}", "./..."], cwd=sub
+                )
+                if (
+                    rc != 0
+                    or not os.path.exists(cov_file)
+                    or os.path.getsize(cov_file) == 0
+                ):
+                    cov_passed = False
+                    overall_passed = False
+                    pkg_covs.append(f"`{sub}`: FAIL")
+                    failure_diagnostics.append(
+                        {
+                            "agent": agent["handle"],
+                            "category": f"Submodule Statement Coverage (`{sub}`)",
+                            "details": out
+                            or f"Failed to generate coverage profile for {sub}",
+                        }
+                    )
+                    continue
+
+                rc_func, func_out = run_cmd(
+                    ["go", "tool", "cover", f"-func={cov_file}"], cwd=sub
+                )
+                total_pct = 0.0
+                for line in func_out.splitlines():
+                    if line.startswith("total:"):
+                        parts = line.split()
+                        if parts:
+                            total_pct = float(parts[-1].rstrip("%"))
+                    else:
+                        parts = line.split()
+                        if len(parts) >= 3 and parts[-1].endswith("%"):
+                            pct = float(parts[-1].rstrip("%"))
+                            if pct < required_cov:
+                                uncovered_funcs.append(
+                                    f"{parts[0]} ({parts[1]}): {parts[-1]}"
+                                )
+                pkg_covs.append(f"`{sub}`: {total_pct:.1f}%")
                 if total_pct < required_cov:
                     cov_passed = False
                     overall_passed = False
@@ -378,8 +482,27 @@ for agent in activated_agents:
                 overall_passed = False
                 lint_issues.append(f"golangci-lint:\n{out_gl}")
 
+    abs_golangci_cfg = os.path.abspath(".golangci.yml")
+    for sub in touched_submodules:
+        rc_vet, out_vet = run_cmd(["go", "vet", "./..."], cwd=sub)
+        if rc_vet != 0:
+            lint_passed = False
+            any_lint_failed = True
+            overall_passed = False
+            lint_issues.append(f"go vet ({sub}):\n{out_vet}")
+
+        if has_golangci and os.path.isfile(abs_golangci_cfg):
+            rc_gl, out_gl = run_cmd(
+                ["golangci-lint", "run", "-c", abs_golangci_cfg, "./..."], cwd=sub
+            )
+            if rc_gl != 0:
+                lint_passed = False
+                any_lint_failed = True
+                overall_passed = False
+                lint_issues.append(f"golangci-lint ({sub}):\n{out_gl}")
+
     if lint_passed:
-        if touched_pkgs:
+        if touched_pkgs or touched_submodules:
             tools = "`gofmt` + `go vet`" + (
                 " + `golangci-lint`" if has_golangci else ""
             )
@@ -401,6 +524,40 @@ for agent in activated_agents:
     # ------------------------------------------------------------------
     domain_passed = True
     domain_checks = []
+
+    for sub in touched_submodules:
+        rc_mv, out_mv = run_cmd(["go", "mod", "verify"], cwd=sub)
+        if rc_mv != 0:
+            domain_passed = False
+            overall_passed = False
+            failure_diagnostics.append(
+                {
+                    "agent": agent["handle"],
+                    "category": f"Submodule Integrity (`{sub}`)",
+                    "details": out_mv,
+                }
+            )
+            continue
+        gomod_text = open(os.path.join(sub, "go.mod"), "r", encoding="utf-8").read()
+        has_replace = any(
+            line.strip().startswith("replace ") for line in gomod_text.splitlines()
+        )
+        has_root_dep = any(
+            "github.com/abeta-dev/go-libs" in line and not line.strip().startswith("module ")
+            for line in gomod_text.splitlines()
+        )
+        if has_replace or has_root_dep:
+            domain_passed = False
+            overall_passed = False
+            failure_diagnostics.append(
+                {
+                    "agent": agent["handle"],
+                    "category": f"Submodule Isolation (`{sub}/go.mod`)",
+                    "details": "Standalone submodule must have zero replace directives and zero dependency on root github.com/abeta-dev/go-libs.",
+                }
+            )
+        else:
+            domain_checks.append(f"Submodule isolation ({sub})")
 
     touched_leafs = [p for p in touched_pkgs if p in leaf_packages]
     if touched_leafs and os.path.isfile("scripts/check_leaf_imports.sh"):
@@ -429,7 +586,7 @@ for agent in activated_agents:
                 "check_version", ["./scripts/check_version.sh"]
             )
             if rc_ver == 0:
-                domain_checks.append("Version & 41-pkg parity")
+                domain_checks.append("Version & 64-pkg parity")
             else:
                 domain_passed = False
                 overall_passed = False

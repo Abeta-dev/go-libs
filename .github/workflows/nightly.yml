@@ -56,3 +56,5 @@ jobs:
             ./revocation/... \
             ./batcher/... \
             ./runtimesettings/...
+          echo "Running -race -count=10 on telemetry/otlp standalone submodule..."
+          (cd telemetry/otlp && go test -race -count=10 -v ./...)

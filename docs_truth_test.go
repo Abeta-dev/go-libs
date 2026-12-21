@@ -400,6 +400,11 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			document:    "buildinfo/README.md",
 			exports:     []string{"Info", "Current", "Merge"},
 		},
+		{
+			packageName: "telemetry/otlp",
+			document:    "telemetry/otlp/README.md",
+			exports:     []string{"ErrInvalidConfig", "Option", "Provider", "New", "Init", "WithServiceName", "WithServiceVersion", "WithEnvironment", "WithResourceAttributes", "WithEndpoint", "WithInsecure", "WithHeaders", "WithTimeout", "WithCompression", "WithGzip", "WithTLSConfig", "WithHTTPClient", "WithPropagator", "WithSampler", "WithMetricInterval", "WithEnvLookup", "WithSpanExporter", "WithMetricReader"},
+		},
 	} {
 		assertion := assertion
 		t.Run(assertion.packageName, func(t *testing.T) {

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Guard the release workflow's idempotent manifest behavior without requiring a
-# GitHub token or creating a release during local verification.
+# Guard the release workflow's idempotent manifest and multi-module behavior without
+# requiring a GitHub token or creating a release during local verification.
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="${ROOT_DIR}/.github/workflows/release.yml"
 
@@ -15,6 +15,8 @@ require() {
   fi
 }
 
+require 'trigger on nested telemetry/otlp submodule tags' "'telemetry/otlp/v*'"
+require 'verify telemetry/otlp submodule in gate-ci-and-verify' '(cd telemetry/otlp && go mod verify && go test -race ./...)'
 require 'retain the Actions release-manifest artifact on every outcome' 'if: always()'
 require 'upload release-manifest.json as an Actions artifact' 'path: release-manifest.json'
 require 'retain the Actions manifest artifact for 90 days' 'retention-days: 90'

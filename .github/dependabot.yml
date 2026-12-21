@@ -4,6 +4,7 @@ updates:
     directories:
       - "/"
       - "/examples/microservice"
+      - "/telemetry/otlp"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
