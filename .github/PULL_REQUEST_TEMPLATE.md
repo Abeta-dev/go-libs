@@ -21,7 +21,7 @@
 ## Mandatory Quality & Security Gates
 - [ ] `./scripts/check_secrets.sh` passed with **0 leaked credentials or verified TruffleHog findings**.
 - [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 64-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
-- [ ] `./scripts/check_leaf_imports.sh` passed (all 50 Depth-0 pure leaves and 57 minimal-footprint leaf packages remain isolated).
+- [ ] `./scripts/check_leaf_imports.sh` passed (all 51 Depth-0 pure leaves and 58 minimal-footprint leaf packages remain isolated).
 - [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 64 packages and zero badge drift.
 - [ ] `go test -race ./...` and `(cd examples/microservice && go test -race -cover ./...)` passed with **0 data races** and **100.0% coverage**.
 - [ ] `golangci-lint run ./...` passed with **0 issues**.

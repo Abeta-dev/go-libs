@@ -33,7 +33,7 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "idempotency",
 			document:    "README.md",
-			exports:     []string{"NewMemoryStore", "NewPGStore", "Store", "WithKeyScope", "WithMaxResponseBytes"},
+			exports:     []string{"NewMemoryStore", "Store", "WithKeyScope", "WithMaxResponseBytes"},
 		},
 		{
 			packageName: "idempotency/pgstore",
@@ -48,7 +48,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "ratelimit",
 			document:    "README.md",
-			exports:     []string{"RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+		},
+		{
+			packageName: "ratelimit",
+			document:    "ratelimit/README.md",
+			exports:     []string{"RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "recovery",
@@ -293,12 +298,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "ginmw",
 			document:    "README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "MetricsSnapshot", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "MetricsSnapshot", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "GlobalRateLimitWithOptions", "AuthRateLimitWithOptions", "RateLimitWithLimiterOptions"},
 		},
 		{
 			packageName: "ginmw",
 			document:    "ginmw/README.md",
-			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver"},
+			exports:     []string{"FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "GlobalRateLimitWithOptions", "AuthRateLimitWithOptions", "RateLimitWithLimiterOptions"},
 		},
 		{
 			packageName: "impersonation",

@@ -92,7 +92,24 @@ router.Use(ginmw.GlobalRateLimit())
 authGroup.Use(ginmw.AuthRateLimit())
 
 // The underlying ratelimit.New(capacity, window) is also available for custom limits
+
+// Behind a reverse proxy (Caddy, nginx, load balancer) configure trusted proxies explicitly.
+// Without them the key is the direct peer: client-supplied X-Forwarded-For / X-Real-IP are ignored.
+// Add WithStrictXFFSuffix() for fail-closed XFF parsing, WithMaxKeys(...) on Global/Auth (or the
+// underlying limiter) to bound memory under IP floods, and WithIPv6PrefixMask(64) to prevent IPv6
+// /64 host-bit rotation bypass.
+trusted := []ratelimit.Option{
+    ratelimit.WithTrustedProxies("127.0.0.1/32", "10.0.0.0/8"),
+    ratelimit.WithStrictXFFSuffix(),
+    ratelimit.WithIgnoreXRealIP(),
+    ratelimit.WithIPv6PrefixMask(64),
+}
+router.Use(ginmw.GlobalRateLimitWithOptions(append(trusted, ratelimit.WithMaxKeys(100_000))...))
+authGroup.Use(ginmw.AuthRateLimitWithOptions(append(trusted, ratelimit.WithMaxKeys(100_000))...))
+router.Use(ginmw.RateLimitWithLimiterOptions(limiter, trusted...)) // honours all ratelimit.Option settings
 ```
+
+> **Behaviour change in `v0.16.0`**: `RateLimitWithLimiter` no longer keys by gin's `c.ClientIP()` (which trusts every proxy by default and is therefore spoofable), and both `RateLimitWithLimiter` and `RateLimitWithLimiterOptions` delegate directly to `ratelimit.NewWithLimiterOptions` (atomic `AllowRemaining`, dynamic `Retry-After`, full `RateLimit-*` headers, and full `ratelimit.Option` support). Behind a reverse proxy, use `GlobalRateLimitWithOptions`, `AuthRateLimitWithOptions`, or `RateLimitWithLimiterOptions` with `ratelimit.WithTrustedProxies(...)`, `ratelimit.WithStrictXFFSuffix()`, `ratelimit.WithIgnoreXRealIP()`, and `ratelimit.WithMaxKeys(...)`. Pass `ginmw.LegacyClientIPKeyFunc` to keep the old keying explicitly (deprecated; removal `>= v0.18.0`).
 
 ### Body Limits
 
@@ -205,6 +222,6 @@ api.Use(ginmw.RBAC(provider))
 | DB error in `RBAC(provider)` | `RBAC` middleware → `500 RBAC_ERROR` (fails closed) |
 | Missing JWT (before RBAC) | `RBAC` injects empty permissions; `Can()` returns false |
 | User demoted mid-session | Next request: DB returned empty perm, `RequirePermission` → `403` |
-| Rate limit exceeded | `429 Too Many Requests` + `Retry-After: 60` header |
+| Rate limit exceeded | `429 Too Many Requests` + dynamic `Retry-After` & `RateLimit-*` headers |
 | Body over limit | `413 Request Entity Too Large` |
 | Preflight OPTIONS | CORS handler returns `204` immediately without touching DB |

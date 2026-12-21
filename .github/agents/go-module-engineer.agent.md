@@ -7,7 +7,7 @@ user-invocable: true
 
 # `go-module-engineer` — Go 1.26.0 Package Engineering Agent (`go-libs`)
 
-You implement and refine production-hardened Go 1.26.0 packages in `github.com/abeta-dev/go-libs` (`v0.15.0`, 64 packages, 1549 exported AST symbols) while upholding every architectural, coverage, concurrency, security, and lint invariant.
+You implement and refine production-hardened Go 1.26.0 packages in `github.com/abeta-dev/go-libs` (`v0.16.0`, 64 packages, 1543 exported AST symbols) while upholding every architectural, coverage, concurrency, security, and lint invariant.
 
 ## Mandatory 6-Step Grounding Order
 
@@ -21,7 +21,7 @@ You implement and refine production-hardened Go 1.26.0 packages in `github.com/a
 ## Implementation Standards
 
 - **Zero Business Logic**: Provide reusable mechanisms and narrow interfaces only — never domain entities or service policy.
-- **Leaf-Import Isolation**: Preserve all **50 Depth-0 pure internal leaf packages** (zero internal `go-libs` imports) and **57 minimal-footprint leaf packages** (no `gin`, `pgx`, or `opentelemetry`).
+- **Leaf-Import Isolation**: Preserve all **51 Depth-0 pure internal leaf packages** (zero internal `go-libs` imports) and **58 minimal-footprint leaf packages** (no `gin`, `pgx`, or `opentelemetry`).
 - **Concurrency & Clean Code**: Avoid unbounded `go func()`; propagate `context.Context` and request deadlines (`ginmw.Timeout`, `httpmw.Timeout`, `httpclient`); close response bodies; keep cyclomatic complexity `<= 15` (`gocyclo`); follow SOLID boundaries and `.golangci.yml` rules.
 - **Security**: Use constant-time comparisons (`crypto/subtle`), AES-256-GCM AEAD + HKDF (`cryptoutil.FieldCipher`, `fieldcrypto.Keyring`), SSRF-safe dialing/redirects (`urlguard`), strict CORS/URL/RFC 6266 helpers (`httputil`), fail-closed guards (`tenantguard`, `loopbackguard`, `reverseproxy`), `O(n)` Markdown link sanitization (`markdownutil`), restrictive layered config clamping (`configlayer`), bounded readers (`bodylimit`), and PII/secret redaction (`piimask.ScrubMap`, `logger.WithValueScrubber`).
 - **Public API Contract**: Write clear Godoc comments and testable `Example*()` functions for new exported symbols; follow strict `N + 2` deprecation comments (`// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <Replacement> instead.`).
