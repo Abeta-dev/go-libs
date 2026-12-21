@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-21
+
+### Added
+- `fieldcrypto`: Added `WithBlindIndexEmptyPassthrough` so callers can independently control whether empty (post-normalized) inputs to `BlindIndex` pass through as `""` or compute deterministic HMAC-SHA256 digests (`WithEmptyPassthrough(true)` paired with `WithBlindIndexEmptyPassthrough(false)` preserves empty-string passthrough on `Encrypt`/`Decrypt` while still hashing empty inputs in `BlindIndex` and verifying them via `VerifyBlindIndex`; leaving `WithBlindIndexEmptyPassthrough` unset inherits `WithEmptyPassthrough` for full backward compatibility).
+- `ratelimit`: Added `RealIPStrict` and `StrictRealIPOptions` for fail-closed client IP extraction that always ignores `X-Real-IP`, enforces strict right-to-left `X-Forwarded-For` suffix traversal (`WithStrictXFFSuffix` + `WithIgnoreXRealIP`), and returns canonical `ExtractIP` of `r.RemoteAddr` when trusted proxies are empty or the direct peer is untrusted; documented why untrusted-header deployments behind reverse proxies should prefer `RealIPStrict` over backward-compatible `RealIP`.
+- `httputil`: Added stdlib-only bounded JSON request decoders `DecodeJSON`, `DecodeOptionalJSON`, `DecodeJSONOptions`, `DefaultMaxJSONBodyBytes` (`1 << 20`), and sentinel errors `ErrEmptyBody`, `ErrBodyTooLarge`, `ErrUnknownField`, `ErrNullBody`, `ErrTrailingData`, and `ErrInvalidJSON`, safely handling nil requests/bodies, `http.NoBody`, chunked and HTTP/2 requests (`r.ContentLength == -1`) with empty or JSON-whitespace-only bodies, `http.MaxBytesReader` limits, unknown-field rejection, optional top-level null rejection, trailing tokens, and malformed payloads while preserving Depth-0 stdlib-only leaf isolation.
+
+### Documentation
+- **Release `v0.18.0` Hardening, Fuzzing, CodeGraph & Grounding Sync**: Wired `FuzzDecodeJSON` into `.github/workflows/ci.yml` alongside extended `FuzzRealIP` strict-mode invariants; regenerated `docs/CODEGRAPH.md` (64 root packages / 51 Depth-0 leaves / 58 minimal-footprint leaves / 1556 root AST symbols + 31 `telemetry/otlp` exported symbols) and synchronized `AGENTS.md`, `README.md`, `SECURITY.md`, `TESTING_PARAMETERS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `llms.txt` / `docs/llms.txt`, `docs/index.html`, `skills/*/SKILL.md`, package READMEs, `docs_truth_test.go`, and `.github` agent instructions.
+
 ## [0.17.0] - 2026-12-19
 
 ### Added

@@ -48,12 +48,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "ratelimit",
 			document:    "README.md",
-			exports:     []string{"RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "ratelimit",
 			document:    "ratelimit/README.md",
-			exports:     []string{"RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "recovery",
@@ -128,12 +128,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httputil",
 			document:    "README.md",
-			exports:     []string{"NewCORSApplier", "MergeVaryHeaders", "HTTPSPreviewOriginPattern", "MatchCORSOrigin", "ValidateSafeURL", "IsSafeHTTPURL", "IsSafeHTTPSURL", "SanitizeFilename", "FormatContentDisposition"},
+			exports:     []string{"DecodeJSON", "DecodeOptionalJSON", "DecodeJSONOptions", "DefaultMaxJSONBodyBytes", "ErrEmptyBody", "ErrBodyTooLarge", "ErrUnknownField", "ErrNullBody", "ErrTrailingData", "ErrInvalidJSON", "NewCORSApplier", "MergeVaryHeaders", "HTTPSPreviewOriginPattern", "MatchCORSOrigin", "ValidateSafeURL", "IsSafeHTTPURL", "IsSafeHTTPSURL", "SanitizeFilename", "FormatContentDisposition"},
 		},
 		{
 			packageName: "httputil",
 			document:    "httputil/README.md",
-			exports:     []string{"CORS", "CORSConfig", "NewCORSApplier", "MergeVaryHeaders", "HTTPSPreviewOriginPattern", "MatchCORSOrigin"},
+			exports:     []string{"DecodeJSON", "DecodeOptionalJSON", "DecodeJSONOptions", "DefaultMaxJSONBodyBytes", "ErrEmptyBody", "ErrBodyTooLarge", "ErrUnknownField", "ErrNullBody", "ErrTrailingData", "ErrInvalidJSON", "CORS", "CORSConfig", "NewCORSApplier", "MergeVaryHeaders", "HTTPSPreviewOriginPattern", "MatchCORSOrigin"},
 		},
 		{
 			packageName: "loopbackguard",
@@ -198,12 +198,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fieldcrypto",
 			document:    "README.md",
-			exports:     []string{"Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "WithVersionPrefix"},
+			exports:     []string{"Keyring", "NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "WithBlindIndexEmptyPassthrough", "WithVersionPrefix"},
 		},
 		{
 			packageName: "fieldcrypto",
 			document:    "fieldcrypto/README.md",
-			exports:     []string{"NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "WithVersionPrefix"},
+			exports:     []string{"NewKeyring", "WithLegacyKey", "WithInfo", "WithEncInfo", "WithMACInfo", "WithMACKey", "WithBlindIndexDerivator", "WithBlindIndexNormalizer", "WithEncoding", "WithEmptyPassthrough", "WithBlindIndexEmptyPassthrough", "WithVersionPrefix"},
 		},
 		{
 			packageName: "urlguard",

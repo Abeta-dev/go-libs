@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -90,6 +91,18 @@ func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 	return realIPWithConfig(r, cfg.realIP)
 }
 
+// StrictRealIPOptions returns a fail-closed RealIPOption set configured with
+// trusted proxies, WithStrictXFFSuffix(), and WithIgnoreXRealIP(). Combine it
+// with WithIPv6PrefixMask when passing to RealIPWithOptions,
+// KeyFuncWithRealIPOptions, or rate-limiting middleware constructors.
+func StrictRealIPOptions(trusted ...*net.IPNet) []RealIPOption {
+	return []RealIPOption{
+		WithTrustedIPNets(slices.Clone(trusted)...),
+		WithStrictXFFSuffix(),
+		WithIgnoreXRealIP(),
+	}
+}
+
 // RealIP extracts the client IP address from an HTTP request.
 // Security rules:
 //  1. Safe by default: If no trusted proxies are configured, it extracts the IP directly
@@ -102,8 +115,30 @@ func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 //     If all IPs in X-Forwarded-For are trusted, the leftmost valid IP is returned.
 //  4. Fallback: If X-Forwarded-For is absent or contains only invalid IPs, X-Real-IP is checked
 //     if the direct connection peer is a trusted proxy. Otherwise, r.RemoteAddr is returned.
+//
+// Untrusted-header hardening: RealIP preserves X-Real-IP fallback and lenient
+// X-Forwarded-For parsing for backward compatibility. For hardened deployments
+// behind reverse proxies where a client could inject X-Real-IP or malformed
+// X-Forwarded-For hops, prefer RealIPStrict (or RealIPWithOptions with
+// StrictRealIPOptions / WithIgnoreXRealIP() + WithStrictXFFSuffix()).
 func RealIP(r *http.Request, trusted ...*net.IPNet) string {
 	return realIPWithConfig(r, realIPConfig{trustedProxies: trusted})
+}
+
+// RealIPStrict extracts the client IP address fail-closed from an HTTP request.
+// Unlike RealIP, it always ignores X-Real-IP and enforces strict right-to-left
+// X-Forwarded-For suffix traversal (stopping fail-closed at the first malformed
+// or empty hop). When trusted is empty, r.RemoteAddr is not in trusted, or
+// X-Forwarded-For is absent or has a malformed rightmost hop, RealIPStrict
+// returns canonical ExtractIP(r.RemoteAddr) (or "" when r == nil).
+//
+// Equivalent to RealIPWithOptions(r, StrictRealIPOptions(trusted...)...).
+func RealIPStrict(r *http.Request, trusted ...*net.IPNet) string {
+	return realIPWithConfig(r, realIPConfig{
+		trustedProxies:  trusted,
+		ignoreXRealIP:   true,
+		strictXFFSuffix: true,
+	})
 }
 
 func realIPWithConfig(r *http.Request, cfg realIPConfig) string {
@@ -179,13 +214,18 @@ func parseXFF(xffValues []string, trusted []*net.IPNet, strictSuffix bool) strin
 
 	var leftmostValid string
 	for i := len(xffParts) - 1; i >= 0; i-- {
-		host := ExtractIP(xffParts[i])
-		ip := net.ParseIP(host)
-		if ip == nil {
-			if strictSuffix {
+		var ip net.IP
+		if strictSuffix {
+			parsed, ok := parseStrictXFFHost(xffParts[i])
+			if !ok {
 				break
 			}
-			continue
+			ip = parsed
+		} else {
+			ip = net.ParseIP(ExtractIP(xffParts[i]))
+			if ip == nil {
+				continue
+			}
 		}
 		leftmostValid = ip.String()
 		if !IsTrusted(ip, trusted) {
@@ -193,6 +233,35 @@ func parseXFF(xffValues []string, trusted []*net.IPNet, strictSuffix bool) strin
 		}
 	}
 	return leftmostValid
+}
+
+func parseStrictXFFHost(raw string) (net.IP, bool) {
+	if raw == "" {
+		return nil, false
+	}
+	addr, ok := parseStrictAddrOrAddrPort(raw)
+	if !ok || addr.Zone() != "" {
+		return nil, false
+	}
+	addr = addr.Unmap()
+	return net.IP(addr.AsSlice()), true
+}
+
+func parseStrictAddrOrAddrPort(raw string) (netip.Addr, bool) {
+	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		addr, err := netip.ParseAddr(raw[1 : len(raw)-1])
+		if err != nil || !addr.Is6() {
+			return netip.Addr{}, false
+		}
+		return addr, true
+	}
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		return addr, true
+	}
+	if ap, err := netip.ParseAddrPort(raw); err == nil {
+		return ap.Addr(), true
+	}
+	return netip.Addr{}, false
 }
 
 // RealIPWithProxies is a convenience helper that parses CIDR/IP strings and extracts the real IP.
@@ -255,16 +324,17 @@ func ParseCIDRorIP(s string) (*net.IPNet, error) {
 		_, ipNet, err := net.ParseCIDR(s)
 		return ipNet, err
 	}
-	ip := net.ParseIP(s)
-	if ip == nil {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
 		return nil, &net.ParseError{Type: "IP address", Text: s}
 	}
-	if ip.To4() != nil {
-		_, ipNet, err := net.ParseCIDR(s + "/32")
-		return ipNet, err
+	addr = addr.Unmap()
+	if addr.Is4() {
+		a4 := addr.As4()
+		return &net.IPNet{IP: net.IP(a4[:]), Mask: net.CIDRMask(32, 32)}, nil
 	}
-	_, ipNet, err := net.ParseCIDR(s + "/128")
-	return ipNet, err
+	a16 := addr.As16()
+	return &net.IPNet{IP: net.IP(a16[:]), Mask: net.CIDRMask(128, 128)}, nil
 }
 
 // ParseTrustedProxies parses multiple CIDRs or IP strings (including comma-separated lists).

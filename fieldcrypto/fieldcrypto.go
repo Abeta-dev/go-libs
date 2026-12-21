@@ -57,19 +57,21 @@ var (
 )
 
 type config struct {
-	info                string
-	encInfo             string
-	macInfo             string
-	versionPrefix       string
-	encoding            *base64.Encoding
-	legacyKey           []byte
-	legacyKeySet        bool
-	macKey              []byte
-	macKeySet           bool
-	blindIndexDerivator func(masterKey []byte) ([]byte, error)
-	normalizer          func(string) string
-	emptyPassthrough    bool
-	randReader          io.Reader
+	info                          string
+	encInfo                       string
+	macInfo                       string
+	versionPrefix                 string
+	encoding                      *base64.Encoding
+	legacyKey                     []byte
+	legacyKeySet                  bool
+	macKey                        []byte
+	macKeySet                     bool
+	blindIndexDerivator           func(masterKey []byte) ([]byte, error)
+	normalizer                    func(string) string
+	emptyPassthrough              bool
+	blindIndexEmptyPassthrough    bool
+	blindIndexEmptyPassthroughSet bool
+	randReader                    io.Reader
 }
 
 // Option configures a Keyring constructed by NewKeyring.
@@ -171,12 +173,27 @@ func WithEncoding(enc *base64.Encoding) Option {
 }
 
 // WithEmptyPassthrough controls whether empty strings pass through Encrypt,
-// Decrypt, and BlindIndex unchanged instead of encrypting empty ciphertexts or
-// returning ErrInvalidCiphertext. When enabled, VerifyBlindIndex returns false
-// for empty digests. Defaults to false.
+// Decrypt, and (unless overridden via WithBlindIndexEmptyPassthrough)
+// BlindIndex unchanged instead of encrypting empty ciphertexts or returning
+// ErrInvalidCiphertext. When blind-index empty passthrough is active,
+// VerifyBlindIndex returns false for empty digests. Defaults to false.
 func WithEmptyPassthrough(enabled bool) Option {
 	return func(c *config) {
 		c.emptyPassthrough = enabled
+	}
+}
+
+// WithBlindIndexEmptyPassthrough independently controls whether an empty
+// (post-normalized) input to BlindIndex returns "" instead of computing the
+// deterministic HMAC-SHA256 digest of "". When unset, BlindIndex inherits the
+// value configured via WithEmptyPassthrough (default false). Setting
+// WithEmptyPassthrough(true) alongside WithBlindIndexEmptyPassthrough(false)
+// preserves empty-string passthrough for Encrypt/Decrypt while still computing
+// deterministic blind-index digests for empty values.
+func WithBlindIndexEmptyPassthrough(enabled bool) Option {
+	return func(c *config) {
+		c.blindIndexEmptyPassthrough = enabled
+		c.blindIndexEmptyPassthroughSet = true
 	}
 }
 
@@ -194,16 +211,17 @@ func WithVersionPrefix(prefix string) Option {
 // authenticated decryption with optional legacy fallback, and cryptographically
 // domain-separated HMAC-SHA256 blind indexing.
 type Keyring struct {
-	mu               sync.RWMutex
-	closed           bool
-	encAEAD          cipher.AEAD
-	macKey           []byte
-	legacyAEAD       cipher.AEAD
-	prefix           string
-	encoding         *base64.Encoding
-	normalizer       func(string) string
-	emptyPassthrough bool
-	randReader       io.Reader
+	mu                         sync.RWMutex
+	closed                     bool
+	encAEAD                    cipher.AEAD
+	macKey                     []byte
+	legacyAEAD                 cipher.AEAD
+	prefix                     string
+	encoding                   *base64.Encoding
+	normalizer                 func(string) string
+	emptyPassthrough           bool
+	blindIndexEmptyPassthrough bool
+	randReader                 io.Reader
 }
 
 // NewKeyring derives isolated AES-256-GCM encryption and HMAC-SHA256 blind-index
@@ -250,15 +268,21 @@ func NewKeyring(masterKey []byte, opts ...Option) (*Keyring, error) {
 		return nil, err
 	}
 
+	blindIndexEmptyPassthrough := cfg.emptyPassthrough
+	if cfg.blindIndexEmptyPassthroughSet {
+		blindIndexEmptyPassthrough = cfg.blindIndexEmptyPassthrough
+	}
+
 	return &Keyring{
-		encAEAD:          encAEAD,
-		macKey:           macKey,
-		legacyAEAD:       legacyAEAD,
-		prefix:           cfg.versionPrefix,
-		encoding:         cfg.encoding,
-		normalizer:       cfg.normalizer,
-		emptyPassthrough: cfg.emptyPassthrough,
-		randReader:       cfg.randReader,
+		encAEAD:                    encAEAD,
+		macKey:                     macKey,
+		legacyAEAD:                 legacyAEAD,
+		prefix:                     cfg.versionPrefix,
+		encoding:                   cfg.encoding,
+		normalizer:                 cfg.normalizer,
+		emptyPassthrough:           cfg.emptyPassthrough,
+		blindIndexEmptyPassthrough: blindIndexEmptyPassthrough,
+		randReader:                 cfg.randReader,
 	}, nil
 }
 
@@ -380,8 +404,11 @@ func (k *Keyring) Encrypt(plaintext string) (string, error) {
 
 // EncryptWithAAD encrypts plaintext using AES-256-GCM bound to optional
 // additional authenticated data (AAD) and returns a version-prefixed base64
-// ciphertext.
+// ciphertext. Returns ErrKeyringClosed when k is nil or closed.
 func (k *Keyring) EncryptWithAAD(plaintext string, aad []byte) (string, error) {
+	if k == nil {
+		return "", ErrKeyringClosed
+	}
 	k.mu.RLock()
 	encAEAD := k.encAEAD
 	closed := k.closed
@@ -409,7 +436,11 @@ func (k *Keyring) Decrypt(ciphertext string) (string, error) {
 
 // DecryptWithAAD decrypts a versioned ciphertext (or an unversioned legacy
 // ciphertext when WithLegacyKey is configured) verifying the provided AAD.
+// Returns ErrKeyringClosed when k is nil or closed.
 func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) {
+	if k == nil {
+		return "", ErrKeyringClosed
+	}
 	k.mu.RLock()
 	encAEAD := k.encAEAD
 	legacyAEAD := k.legacyAEAD
@@ -432,18 +463,24 @@ func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) 
 
 // BlindIndex returns a deterministic lowercase hex-encoded HMAC-SHA256 digest
 // of value (canonicalized via WithBlindIndexNormalizer if configured) computed
-// with the keyring's MAC subkey. When WithEmptyPassthrough(true) is enabled,
-// an empty post-normalized value returns "". Returns "" after Close().
+// with the keyring's MAC subkey. When blind-index empty passthrough is active
+// (via WithBlindIndexEmptyPassthrough(true), or inherited from
+// WithEmptyPassthrough(true) when WithBlindIndexEmptyPassthrough is unset), an
+// empty post-normalized value returns "". Returns "" when k is nil or closed
+// (without invoking any configured normalizer).
 func (k *Keyring) BlindIndex(value string) string {
-	if k.normalizer != nil {
-		value = k.normalizer(value)
-	}
-	if k.emptyPassthrough && value == "" {
+	if k == nil {
 		return ""
 	}
 	k.mu.RLock()
 	defer k.mu.RUnlock()
 	if k.closed || len(k.macKey) == 0 {
+		return ""
+	}
+	if k.normalizer != nil {
+		value = k.normalizer(value)
+	}
+	if k.blindIndexEmptyPassthrough && value == "" {
 		return ""
 	}
 	mac := hmac.New(sha256.New, k.macKey)
@@ -453,9 +490,12 @@ func (k *Keyring) BlindIndex(value string) string {
 
 // VerifyBlindIndex reports in constant time whether expected matches the
 // keyring's lowercase hex-encoded BlindIndex digest for value. Returns false
-// when the computed digest is empty (such as under WithEmptyPassthrough(true)
-// or after Close()).
+// when k is nil, after Close(), or when the computed digest is empty (such as
+// when blind-index empty passthrough is active).
 func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
+	if k == nil {
+		return false
+	}
 	digest := k.BlindIndex(value)
 	if digest == "" {
 		return false
@@ -465,7 +505,11 @@ func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
 
 // IsEncrypted reports whether value carries the keyring's current version
 // prefix followed by a structurally valid strict base64-encoded AES-GCM payload.
+// Returns false when k is nil or closed.
 func (k *Keyring) IsEncrypted(value string) bool {
+	if k == nil {
+		return false
+	}
 	k.mu.RLock()
 	encAEAD := k.encAEAD
 	closed := k.closed
