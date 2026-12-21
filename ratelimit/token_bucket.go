@@ -4,11 +4,23 @@ package ratelimit
 
 import (
 	"container/list"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/abeta-dev/go-libs/clock"
 )
+
+func fullRefillDuration(capacity int, refillRate time.Duration) time.Duration {
+	if int64(capacity) > math.MaxInt64/int64(refillRate) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(capacity) * refillRate
+}
+
+func defaultTokenBucketIdleTimeout(capacity int, refillRate time.Duration) time.Duration {
+	return max(defaultIdleTimeout, fullRefillDuration(capacity, refillRate))
+}
 
 // TokenBucketLimiter implements the Token Bucket algorithm.
 // It permits bursts up to capacity and refills at a steady rate.
@@ -64,8 +76,8 @@ func NewTokenBucket(capacity int, refillRate time.Duration, opts ...Option) *Tok
 		maxKeys:     cfg.maxKeys,
 		clock:       clk,
 		lastGC:      clk.Now(),
-		gcInterval:  5 * time.Minute,
-		idleTimeout: 5 * time.Minute,
+		gcInterval:  defaultIdleTimeout,
+		idleTimeout: defaultTokenBucketIdleTimeout(capacity, refillRate),
 	}
 }
 
@@ -83,10 +95,10 @@ func (l *TokenBucketLimiter) initDefaults() {
 		l.clock = clock.NewReal()
 	}
 	if l.gcInterval <= 0 {
-		l.gcInterval = 5 * time.Minute
+		l.gcInterval = defaultIdleTimeout
 	}
 	if l.idleTimeout <= 0 {
-		l.idleTimeout = 5 * time.Minute
+		l.idleTimeout = defaultTokenBucketIdleTimeout(l.capacity, l.refillRate)
 	}
 	if l.lastGC.IsZero() {
 		l.lastGC = l.clock.Now()
@@ -168,13 +180,15 @@ func (l *TokenBucketLimiter) evictOldest() {
 }
 
 func (l *TokenBucketLimiter) maybeGC() {
-	if l.clock.Since(l.lastGC) < l.gcInterval {
+	now := l.clock.Now()
+	if now.Sub(l.lastGC) < l.gcInterval {
 		return
 	}
-	cutoff := l.clock.Now().Add(-l.idleTimeout)
+	fullRefill := fullRefillDuration(l.capacity, l.refillRate)
+	cutoff := now.Add(-l.idleTimeout)
 	for k, b := range l.buckets {
 		b.mu.Lock()
-		idle := b.last.Before(cutoff)
+		idle := now.Sub(b.last) >= fullRefill && b.last.Before(cutoff)
 		b.mu.Unlock()
 		if idle {
 			if b.elem != nil {
@@ -184,7 +198,7 @@ func (l *TokenBucketLimiter) maybeGC() {
 			delete(l.buckets, k)
 		}
 	}
-	l.lastGC = l.clock.Now()
+	l.lastGC = now
 }
 
 // Limit returns the configured burst capacity of the token bucket.
@@ -217,28 +231,38 @@ func (l *TokenBucketLimiter) AllowRemaining(key string) (allowed bool, remaining
 	return l.allowN(key, 1)
 }
 
+func calcRefill(tokens, capVal int, elapsed, rate time.Duration) (newTokens int, advanced time.Duration, capped bool) {
+	if elapsed <= 0 {
+		return tokens, 0, false
+	}
+	refill := elapsed / rate
+	if refill <= 0 {
+		return tokens, 0, false
+	}
+	if refill >= time.Duration(capVal-tokens) {
+		return capVal, 0, true
+	}
+	return tokens + int(refill), refill * rate, false
+}
+
 func (l *TokenBucketLimiter) allowN(key string, n int) (allowed bool, remaining int, retryAfter time.Duration) {
 	b, clk, capVal, rate := l.acquireBucket(key)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	now := clk.Now()
-	elapsed := now.Sub(b.last)
-	refill := int(elapsed / rate)
-	if refill > 0 {
-		b.tokens += refill
-		if b.tokens >= capVal {
-			b.tokens = capVal
-			b.last = now
-		} else {
-			b.last = b.last.Add(time.Duration(refill) * rate)
-		}
+	newTokens, advanced, capped := calcRefill(b.tokens, capVal, now.Sub(b.last), rate)
+	b.tokens = newTokens
+	if capped {
+		b.last = now
+	} else if advanced > 0 {
+		b.last = b.last.Add(advanced)
 	}
 
 	if b.tokens < n {
 		needed := n - b.tokens
 		sinceLast := max(time.Duration(0), now.Sub(b.last))
-		wait := max(time.Nanosecond, time.Duration(needed)*rate-sinceLast)
+		wait := max(time.Nanosecond, fullRefillDuration(needed, rate)-sinceLast)
 		return false, b.tokens, wait
 	}
 	b.tokens -= n
@@ -255,13 +279,7 @@ func (l *TokenBucketLimiter) Remaining(key string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	now := clk.Now()
-	elapsed := now.Sub(b.last)
-	refill := int(elapsed / rate)
-	tokens := b.tokens + refill
-	if tokens > capVal {
-		tokens = capVal
-	}
+	tokens, _, _ := calcRefill(b.tokens, capVal, clk.Now().Sub(b.last), rate)
 	return tokens
 }
 

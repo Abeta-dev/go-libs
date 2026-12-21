@@ -247,7 +247,7 @@ func TestParseWithOptions_LazyQuotesAndTruncateOnRowLimit(t *testing.T) {
 	t.Parallel()
 
 	// Bare quote inside unquoted field fails without LazyQuotes and succeeds with WithLazyQuotes(true).
-	lazyCSV := "id,title\n1,Acme 12\" Widget\n2,Beta\n3,Gamma\n"
+	lazyCSV := "id,title\n1,Abeta 12\" Widget\n2,Beta\n3,Gamma\n"
 	if _, err := csvimport.ParseWithOptions(strings.NewReader(lazyCSV), nil); err == nil {
 		t.Fatal("expected error for bare quote without LazyQuotes")
 	}
@@ -277,7 +277,7 @@ func TestParseWithOptions_LazyQuotesAndTruncateOnRowLimit(t *testing.T) {
 	if len(res.Rows) != 2 {
 		t.Fatalf("len(Rows) = %d, want 2", len(res.Rows))
 	}
-	if res.Rows[0].Values["title"] != `Acme 12" Widget` || res.Rows[1].Values["title"] != "Beta" {
+	if res.Rows[0].Values["title"] != `Abeta 12" Widget` || res.Rows[1].Values["title"] != "Beta" {
 		t.Fatalf("unexpected rows: %+v", res.Rows)
 	}
 

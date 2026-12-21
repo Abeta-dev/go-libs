@@ -871,3 +871,243 @@ func TestRealIPStrict_AndStrictRealIPOptions(t *testing.T) {
 		}
 	})
 }
+
+func TestParseCIDRorIP_IPv4MappedIPv6AndZoneRejection(t *testing.T) {
+	// "::ffff:10.0.0.1" previously became "::/32" (trusting 4B+ addresses).
+	ipNet, err := ParseCIDRorIP("::ffff:10.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseCIDRorIP(::ffff:10.0.0.1) unexpected err: %v", err)
+	}
+	if ipNet.String() != "10.0.0.1/32" {
+		t.Fatalf("ParseCIDRorIP(::ffff:10.0.0.1) = %q, want 10.0.0.1/32", ipNet.String())
+	}
+	if !ipNet.Contains(net.ParseIP("10.0.0.1")) || !ipNet.Contains(net.ParseIP("::ffff:10.0.0.1")) {
+		t.Fatal("10.0.0.1/32 must match both IPv4 and IPv4-mapped IPv6 forms of 10.0.0.1")
+	}
+	for _, untrusted := range []string{"10.0.0.2", "::1", "::ffff:203.0.113.5", "203.0.113.5", "0:0:1::1"} {
+		if ipNet.Contains(net.ParseIP(untrusted)) {
+			t.Fatalf("10.0.0.1/32 must NOT contain %s", untrusted)
+		}
+	}
+
+	// Zone IDs must be rejected.
+	for _, zoned := range []string{"fe80::1%eth0", "::1%lo0"} {
+		if got, err := ParseCIDRorIP(zoned); err == nil {
+			t.Fatalf("ParseCIDRorIP(%q) = %v, want parse error", zoned, got)
+		}
+	}
+
+	// End-to-end: WithTrustedProxies("::ffff:10.0.0.1") must not trust arbitrary peers.
+	reqUntrusted := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqUntrusted.RemoteAddr = "[::1]:1234"
+	reqUntrusted.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := RealIPWithOptions(reqUntrusted, WithTrustedProxies("::ffff:10.0.0.1")); got != "::1" {
+		t.Fatalf("untrusted ::1 must not be trusted by ::ffff:10.0.0.1 proxy rule, got %q", got)
+	}
+
+	reqTrusted := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqTrusted.RemoteAddr = "[::ffff:10.0.0.1]:443"
+	reqTrusted.Header.Set("X-Forwarded-For", "203.0.113.77")
+	if got := RealIPWithOptions(reqTrusted, WithTrustedProxies("::ffff:10.0.0.1")); got != "203.0.113.77" {
+		t.Fatalf("trusted ::ffff:10.0.0.1 proxy = %q, want 203.0.113.77", got)
+	}
+}
+
+func TestRealIPWithOptions_TrustedPlatformHeader(t *testing.T) {
+	t.Run("requires_trusted_proxy_and_ignores_spoofed_untrusted_peer", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "203.0.113.9:443"
+		req.Header.Set("CF-Connecting-IP", "198.51.100.1")
+
+		// No trusted proxies -> ignored.
+		if got := RealIPWithOptions(req, WithTrustedPlatformHeader("CF-Connecting-IP")); got != "203.0.113.9" {
+			t.Fatalf("without trusted proxies = %q, want 203.0.113.9", got)
+		}
+		// Untrusted peer -> ignored.
+		if got := RealIPWithOptions(req, WithTrustedProxies("10.0.0.0/8"), WithTrustedPlatformHeader("CF-Connecting-IP")); got != "203.0.113.9" {
+			t.Fatalf("untrusted peer = %q, want 203.0.113.9", got)
+		}
+	})
+
+	t.Run("trusted_peer_honours_platform_header_and_fails_closed", func(t *testing.T) {
+		opts := []RealIPOption{
+			WithTrustedProxies("10.0.0.0/8"),
+			WithTrustedPlatformHeader("x-vercel-forwarded-for"),
+			WithIPv6PrefixMask(64),
+		}
+
+		// Valid platform header wins over spoofed XFF and X-Real-IP.
+		reqValid := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqValid.RemoteAddr = "10.0.0.5:443"
+		reqValid.Header.Set("X-Vercel-Forwarded-For", "2001:0DB8:abcd:12::99")
+		reqValid.Header.Set("X-Forwarded-For", "1.1.1.1")
+		reqValid.Header.Set("X-Real-IP", "2.2.2.2")
+		if got := RealIPWithOptions(reqValid, opts...); got != "2001:db8:abcd:12::/64" {
+			t.Fatalf("valid platform header = %q, want 2001:db8:abcd:12::/64", got)
+		}
+
+		// Missing platform header fails closed to RemoteAddr (no fallback to spoofed XFF/X-Real-IP).
+		reqMissing := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqMissing.RemoteAddr = "10.0.0.5:443"
+		reqMissing.Header.Set("X-Forwarded-For", "1.1.1.1")
+		reqMissing.Header.Set("X-Real-IP", "2.2.2.2")
+		if got := RealIPWithOptions(reqMissing, opts...); got != "10.0.0.5" {
+			t.Fatalf("missing platform header = %q, want 10.0.0.5", got)
+		}
+
+		// Duplicate or malformed platform header fails closed to RemoteAddr.
+		reqDup := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqDup.RemoteAddr = "10.0.0.5:443"
+		reqDup.Header.Add("X-Vercel-Forwarded-For", "198.51.100.1")
+		reqDup.Header.Add("X-Vercel-Forwarded-For", "198.51.100.2")
+		if got := RealIPWithOptions(reqDup, opts...); got != "10.0.0.5" {
+			t.Fatalf("duplicate platform header = %q, want 10.0.0.5", got)
+		}
+
+		reqComma := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqComma.RemoteAddr = "10.0.0.5:443"
+		reqComma.Header.Set("X-Vercel-Forwarded-For", "198.51.100.1, 198.51.100.2")
+		if got := RealIPWithOptions(reqComma, opts...); got != "10.0.0.5" {
+			t.Fatalf("comma-list platform header = %q, want 10.0.0.5", got)
+		}
+
+		// Bracketed IPv6 and host:port forms succeed cleanly; malformed brackets,
+		// invalid ports, and IPv6 zone IDs fail closed to RemoteAddr.
+		for _, tc := range []struct {
+			raw  string
+			want string
+		}{
+			{"[2001:db8:abcd:12::77]", "2001:db8:abcd:12::/64"},
+			{"198.51.100.44:54321", "198.51.100.44"},
+			{"::ffff:198.51.100.44", "198.51.100.44"},
+			{"[[198.51.100.44]]", "10.0.0.5"},
+			{"[198.51.100.44]", "10.0.0.5"},
+			{"198.51.100.44:notaport", "10.0.0.5"},
+			{"[fe80::1%eth0]", "10.0.0.5"},
+			{"fe80::1%eth0", "10.0.0.5"},
+		} {
+			reqCase := httptest.NewRequest(http.MethodGet, "/", nil)
+			reqCase.RemoteAddr = "10.0.0.5:443"
+			reqCase.Header.Set("X-Vercel-Forwarded-For", tc.raw)
+			if got := RealIPWithOptions(reqCase, opts...); got != tc.want {
+				t.Fatalf("platform header %q = %q, want %q", tc.raw, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("blank_or_invalid_header_names_ignored", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "10.0.0.5:443"
+		req.Header.Set("X-Forwarded-For", "198.51.100.42")
+
+		for _, bad := range []string{"", "   ", "Bad Header", "X-Bad\r\n"} {
+			got := RealIPWithOptions(req, WithTrustedProxies("10.0.0.0/8"), WithTrustedPlatformHeader(bad))
+			if got != "198.51.100.42" {
+				t.Fatalf("invalid platform header %q should be ignored; got %q, want 198.51.100.42", bad, got)
+			}
+		}
+	})
+}
+
+func TestRealIPWithOptions_StrictAndTrustedPlatformHeaderCombined(t *testing.T) {
+	trusted := ParseTrustedProxies("10.0.0.0/8", "172.16.0.0/12")
+	strictWithPlatform := append(
+		StrictRealIPOptions(trusted...),
+		WithTrustedPlatformHeader("CF-Connecting-IP"),
+		WithIPv6PrefixMask(64),
+	)
+
+	t.Run("platform_header_takes_precedence_over_spoofed_xff_and_x_real_ip", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/edge", nil)
+		req.RemoteAddr = "10.0.0.7:443"
+		req.Header.Set("CF-Connecting-IP", "2001:0DB8:abcd:0012::0099")
+		req.Header.Set("X-Forwarded-For", "198.51.100.1, 172.16.10.5")
+		req.Header.Set("X-Real-IP", "198.51.100.2")
+
+		if got := RealIPWithOptions(req, strictWithPlatform...); got != "2001:db8:abcd:12::/64" {
+			t.Fatalf("strict+platform header = %q, want 2001:db8:abcd:12::/64", got)
+		}
+		// RealIPStrict (without platform header) still traverses XFF fail-closed and ignores X-Real-IP.
+		if got := RealIPStrict(req, trusted...); got != "198.51.100.1" {
+			t.Fatalf("RealIPStrict() = %q, want 198.51.100.1", got)
+		}
+	})
+
+	t.Run("missing_or_malformed_platform_header_fails_closed_even_with_valid_xff", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			values []string
+		}{
+			{name: "missing", values: nil},
+			{name: "malformed", values: []string{"not-an-ip"}},
+			{name: "duplicate", values: []string{"198.51.100.1", "198.51.100.2"}},
+			{name: "zoned_ipv6", values: []string{"fe80::1%eth0"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/edge", nil)
+				req.RemoteAddr = "10.0.0.7:443"
+				for _, v := range tc.values {
+					req.Header.Add("CF-Connecting-IP", v)
+				}
+				req.Header.Set("X-Forwarded-For", "203.0.113.50, 172.16.10.5")
+				req.Header.Set("X-Real-IP", "203.0.113.60")
+
+				if got := RealIPWithOptions(req, strictWithPlatform...); got != "10.0.0.7" {
+					t.Fatalf("%s: got %q, want 10.0.0.7", tc.name, got)
+				}
+			})
+		}
+	})
+
+	t.Run("untrusted_peer_ignores_platform_header_and_xff", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/edge", nil)
+		req.RemoteAddr = "203.0.113.99:5000"
+		req.Header.Set("CF-Connecting-IP", "198.51.100.1")
+		req.Header.Set("X-Forwarded-For", "198.51.100.2")
+
+		if got := RealIPWithOptions(req, strictWithPlatform...); got != "203.0.113.99" {
+			t.Fatalf("untrusted peer = %q, want 203.0.113.99", got)
+		}
+	})
+
+	t.Run("invalid_platform_header_name_preserves_strict_xff_and_ignore_x_real_ip", func(t *testing.T) {
+		fallbackOpts := append(StrictRealIPOptions(trusted...), WithTrustedPlatformHeader("Bad Header"))
+
+		reqXRIOnly := httptest.NewRequest(http.MethodGet, "/edge", nil)
+		reqXRIOnly.RemoteAddr = "10.0.0.7:443"
+		reqXRIOnly.Header.Set("X-Real-IP", "198.51.100.77")
+		if got := RealIPWithOptions(reqXRIOnly, fallbackOpts...); got != "10.0.0.7" {
+			t.Fatalf("X-Real-IP must remain ignored: got %q, want 10.0.0.7", got)
+		}
+
+		reqBadHop := httptest.NewRequest(http.MethodGet, "/edge", nil)
+		reqBadHop.RemoteAddr = "10.0.0.7:443"
+		reqBadHop.Header.Set("X-Forwarded-For", "203.0.113.10, garbage, 172.16.10.5")
+		if got := RealIPWithOptions(reqBadHop, fallbackOpts...); got != "172.16.10.5" {
+			t.Fatalf("strict XFF must stop fail-closed at malformed hop: got %q, want 172.16.10.5", got)
+		}
+	})
+
+	t.Run("middleware_composition_enforces_strict_platform_header_bucket", func(t *testing.T) {
+		h := New(1, time.Minute, strictWithPlatform...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		// Two requests from the same /64 in CF-Connecting-IP with rotating XFF share one bucket.
+		for i, xff := range []string{"198.51.100.1", "198.51.100.2"} {
+			req := httptest.NewRequest(http.MethodGet, "/edge", nil)
+			req.RemoteAddr = "10.0.0.7:443"
+			req.Header.Set("CF-Connecting-IP", "2001:db8:abcd:12::1")
+			req.Header.Set("X-Forwarded-For", xff)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			want := http.StatusOK
+			if i == 1 {
+				want = http.StatusTooManyRequests
+			}
+			if rec.Code != want {
+				t.Fatalf("req %d: status = %d, want %d", i, rec.Code, want)
+			}
+		}
+	})
+}

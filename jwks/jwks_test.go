@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/abeta-dev/go-libs/jwks"
 )
@@ -241,5 +243,128 @@ func TestJWKS_PackageLevelHelper(t *testing.T) {
 	resolver := jwks.NewResolver()
 	if _, err := resolver.GetECPublicKey("wrong-kid", server.URL); err == nil {
 		t.Fatal("expected error for mismatched kid")
+	}
+}
+
+func TestJWKS_IssuerIsolationSoleKeyCachingNonBlockingFetchAndCurveValidation(t *testing.T) {
+	privA, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privB, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	xA, yA := testExtractXY(t, &privA.PublicKey)
+	xB, yB := testExtractXY(t, &privB.PublicKey)
+
+	var hitsA atomic.Int32
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hitsA.Add(1)
+		_ = json.NewEncoder(w).Encode(jwks.Set{
+			Keys: []jwks.Key{{KID: "shared-kid", KTY: "EC", Crv: "P-256", X: xA, Y: yA}},
+		})
+	}))
+	defer srvA.Close()
+
+	inFlightStarted := make(chan struct{})
+	releaseFetch := make(chan struct{})
+	var hitsB atomic.Int32
+	var blockOnce atomic.Bool
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hitsB.Add(1)
+		if blockOnce.CompareAndSwap(false, true) {
+			close(inFlightStarted)
+			<-releaseFetch
+		}
+		_ = json.NewEncoder(w).Encode(jwks.Set{
+			Keys: []jwks.Key{{KID: "shared-kid", KTY: "EC", Crv: "P-256", X: xB, Y: yB}},
+		})
+	}))
+	defer srvB.Close()
+
+	resolver := jwks.NewResolver()
+
+	// 1. Prime issuer A and verify omitted-kid sole-key lookup hits cache with zero extra HTTP fetches.
+	keyA1, err := resolver.GetECPublicKey("shared-kid", srvA.URL)
+	if err != nil || !keyA1.Equal(&privA.PublicKey) {
+		t.Fatalf("issuer A fetch = (%v, %v)", keyA1, err)
+	}
+	keyASole, err := resolver.GetECPublicKey("", srvA.URL)
+	if err != nil || !keyASole.Equal(&privA.PublicKey) {
+		t.Fatalf("issuer A sole-key omitted kid = (%v, %v)", keyASole, err)
+	}
+	if hitsA.Load() != 1 {
+		t.Fatalf("omitted-kid sole-key lookup refetched JWKS: hitsA = %d, want 1", hitsA.Load())
+	}
+
+	// 2. Concurrent slow fetch on issuer B (two coalesced callers) MUST NOT block cached reads on issuer A,
+	//    and MUST coalesce into a single HTTP request to issuer B.
+	var wg sync.WaitGroup
+	errsB := make([]error, 2)
+	keysB := make([]*ecdsa.PublicKey, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			keysB[idx], errsB[idx] = resolver.GetECPublicKey("shared-kid", srvB.URL)
+		}(i)
+	}
+	<-inFlightStarted
+
+	// While srvB is blocked, cached read on issuer A must return immediately!
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		k, err := resolver.GetECPublicKey("shared-kid", srvA.URL)
+		if err != nil || !k.Equal(&privA.PublicKey) {
+			t.Errorf("concurrent cached read on issuer A failed: (%v, %v)", k, err)
+		}
+	}()
+	select {
+	case <-doneA:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cached read on issuer A blocked while issuer B HTTP fetch was in-flight")
+	}
+
+	// Allow second goroutine a brief moment to join inflight, then release srvB.
+	time.Sleep(20 * time.Millisecond)
+	close(releaseFetch)
+	wg.Wait()
+
+	for i := range 2 {
+		if errsB[i] != nil || !keysB[i].Equal(&privB.PublicKey) {
+			t.Fatalf("issuer B goroutine %d = (%v, %v)", i, keysB[i], errsB[i])
+		}
+	}
+	if hitsB.Load() != 1 {
+		t.Fatalf("expected singleflight dedup to issue 1 HTTP request to issuer B, got %d", hitsB.Load())
+	}
+
+	// 3. Cross-issuer isolation: issuer A still returns privA (not poisoned by issuer B's shared-kid!).
+	keyAAfter, err := resolver.GetECPublicKey("shared-kid", srvA.URL)
+	if err != nil || !keyAAfter.Equal(&privA.PublicKey) {
+		t.Fatalf("cross-issuer cache poisoning: issuer A returned wrong key (%v, %v)", keyAAfter, err)
+	}
+	if hitsA.Load() != 1 {
+		t.Fatalf("issuer A cache was clobbered by issuer B fetch: hitsA = %d", hitsA.Load())
+	}
+
+	// 4. EC P-256 validation rejects (0,0), off-curve points, and non-32-byte coordinates.
+	zero32 := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	one32 := base64.RawURLEncoding.EncodeToString(append(make([]byte, 31), 1))
+	short31 := base64.RawURLEncoding.EncodeToString(make([]byte, 31))
+	long33 := base64.RawURLEncoding.EncodeToString(make([]byte, 33))
+	srvBadEC := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(jwks.Set{
+			Keys: []jwks.Key{
+				{KID: "origin", KTY: "EC", Crv: "P-256", X: zero32, Y: zero32},
+				{KID: "off-curve", KTY: "EC", Crv: "P-256", X: one32, Y: one32},
+				{KID: "short-coord", KTY: "EC", Crv: "P-256", X: short31, Y: yA},
+				{KID: "long-coord", KTY: "EC", Crv: "P-256", X: xA, Y: long33},
+			},
+		})
+	}))
+	defer srvBadEC.Close()
+
+	badResolver := jwks.NewResolver()
+	for _, kid := range []string{"origin", "off-curve", "short-coord", "long-coord"} {
+		if _, err := badResolver.GetECPublicKey(kid, srvBadEC.URL); err == nil {
+			t.Fatalf("invalid EC P-256 key %q must be rejected", kid)
+		}
 	}
 }

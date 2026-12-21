@@ -454,6 +454,241 @@ func TestVerify_Round2UTF16HTML5EventHandlersAndOOXMLMacros(t *testing.T) {
 	}
 }
 
+func TestVerify_XMLNamespacesQuoteBypassAllowlistOOXMLAndPolyglots(t *testing.T) {
+	t.Parallel()
+
+	encodeUTF16 := func(s string, le, withBOM bool) []byte {
+		var out []byte
+		if withBOM {
+			if le {
+				out = append(out, 0xFF, 0xFE)
+			} else {
+				out = append(out, 0xFE, 0xFF)
+			}
+		}
+		for i := 0; i < len(s); i++ {
+			if le {
+				out = append(out, s[i], 0x00)
+			} else {
+				out = append(out, 0x00, s[i])
+			}
+		}
+		return out
+	}
+
+	// 1. XML namespace-prefixed active tags, newly added active tags, quote-state event handler bypass, and data: SVG/XHTML URIs.
+	bypassPayloads := [][]byte{
+		[]byte(`<svg:script>alert(1)</svg:script>`),
+		[]byte(`<xhtml:svg onload=alert(1)/>`),
+		[]byte(`<_ns1.v-2:iframe src="https://evil.example"/>`),
+		[]byte(`<textarea a=x" autofocus onfocus=alert(1)></textarea>`),
+		[]byte(`<div a=x" autofocus onfocus=alert(1)>x</div>`),
+		[]byte(`<_custom a=x" onpointerenter=alert(1)>x</_custom>`),
+		[]byte(`<select autofocus onfocus=alert(1)></select>`),
+		[]byte(`<a href="https://evil.example">click</a>`),
+		[]byte(`<dialog open onclose=alert(1)>hi</dialog>`),
+		[]byte(`<template><b>x</b></template>`),
+		[]byte(`<animate attributeName="x"/>`),
+		[]byte(`<set attributeName="x"/>`),
+		[]byte(`src="data:image/svg+xml;base64,PHN2Zz4="`),
+		[]byte(`src="data:application/xhtml+xml;base64,PGh0bWw+"`),
+	}
+	for i, p := range bypassPayloads {
+		if _, err := fileguard.Verify(p, "text/plain"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("bypassPayloads[%d] (%q) err = %v, want ErrUnsafeContent", i, string(p), err)
+		}
+	}
+
+	// Non-active short/unclosed tags do not false-positive in stripXMLNamespacePrefix.
+	if res, err := fileguard.Verify([]byte("plain <x and <ns123text"), "text/plain"); err != nil || res.DetectedMIME != "text/plain" {
+		t.Fatalf("benign short angle bracket = (%+v, %v)", res, err)
+	}
+
+	// 2. Blank / empty WithAllowedMIMEs fails closed (ErrUnsupportedType) instead of allow-all.
+	pdf := []byte("%PDF-1.7\n%clean")
+	for _, opts := range [][]fileguard.Option{
+		{fileguard.WithAllowedMIMEs()},
+		{fileguard.WithAllowedMIMEs("", "   ", " ;charset=utf-8")},
+	} {
+		if _, err := fileguard.Verify(pdf, "application/pdf", opts...); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("empty allowlist err = %v, want ErrUnsupportedType", err)
+		}
+	}
+
+	// 3. Binary-magic polyglots (GIF/PNG/JPEG/WebP/PDF + embedded active markup/schemes) MUST fail closed.
+	polyglots := []struct {
+		name     string
+		data     []byte
+		declared string
+	}{
+		{"gif_script", append([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00"), []byte("<script>alert(1)</script>")...), "image/gif"},
+		{"png_svg_ns", append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0}, []byte("<x:svg onload=alert(1)>")...), "image/png"},
+		{"jpeg_javascript", append([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 0}, []byte("javascript:alert(1)")...), "image/jpeg"},
+		{"webp_vbscript", append([]byte("RIFF\x24\x00\x00\x00WEBP"), []byte("vbscript:msgbox(1)")...), "image/webp"},
+		{"pdf_data_svg", []byte("%PDF-1.7\nopen data:image/svg+xml;base64,PHN2Zz4="), "application/pdf"},
+		{"gif_short_angle_non_polyglot_then_iframe", append([]byte("GIF89a<script"), []byte("123 <iframe/src=x>")...), "image/gif"},
+	}
+	for _, tc := range polyglots {
+		if _, err := fileguard.Verify(tc.data, tc.declared); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("polyglot %s err = %v, want ErrUnsafeContent", tc.name, err)
+		}
+	}
+
+	// 4. OOXML [Content_Types].xml UTF-16LE/BE (with & without BOM), UTF-8 BOM, XML entity obfuscation, DOCTYPE, and invalid/unsupported charset XML.
+	entityMacroCT := `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/custom.bin" ContentType="application/vnd.ms-office.&#x76;baProject"/></Types>`
+	utf16MacroCT := `<?xml version="1.0" encoding="UTF-16"?><Types><Override PartName="/word/custom.bin" ContentType="application/vnd.ms-office.activeX+xml"/></Types>`
+	for _, tc := range []struct {
+		name string
+		ct   []byte
+	}{
+		{"entity_obfuscated", []byte(entityMacroCT)},
+		{"utf8_bom", append([]byte{0xEF, 0xBB, 0xBF}, []byte(entityMacroCT)...)},
+		{"utf16le_bom", encodeUTF16(utf16MacroCT, true, true)},
+		{"utf16be_bom", encodeUTF16(utf16MacroCT, false, true)},
+		{"utf16le_nobom", encodeUTF16(utf16MacroCT, true, false)},
+		{"utf16be_nobom", encodeUTF16(utf16MacroCT, false, false)},
+	} {
+		z := buildZip(t, map[string][]byte{
+			"[Content_Types].xml": tc.ct,
+			"word/document.xml":   []byte("<w:doc/>"),
+		})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrMacroDetected) {
+			t.Fatalf("Content_Types %s err = %v, want ErrMacroDetected", tc.name, err)
+		}
+	}
+
+	// Malformed XML, DOCTYPE directive, or unsupported charset in [Content_Types].xml fails closed with ErrUnsafeContent.
+	for _, tc := range []struct {
+		name string
+		ct   []byte
+	}{
+		{"malformed_xml", []byte("<Types><broken")},
+		{"doctype_directive", []byte(`<!DOCTYPE Types [<!ENTITY x "y">]><Types/>`)},
+		{"unsupported_charset", []byte(`<?xml version="1.0" encoding="IBM037"?><Types/>`)},
+	} {
+		z := buildZip(t, map[string][]byte{
+			"[Content_Types].xml": tc.ct,
+			"word/document.xml":   []byte("<w:doc/>"),
+		})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("Content_Types %s err = %v, want ErrUnsafeContent", tc.name, err)
+		}
+	}
+
+	// 5. OOXML *.rels inspection: reject vbaProject/activeX (including entity-encoded & UTF-16) and TargetMode="External".
+	vbaRel := `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/&#x76;baProject" Target="custom.bin"/></Relationships>`
+	activeXRel := encodeUTF16(`<?xml version="1.0" encoding="UTF-16"?><Relationships><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/activeX" Target="ctrl.xml"/></Relationships>`, true, true)
+	externalRel := `<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="https://evil.example/t.dotm" TargetMode="External"/></Relationships>`
+	cleanRel := `<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
+
+	for _, tc := range []struct {
+		name    string
+		rel     []byte
+		wantErr error
+		allow   bool
+	}{
+		{"vba_entity_rel", []byte(vbaRel), fileguard.ErrMacroDetected, false},
+		{"vba_entity_rel_allowed", []byte(vbaRel), nil, true},
+		{"activex_utf16_rel", activeXRel, fileguard.ErrMacroDetected, false},
+		{"external_target_mode", []byte(externalRel), fileguard.ErrUnsafeContent, false},
+		{"external_target_mode_even_with_allow_macros", []byte(externalRel), fileguard.ErrUnsafeContent, true},
+		{"malformed_rels", []byte("<Relationships><broken"), fileguard.ErrUnsafeContent, false},
+		{"doctype_rels", []byte(`<!DOCTYPE Relationships><Relationships/>`), fileguard.ErrUnsafeContent, false},
+		{"clean_rels", []byte(cleanRel), nil, false},
+	} {
+		z := buildZip(t, map[string][]byte{
+			"[Content_Types].xml": []byte("<Types/>"),
+			"_rels/.rels":         tc.rel,
+			"word/document.xml":   []byte("<w:doc/>"),
+		})
+		var opts []fileguard.Option
+		if tc.allow {
+			opts = append(opts, fileguard.WithAllowMacros(true))
+		}
+		_, err := fileguard.Verify(z, "application/zip", opts...)
+		if !errors.Is(err, tc.wantErr) {
+			t.Fatalf("rels %s err = %v, want %v", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+func TestVerify_NamespaceSmugglingSchemeWhitespacePolyglotAndArchiveHardening(t *testing.T) {
+	t.Parallel()
+
+	// 1. Non-ASCII UTF-8 XML namespace prefixes, WHATWG control-whitespace schemes,
+	//    and expanded dangerous data: MIME types are rejected.
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+		mime    string
+	}{
+		{"utf8_ns_svg", []byte(`<é:svg xmlns:é="http://www.w3.org/2000/svg" onload="alert(1)"/>`), "text/plain"},
+		{"utf8_ns_tag_event", []byte(`<é:card onclick="alert(1)">hi</é:card>`), "text/plain"},
+		{"tab_javascript_scheme", []byte("click java\tscript:alert(1)"), "text/plain"},
+		{"newline_javascript_colon", []byte("click javascript\n:alert(1)"), "text/plain"},
+		{"tab_vbscript_scheme", []byte("run vb\tscript:msgbox(1)"), "text/plain"},
+		{"space_data_html", []byte("data: text/html,<p>x</p>"), "text/plain"},
+		{"tab_data_svg", []byte("da\tta:\timage/svg+xml,<p/>"), "text/plain"},
+		{"data_text_js", []byte("data:text/javascript,alert(1)"), "text/plain"},
+		{"data_app_xml", []byte("data:application/xml,<x/>"), "text/plain"},
+		{"gif_polyglot_img", []byte("GIF89a<img src=x onerror=alert(1)>"), "image/gif"},
+		{"gif_polyglot_body", []byte("GIF89a<body onload=alert(1)>"), "image/gif"},
+		{"gif_polyglot_tab_js", []byte("GIF89a\x00java\tscript:alert(1)"), "image/gif"},
+		{"gif_polyglot_tab_vbs", []byte("GIF89a\x00vb\tscript:msgbox(1)"), "image/gif"},
+		{"gif_polyglot_data_js", []byte("GIF89a\x00data: text/javascript,alert(1)"), "image/gif"},
+	} {
+		if _, err := fileguard.Verify(tc.payload, tc.mime); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("%s: err = %v, want ErrUnsafeContent", tc.name, err)
+		}
+	}
+
+	// Safe non-active text containing data: without dangerous MIME or truncated scheme stays allowed.
+	for _, safe := range [][]byte{
+		[]byte("metadata: plain notes without active markup"),
+		[]byte("java"),
+		[]byte("javascript without colon is plain text"),
+		[]byte("data:text/plain,hello"),
+	} {
+		if _, err := fileguard.Verify(safe, "text/plain"); err != nil {
+			t.Fatalf("safe payload %q rejected: %v", string(safe), err)
+		}
+	}
+
+	// 2. [Content_Types].xml <!DOCTYPE> is rejected even when WithAllowMacros(true) is set,
+	//    while macro content types in valid XML are permitted when WithAllowMacros(true).
+	zDoctypeCT := buildZip(t, map[string][]byte{
+		"[Content_Types].xml": []byte(`<!DOCTYPE Types><Types/>`),
+		"word/document.xml":   []byte("<w:doc/>"),
+	})
+	if _, err := fileguard.Verify(zDoctypeCT, "application/zip", fileguard.WithAllowMacros(true)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+		t.Fatalf("DOCTYPE in [Content_Types].xml with allowMacros err = %v, want ErrUnsafeContent", err)
+	}
+
+	zMacroCT := buildZip(t, map[string][]byte{
+		"[Content_Types].xml": []byte(`<Types><Override ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/></Types>`),
+		"word/document.xml":   []byte("<w:doc/>"),
+	})
+	if _, err := fileguard.Verify(zMacroCT, "application/zip", fileguard.WithAllowMacros(true)); err != nil {
+		t.Fatalf("macro [Content_Types].xml with allowMacros err = %v, want nil", err)
+	}
+
+	// 3. Relative-prefixed Windows drive path (./C:/...) is rejected as ZipSlip traversal.
+	zDrive := buildZip(t, map[string][]byte{
+		"./C:/Windows/System32/evil.txt": []byte("nope"),
+	})
+	if _, err := fileguard.Verify(zDrive, "application/zip"); !errors.Is(err, fileguard.ErrPathTraversal) {
+		t.Fatalf("relative drive path err = %v, want ErrPathTraversal", err)
+	}
+
+	// 4. Compression-ratio zip bomb inside [Content_Types].xml is rejected before exceeding ratio budget.
+	zXMLBomb := buildZip(t, map[string][]byte{
+		"[Content_Types].xml": []byte("<Types>" + strings.Repeat(" ", 2<<20) + "</Types>"),
+	})
+	if _, err := fileguard.Verify(zXMLBomb, "application/zip", fileguard.WithMaxCompressionRatio(10)); !errors.Is(err, fileguard.ErrZipBomb) {
+		t.Fatalf("XML ratio bomb err = %v, want ErrZipBomb", err)
+	}
+}
+
 func ExampleVerify() {
 	pdf := []byte("%PDF-1.7\n%sample")
 	res, err := fileguard.Verify(pdf, "application/pdf", fileguard.WithAllowedMIMEs("application/pdf"))

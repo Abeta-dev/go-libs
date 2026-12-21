@@ -1927,8 +1927,8 @@ func main() {
         name: "httpmw",
         category: "framework",
         coverage: "100.0%",
-        desc: "Zero-Gin, zero-pgx, zero-OTel stdlib net/http middleware suite (SLI MetricsTracker, RequireTenant, filtered Logger, LoopbackOnly, EdgeCache, zero-pgx Idempotency, ErrorWriter, Timeout, RequireFeature, ImpersonationGuard, Recovery, ETag, LoopbackGuard, SSE) with full ginmw parity.",
-        exports: ["Chain", "Use", "ErrorWriter", "LoopbackOnly", "EdgeCache", "Idempotency", "NewMetricsTracker", "WithRuntimeMetrics", "Timeout", "RequireFeature", "ImpersonationGuard", "Logger", "Recovery", "REDMetrics", "MetricsEndpoint", "ETag", "LoopbackGuard", "RequireTenant", "SSE"]
+        desc: "Zero-Gin, zero-pgx, zero-OTel stdlib net/http middleware suite (SLI MetricsTracker, RequireTenant, filtered Logger, LoopbackOnly, hardened EdgeCache, zero-pgx Idempotency, ErrorWriter, Timeout, RequireFeature, ImpersonationGuard, Recovery, ETag, LoopbackGuard, SSE) with full ginmw parity.",
+        exports: ["Chain", "Use", "ErrorWriter", "LoopbackOnly", "EdgeCache", "ShouldEdgeCacheResponseWithConfig", "Idempotency", "NewMetricsTracker", "WithRuntimeMetrics", "Timeout", "RequireFeature", "ImpersonationGuard", "Logger", "Recovery", "REDMetrics", "MetricsEndpoint", "ETag", "LoopbackGuard", "RequireTenant", "SSE"]
       },
       {
         name: "httputil",
@@ -2032,8 +2032,8 @@ func main() {
         name: "ratelimit",
         category: "resilience",
         coverage: "100.0%",
-        desc: "Bounded in-memory Token Bucket & Sliding Window rate limiters with canonical IPv6/IPv4-mapped ExtractIP, WithIPv6PrefixMask, WithMaxKeys eviction, atomic AllowRemaining, dynamic Retry-After, fail-closed RealIPStrict / StrictRealIPOptions / RealIPWithOptions, and custom hooks.",
-        exports: ["TokenBucketLimiter", "SlidingWindowLimiter", "NewTokenBucket", "NewSlidingWindow", "NewWithLimiterOptions", "RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "AllowRemaining"]
+        desc: "Bounded in-memory Token Bucket & Sliding Window rate limiters with window-scaled idle GC, canonical IPv6/IPv4-mapped ExtractIP & ParseCIDRorIP, WithIPv6PrefixMask, WithMaxKeys eviction, atomic AllowRemaining, dynamic Retry-After, fail-closed RealIPStrict / StrictRealIPOptions / RealIPWithOptions / WithTrustedPlatformHeader, and custom hooks.",
+        exports: ["TokenBucketLimiter", "SlidingWindowLimiter", "NewTokenBucket", "NewSlidingWindow", "NewWithLimiterOptions", "RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "AllowRemaining"]
       },
       {
         name: "rbac",

@@ -910,3 +910,24 @@ func TestSpanContextPropagationRoundTrip(t *testing.T) {
 	}
 	_ = p.Shutdown(context.Background())
 }
+
+func TestWithEndpointWhitespaceFallsBackToEnv(t *testing.T) {
+	srv, cap := newCollector(t)
+	p, err := New(context.Background(), env(map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": srv.URL,
+		"OTEL_SERVICE_NAME":           "fallback-svc",
+	}), WithEndpoint("   \t "))
+	if err != nil {
+		t.Fatalf("New with blank WithEndpoint: %v", err)
+	}
+	if !p.TracesEnabled() || !p.MetricsEnabled() {
+		t.Fatal("whitespace-only WithEndpoint must fall back to OTEL_EXPORTER_OTLP_ENDPOINT")
+	}
+	emit(t, p)
+	if err := p.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := cap.get("/v1/traces"); !bytes.Contains(body, []byte("fallback-svc")) {
+		t.Fatal("expected trace export via env fallback when WithEndpoint is whitespace-only")
+	}
+}

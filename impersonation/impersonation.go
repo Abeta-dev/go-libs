@@ -235,7 +235,7 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 
 	if isPathBlocked(normalizedPath, policy.BlockedPathPrefixes) ||
 		isPathSuffixBlocked(normalizedPath, policy.BlockedPathSuffixes) ||
-		(policy.BlockedPathMatcher != nil && policy.BlockedPathMatcher(normalizedPath)) {
+		(policy.BlockedPathMatcher != nil && policy.BlockedPathMatcher(strings.ToLower(normalizedPath))) {
 		return Decision{
 			Allowed: false,
 			Reason:  "target path is blocked during impersonation",

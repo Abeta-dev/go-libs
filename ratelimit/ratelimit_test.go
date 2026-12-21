@@ -660,7 +660,7 @@ func (z *zeroRetryResultLimiter) AllowRemaining(string) (bool, int, time.Duratio
 	return false, 0, 0
 }
 
-func TestV013_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
+func TestLimiter_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
 	t.Run("zero_value_token_bucket_limit", func(t *testing.T) {
 		var tb TokenBucketLimiter
 		if tb.Limit() != 1 {
@@ -905,5 +905,18 @@ func TestV013_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
 			}(i)
 		}
 		wg.Wait()
+	})
+
+	t.Run("nil_limiter_fails_closed_without_panic", func(t *testing.T) {
+		for _, mw := range []Middleware{NewWithLimiter(nil), NewWithLimiterOptions(nil)} {
+			h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("nil limiter status = %d, want 429 fail-closed", rec.Code)
+			}
+		}
 	})
 }

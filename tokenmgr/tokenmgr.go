@@ -77,6 +77,7 @@ type cacheEntry[K comparable, T any] struct {
 	key       K
 	token     Token[T]
 	refreshAt time.Time
+	version   uint64
 }
 
 type inflightCall[T any] struct {
@@ -96,10 +97,11 @@ type Manager[K comparable, T any] struct {
 	maxKeys       int
 	nowFn         func() time.Time
 
-	mu       sync.Mutex
-	entries  map[K]*list.Element
-	lru      *list.List
-	inflight map[K]*inflightCall[T]
+	mu          sync.Mutex
+	nextVersion uint64
+	entries     map[K]*list.Element
+	lru         *list.List
+	inflight    map[K]*inflightCall[T]
 }
 
 // New constructs a Manager using refresh and optional configuration options.
@@ -237,14 +239,17 @@ func (m *Manager[K, T]) computeRefreshAt(now, expiresAt time.Time) time.Time {
 
 func (m *Manager[K, T]) putLocked(key K, tok Token[T], now time.Time) {
 	refreshAt := m.computeRefreshAt(now, tok.ExpiresAt)
+	m.nextVersion++
+	ver := m.nextVersion
 	if elem, ok := m.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry[K, T])
 		entry.token = tok
 		entry.refreshAt = refreshAt
+		entry.version = ver
 		m.lru.MoveToFront(elem)
 		return
 	}
-	elem := m.lru.PushFront(&cacheEntry[K, T]{key: key, token: tok, refreshAt: refreshAt})
+	elem := m.lru.PushFront(&cacheEntry[K, T]{key: key, token: tok, refreshAt: refreshAt, version: ver})
 	m.entries[key] = elem
 	for len(m.entries) > m.maxKeys {
 		oldest := m.lru.Back()
@@ -263,18 +268,36 @@ func (m *Manager[K, T]) Invalidate(key K) {
 }
 
 // InvalidateIf removes the cached token for key only when a cached value exists
-// and pred is nil or returns true for that value. When invalidated, any in-flight
-// refresh for key is also marked stale. Returns true if an entry was removed.
+// and pred is nil or returns true for that value. Pred is invoked outside the
+// internal mutex (preventing re-entrant deadlocks) and deletion is guarded by
+// a version CAS so a concurrent refresh is never clobbered. When invalidated,
+// any in-flight refresh for key is also marked stale. Returns true if an entry
+// was removed.
 func (m *Manager[K, T]) InvalidateIf(key K, pred func(T) bool) bool {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	elem, ok := m.entries[key]
 	if !ok {
+		m.mu.Unlock()
 		return false
 	}
+	if pred == nil {
+		m.invalidateLocked(key)
+		m.mu.Unlock()
+		return true
+	}
 	entry := elem.Value.(*cacheEntry[K, T])
-	if pred != nil && !pred(entry.token.Value) {
+	val := entry.token.Value
+	ver := entry.version
+	m.mu.Unlock()
+
+	if !pred(val) {
+		return false
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	curElem, ok := m.entries[key]
+	if !ok || curElem != elem || curElem.Value.(*cacheEntry[K, T]).version != ver {
 		return false
 	}
 	m.invalidateLocked(key)

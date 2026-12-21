@@ -132,7 +132,9 @@ func (m *MemoryBackend) IsRevoked(ctx context.Context, kind Kind, key string) (b
 }
 
 // Revoke records a revocation for (kind, key) until expiresAt (zero means no expiry).
-// Already-expired revocations remove any stale record without retaining an expired entry.
+// Active revocations are never shortened or deleted by an earlier or already-expired
+// expiresAt. Already-expired revocations remove any stale expired record without
+// retaining an expired entry.
 func (m *MemoryBackend) Revoke(ctx context.Context, kind Kind, key string, expiresAt time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -147,17 +149,8 @@ func (m *MemoryBackend) Revoke(ctx context.Context, kind Kind, key string, expir
 	now := m.nowFn().UTC()
 	ck := cacheKey{kind: kind, key: trimmed}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if !expiresAt.IsZero() && !now.Before(expiresAt) {
-		delete(m.items, ck)
-		return nil
-	}
-	m.pruneLockedIfNeeded(now)
-	m.items[ck] = memoryEntry{
-		revokedAt: now,
-		expiresAt: expiresAt,
-	}
+	m.upsertEntryLocked(ck, now, expiresAt, now)
+	m.mu.Unlock()
 	return nil
 }
 
@@ -178,7 +171,8 @@ func (m *MemoryBackend) SubjectRevokedAt(ctx context.Context, subjectID string) 
 }
 
 // RevokeSubjectAt records a subject revocation effective at revokedAt until expiresAt.
-// Active subject revocation cutoffs advance monotonically and never downgrade backwards.
+// Active subject revocation cutoffs and expirations advance monotonically and never
+// downgrade backwards or delete an active longer revocation.
 func (m *MemoryBackend) RevokeSubjectAt(ctx context.Context, subjectID string, revokedAt, expiresAt time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -188,26 +182,49 @@ func (m *MemoryBackend) RevokeSubjectAt(ctx context.Context, subjectID string, r
 		return ErrEmptyKey
 	}
 	now := m.nowFn().UTC()
-	ck := cacheKey{kind: KindSubject, key: trimmed}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if !expiresAt.IsZero() && !now.Before(expiresAt) {
-		delete(m.items, ck)
-		return nil
-	}
 	if revokedAt.IsZero() {
 		revokedAt = now
 	}
-	if cur, exists := m.items[ck]; exists && (cur.expiresAt.IsZero() || now.Before(cur.expiresAt)) && cur.revokedAt.After(revokedAt) {
-		revokedAt = cur.revokedAt
+	ck := cacheKey{kind: KindSubject, key: trimmed}
+	m.mu.Lock()
+	m.upsertEntryLocked(ck, revokedAt, expiresAt, now)
+	m.mu.Unlock()
+	return nil
+}
+
+func longerExpiry(a, b time.Time) time.Time {
+	if a.IsZero() || b.IsZero() {
+		return time.Time{}
+	}
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func (m *MemoryBackend) upsertEntryLocked(ck cacheKey, revokedAt, expiresAt, now time.Time) {
+	if cur, exists := m.items[ck]; exists && (cur.expiresAt.IsZero() || now.Before(cur.expiresAt)) {
+		if !expiresAt.IsZero() && !now.Before(expiresAt) {
+			return
+		}
+		if cur.revokedAt.After(revokedAt) {
+			revokedAt = cur.revokedAt
+		}
+		m.items[ck] = memoryEntry{
+			revokedAt: revokedAt,
+			expiresAt: longerExpiry(cur.expiresAt, expiresAt),
+		}
+		return
+	}
+	if !expiresAt.IsZero() && !now.Before(expiresAt) {
+		delete(m.items, ck)
+		return
 	}
 	m.pruneLockedIfNeeded(now)
 	m.items[ck] = memoryEntry{
 		revokedAt: revokedAt,
 		expiresAt: expiresAt,
 	}
-	return nil
 }
 
 // PruneExpired removes all expired entries from MemoryBackend and returns the count removed.
@@ -354,6 +371,7 @@ type cachedDecision struct {
 	ck        cacheKey
 	revoked   bool
 	revokedAt time.Time
+	cachedAt  time.Time
 	expiresAt time.Time
 }
 
@@ -420,7 +438,8 @@ func (c *Checker) IsTokenRevoked(ctx context.Context, jti string) (bool, error) 
 		return true, ErrEmptyKey
 	}
 	ck := cacheKey{kind: KindToken, key: key}
-	cached, startGen, ok := c.getCache(ck)
+	now := c.nowFn()
+	cached, startGen, ok := c.getCache(ck, now)
 	if ok {
 		return cached.revoked, nil
 	}
@@ -430,9 +449,9 @@ func (c *Checker) IsTokenRevoked(ctx context.Context, jti string) (bool, error) 
 		return c.handleBackendError(err)
 	}
 	if revoked {
-		c.setCache(ck, true, time.Time{}, c.positiveTTL, startGen)
+		c.setCache(ck, true, time.Time{}, c.positiveTTL, startGen, now)
 	} else {
-		c.setCache(ck, false, time.Time{}, c.tokenNegativeTTL, startGen)
+		c.setCache(ck, false, time.Time{}, c.tokenNegativeTTL, startGen, now)
 	}
 	return revoked, nil
 }
@@ -447,9 +466,15 @@ func (c *Checker) IsSubjectRevokedBefore(ctx context.Context, subjectID string, 
 		return true, ErrEmptyKey
 	}
 	ck := cacheKey{kind: KindSubject, key: key}
-	cached, startGen, ok := c.getCache(ck)
+	now := c.nowFn()
+	cached, startGen, ok := c.getCache(ck, now)
 	if ok {
-		return evaluateSubjectDecision(cached.revoked, cached.revokedAt, issuedAt), nil
+		if evaluateSubjectDecision(cached.revoked, cached.revokedAt, issuedAt) {
+			return true, nil
+		}
+		if c.negativeTTL > 0 && now.Before(cached.cachedAt.Add(c.negativeTTL)) {
+			return false, nil
+		}
 	}
 
 	if c.subjectStore != nil {
@@ -458,9 +483,9 @@ func (c *Checker) IsSubjectRevokedBefore(ctx context.Context, subjectID string, 
 			return c.handleBackendError(err)
 		}
 		if revoked {
-			c.setCache(ck, true, revokedAt, c.positiveTTL, startGen)
+			c.setCache(ck, true, revokedAt, c.positiveTTL, startGen, now)
 		} else {
-			c.setCache(ck, false, time.Time{}, c.negativeTTL, startGen)
+			c.setCache(ck, false, time.Time{}, c.negativeTTL, startGen, now)
 		}
 		return evaluateSubjectDecision(revoked, revokedAt, issuedAt), nil
 	}
@@ -470,9 +495,9 @@ func (c *Checker) IsSubjectRevokedBefore(ctx context.Context, subjectID string, 
 		return c.handleBackendError(err)
 	}
 	if revoked {
-		c.setCache(ck, true, time.Time{}, c.positiveTTL, startGen)
+		c.setCache(ck, true, time.Time{}, c.positiveTTL, startGen, now)
 	} else {
-		c.setCache(ck, false, time.Time{}, c.negativeTTL, startGen)
+		c.setCache(ck, false, time.Time{}, c.negativeTTL, startGen, now)
 	}
 	return revoked, nil
 }
@@ -583,8 +608,7 @@ func (c *Checker) effectivePositiveTTL(expiresAt time.Time) time.Duration {
 	return min(c.positiveTTL, rem)
 }
 
-func (c *Checker) getCache(ck cacheKey) (cachedDecision, uint64, bool) {
-	now := c.nowFn()
+func (c *Checker) getCache(ck cacheKey, now time.Time) (cachedDecision, uint64, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -609,25 +633,34 @@ func (c *Checker) recordRevocation(ck cacheKey, revokedAt time.Time, ttl time.Du
 
 	c.gen++
 	if ttl <= 0 {
+		if elem, ok := c.entries[ck]; ok {
+			dec := elem.Value.(*cachedDecision)
+			if dec.revoked && now.Before(dec.expiresAt) {
+				return
+			}
+		}
 		c.deleteLocked(ck)
 		return
 	}
-	c.upsertLocked(ck, true, revokedAt, now, now.Add(ttl))
+	c.upsertLocked(ck, true, revokedAt, now, now, now.Add(ttl))
 }
 
-func (c *Checker) setCache(ck cacheKey, revoked bool, revokedAt time.Time, ttl time.Duration, expectedGen uint64) {
+func (c *Checker) setCache(ck cacheKey, revoked bool, revokedAt time.Time, ttl time.Duration, expectedGen uint64, lookupAt time.Time) {
 	if ttl <= 0 {
 		return
 	}
 	now := c.nowFn()
-	expiresAt := now.Add(ttl)
+	expiresAt := lookupAt.Add(ttl)
+	if !now.Before(expiresAt) {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.gen != expectedGen {
 		return
 	}
-	c.upsertLocked(ck, revoked, revokedAt, now, expiresAt)
+	c.upsertLocked(ck, revoked, revokedAt, lookupAt, now, expiresAt)
 }
 
 func (c *Checker) deleteLocked(ck cacheKey) {
@@ -637,19 +670,26 @@ func (c *Checker) deleteLocked(ck cacheKey) {
 	}
 }
 
-func (c *Checker) upsertLocked(ck cacheKey, revoked bool, revokedAt, now, expiresAt time.Time) {
+func (c *Checker) upsertLocked(ck cacheKey, revoked bool, revokedAt, cachedAt, now, expiresAt time.Time) {
 	if elem, ok := c.entries[ck]; ok {
 		dec := elem.Value.(*cachedDecision)
 		if now.Before(dec.expiresAt) && dec.revoked {
 			if !revoked {
 				return
 			}
-			if dec.revokedAt.IsZero() || (!revokedAt.IsZero() && dec.revokedAt.After(revokedAt)) {
+			if dec.revokedAt.IsZero() {
+				revokedAt = time.Time{}
+			} else if !revokedAt.IsZero() && dec.revokedAt.After(revokedAt) {
 				revokedAt = dec.revokedAt
+				cachedAt = dec.cachedAt
+			}
+			if dec.expiresAt.After(expiresAt) {
+				expiresAt = dec.expiresAt
 			}
 		}
 		dec.revoked = revoked
 		dec.revokedAt = revokedAt
+		dec.cachedAt = cachedAt
 		dec.expiresAt = expiresAt
 		c.lru.MoveToFront(elem)
 		return
@@ -658,6 +698,7 @@ func (c *Checker) upsertLocked(ck cacheKey, revoked bool, revokedAt, now, expire
 		ck:        ck,
 		revoked:   revoked,
 		revokedAt: revokedAt,
+		cachedAt:  cachedAt,
 		expiresAt: expiresAt,
 	})
 	c.entries[ck] = elem

@@ -546,6 +546,252 @@ func TestChecker_Round2PositiveGenCheckMonotonicRevokedAtAndPanicHook(t *testing
 	}
 }
 
+func TestChecker_SubjectAllowHonorsNegativeTTLAndZeroNegativeTTL(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time { return now }
+
+	// 1. Subject revoked at T=0, new token issued at T+10s, second revocation occurs in backend at T+35s.
+	//    ALLOW decisions must honor negativeTTL (30s), NOT positiveTTL (5m)!
+	mb := revocation.NewMemoryBackend(revocation.WithMemoryClock(clockFn))
+	var lookups atomic.Int32
+	wrapped := &controlledSubjectBackend{
+		onSubjectAt: func(ctx context.Context, subjectID string) (time.Time, bool, error) {
+			lookups.Add(1)
+			return mb.SubjectRevokedAt(ctx, subjectID)
+		},
+	}
+
+	if err := mb.RevokeSubjectAt(ctx, "usr-revoked", now, now.Add(time.Hour)); err != nil {
+		t.Fatalf("RevokeSubjectAt #1: %v", err)
+	}
+	chk, err := revocation.NewChecker(
+		wrapped,
+		revocation.WithClock(clockFn),
+		revocation.WithPositiveTTL(5*time.Minute),
+		revocation.WithNegativeTTL(30*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+
+	// Populate cache with revocation at T=0.
+	if rev, err := chk.IsSubjectRevokedBefore(ctx, "usr-revoked", now.Add(-time.Second)); err != nil || !rev {
+		t.Fatalf("old token check = (%v, %v), want (true, nil)", rev, err)
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("lookups = %d, want 1", lookups.Load())
+	}
+
+	// Token issued at T+10s checked at T+15s (< 30s negativeTTL) is served ALLOW from cache.
+	tok2IssuedAt := now.Add(10 * time.Second)
+	now = now.Add(15 * time.Second)
+	if rev, err := chk.IsSubjectRevokedBefore(ctx, "usr-revoked", tok2IssuedAt); err != nil || rev {
+		t.Fatalf("tok2 within negativeTTL = (%v, %v), want (false, nil)", rev, err)
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("expected cached ALLOW within negativeTTL, lookups = %d", lookups.Load())
+	}
+
+	// Remote node revokes usr-revoked again at T+25s (after tok2IssuedAt).
+	now = now.Add(10 * time.Second) // T+25s
+	if err := mb.RevokeSubjectAt(ctx, "usr-revoked", now, now.Add(time.Hour)); err != nil {
+		t.Fatalf("RevokeSubjectAt #2: %v", err)
+	}
+
+	// At T+31s (> 30s negativeTTL, still << 5m positiveTTL):
+	// - Old token (issued before T=0) STILL hits positive cache (monotonic true)!
+	// - New token (tok2IssuedAt) MUST re-query subjectStore and observe the T+25s revocation!
+	now = now.Add(6 * time.Second) // T+31s
+	if rev, err := chk.IsSubjectRevokedBefore(ctx, "usr-revoked", tok2IssuedAt.Add(-time.Minute)); err != nil || !rev {
+		t.Fatalf("old token monotonic positive cache = (%v, %v), want (true, nil)", rev, err)
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("old token should stay cached for positiveTTL, lookups = %d", lookups.Load())
+	}
+	if rev, err := chk.IsSubjectRevokedBefore(ctx, "usr-revoked", tok2IssuedAt); err != nil || !rev {
+		t.Fatalf("tok2 served stale ALLOW after negativeTTL! got (%v, %v)", rev, err)
+	}
+	if lookups.Load() != 2 {
+		t.Fatalf("expected backend re-query after negativeTTL, lookups = %d", lookups.Load())
+	}
+
+	// 2. WithNegativeTTL(0) MUST NEVER serve cached ALLOW even immediately after caching a revocation.
+	now = time.Date(2026, 12, 21, 11, 0, 0, 0, time.UTC)
+	var zeroNegLookups atomic.Int32
+	mbZero := revocation.NewMemoryBackend(revocation.WithMemoryClock(clockFn))
+	_ = mbZero.RevokeSubjectAt(ctx, "usr-zero", now, now.Add(time.Hour))
+	chkZero, err := revocation.NewChecker(
+		&controlledSubjectBackend{
+			onSubjectAt: func(ctx context.Context, subjectID string) (time.Time, bool, error) {
+				zeroNegLookups.Add(1)
+				return mbZero.SubjectRevokedAt(ctx, subjectID)
+			},
+		},
+		revocation.WithClock(clockFn),
+		revocation.WithPositiveTTL(5*time.Minute),
+		revocation.WithNegativeTTL(0),
+	)
+	if err != nil {
+		t.Fatalf("NewChecker(zeroNeg): %v", err)
+	}
+	// Populate positive cache.
+	if rev, err := chkZero.IsSubjectRevokedBefore(ctx, "usr-zero", now.Add(-time.Second)); err != nil || !rev {
+		t.Fatalf("zeroNeg positive = (%v, %v)", rev, err)
+	}
+	// Checking a newer token immediately MUST re-query subjectStore!
+	newTok := now.Add(time.Second)
+	if rev, err := chkZero.IsSubjectRevokedBefore(ctx, "usr-zero", newTok); err != nil || rev {
+		t.Fatalf("zeroNeg fresh allow = (%v, %v)", rev, err)
+	}
+	if zeroNegLookups.Load() != 2 {
+		t.Fatalf("WithNegativeTTL(0) must re-query backend for ALLOW, lookups = %d", zeroNegLookups.Load())
+	}
+	// Revoke again out-of-band; immediate next check MUST detect revocation with zero delay.
+	_ = mbZero.RevokeSubjectAt(ctx, "usr-zero", newTok.Add(time.Second), now.Add(time.Hour))
+	if rev, err := chkZero.IsSubjectRevokedBefore(ctx, "usr-zero", newTok); err != nil || !rev {
+		t.Fatalf("WithNegativeTTL(0) missed immediate new revocation: (%v, %v)", rev, err)
+	}
+	if zeroNegLookups.Load() != 3 {
+		t.Fatalf("expected 3rd backend query with NegativeTTL=0, got %d", zeroNegLookups.Load())
+	}
+}
+
+func TestRevocation_NeverShortenOrDeleteActiveLongerRevocation(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time { return now }
+
+	mb := revocation.NewMemoryBackend(revocation.WithMemoryClock(clockFn))
+	chk, err := revocation.NewChecker(
+		mb,
+		revocation.WithClock(clockFn),
+		revocation.WithPositiveTTL(10*time.Minute),
+		revocation.WithNegativeTTL(time.Minute),
+	)
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+
+	// 1. Revoke token for 1 hour, then replay with an already-expired timestamp and a shorter 2-minute timestamp.
+	if err := chk.RevokeToken(ctx, "jti-long", now.Add(time.Hour)); err != nil {
+		t.Fatalf("RevokeToken(1h): %v", err)
+	}
+	if err := chk.RevokeToken(ctx, "jti-long", now.Add(-time.Second)); err != nil {
+		t.Fatalf("RevokeToken(past): %v", err)
+	}
+	if err := chk.RevokeToken(ctx, "jti-long", now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("RevokeToken(2m): %v", err)
+	}
+	// Also extend to permanent (zero) and attempt shortening back to 5m.
+	if err := chk.RevokeToken(ctx, "jti-perm", time.Time{}); err != nil {
+		t.Fatalf("RevokeToken(perm): %v", err)
+	}
+	if err := chk.RevokeToken(ctx, "jti-perm", now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("RevokeToken(perm->5m): %v", err)
+	}
+
+	// Advance 8 minutes: both jti-long (1h backend, 10m cache) and jti-perm (permanent) must STILL be revoked!
+	now = now.Add(8 * time.Minute)
+	if rev, err := chk.IsTokenRevoked(ctx, "jti-long"); err != nil || !rev {
+		t.Fatalf("jti-long shortened prematurely: (%v, %v)", rev, err)
+	}
+	if rev, err := mb.IsRevoked(ctx, revocation.KindToken, "jti-long"); err != nil || !rev {
+		t.Fatalf("backend jti-long shortened prematurely: (%v, %v)", rev, err)
+	}
+	now = now.Add(2 * time.Hour)
+	if rev, err := mb.IsRevoked(ctx, revocation.KindToken, "jti-perm"); err != nil || !rev {
+		t.Fatalf("backend permanent revocation shortened: (%v, %v)", rev, err)
+	}
+
+	// 2. Subject revocation: extending expiry advances monotonically, while earlier/past expiries never shorten/delete.
+	now = time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+	if err := mb.RevokeSubjectAt(ctx, "sub-long", now, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("RevokeSubjectAt(10m): %v", err)
+	}
+	// Extend from 10m to 1h.
+	if err := mb.RevokeSubjectAt(ctx, "sub-long", now.Add(time.Second), now.Add(time.Hour)); err != nil {
+		t.Fatalf("RevokeSubjectAt(1h): %v", err)
+	}
+	// Attempt to delete via past expiry or shorten to 5m.
+	if err := mb.RevokeSubjectAt(ctx, "sub-long", now, now.Add(-time.Minute)); err != nil {
+		t.Fatalf("RevokeSubjectAt(past): %v", err)
+	}
+	if err := mb.RevokeSubjectAt(ctx, "sub-long", now, now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("RevokeSubjectAt(5m): %v", err)
+	}
+	now = now.Add(30 * time.Minute)
+	if _, rev, err := mb.SubjectRevokedAt(ctx, "sub-long"); err != nil || !rev {
+		t.Fatalf("sub-long shortened or deleted: (%v, %v)", rev, err)
+	}
+}
+
+func TestChecker_SlowBackendLookupDoesNotExtendNegativeTTL(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time { return now }
+
+	var calls atomic.Int32
+	slowBackend := &controlledSubjectBackend{
+		onIsRevoked: func(_ context.Context, _ revocation.Kind, _ string) (bool, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				// Simulate a 25s slow RPC when negativeTTL is 30s.
+				now = now.Add(25 * time.Second)
+				return false, nil
+			}
+			if n == 2 {
+				// Simulate a 35s RPC exceeding negativeTTL (must NOT be cached).
+				now = now.Add(35 * time.Second)
+				return false, nil
+			}
+			return true, nil
+		},
+	}
+
+	chk, err := revocation.NewChecker(
+		slowBackend,
+		revocation.WithClock(clockFn),
+		revocation.WithNegativeTTL(30*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("NewChecker: %v", err)
+	}
+
+	// Call #1 starts at T=0, returns at T=25s -> cached until T=30s (NOT T=55s!).
+	if rev, err := chk.IsTokenRevoked(ctx, "jti-slow"); err != nil || rev {
+		t.Fatalf("call #1 = (%v, %v), want (false, nil)", rev, err)
+	}
+	// At T=29s, still within T0+30s -> cache hit.
+	now = now.Add(4 * time.Second) // T=29s
+	if rev, err := chk.IsTokenRevoked(ctx, "jti-slow"); err != nil || rev {
+		t.Fatalf("T=29s hit = (%v, %v), want (false, nil)", rev, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected cache hit at T=29s, backend calls = %d", calls.Load())
+	}
+
+	// At T=30s, T0+30s has elapsed -> must re-query backend (call #2 stalls 35s and must NOT cache).
+	now = now.Add(time.Second) // T=30s
+	if rev, err := chk.IsTokenRevoked(ctx, "jti-slow"); err != nil || rev {
+		t.Fatalf("call #2 = (%v, %v), want (false, nil)", rev, err)
+	}
+	if chk.CacheLen() != 0 {
+		t.Fatalf("stale result from RPC slower than negativeTTL must not be cached, CacheLen = %d", chk.CacheLen())
+	}
+
+	// Immediate next call hits backend (call #3 returns revoked=true).
+	if rev, err := chk.IsTokenRevoked(ctx, "jti-slow"); err != nil || !rev {
+		t.Fatalf("call #3 = (%v, %v), want (true, nil)", rev, err)
+	}
+}
+
 func ExampleChecker() {
 	backend := revocation.NewMemoryBackend()
 	checker, _ := revocation.NewChecker(backend)

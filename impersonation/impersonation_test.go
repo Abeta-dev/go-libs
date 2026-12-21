@@ -590,6 +590,15 @@ func TestEvaluateRequest_SuffixesMatcherAndReadOnlyPostPaths(t *testing.T) {
 			wantErr:     impersonation.ErrPathBlocked,
 		},
 		{
+			name:        "BlockedPathMatcher receives lowercased path preventing case bypass",
+			method:      "GET",
+			path:        "/V1/Custom/%46orbidden",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
 			name:        "read-only POST allowed on exact allowlisted path",
 			method:      "POST",
 			path:        "/v1/preview",

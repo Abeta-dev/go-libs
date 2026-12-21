@@ -25,6 +25,12 @@ type EdgeCacheConfig struct {
 	// Vary lists header names appended to the Vary response header without
 	// clobbering existing values. When empty, defaults to Accept-Encoding and Origin.
 	Vary []string
+
+	// IgnoreRequestCookies permits shared edge caching even when the incoming
+	// request carries a non-blank Cookie header. Leave false (the secure default)
+	// so cookie-authenticated requests clamp to Cache-Control: no-store. Enable
+	// only on strictly anonymous public routes whose responses never vary by cookie.
+	IgnoreRequestCookies bool
 }
 
 var defaultEdgeCacheVary = []string{"Accept-Encoding", "Origin"}
@@ -53,27 +59,56 @@ func clampNoStore(h http.Header) {
 	h.Del("Pragma")
 }
 
+func hasNonBlankHeader(h http.Header, name string) bool {
+	for _, v := range h.Values(name) {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWildcardVary(h http.Header) bool {
+	for _, headerVal := range h.Values("Vary") {
+		for part := range strings.SplitSeq(headerVal, ",") {
+			if strings.TrimSpace(part) == "*" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ShouldEdgeCacheResponse reports whether a response with status and headers h
 // to request r is safe for shared CDN/edge caching: method must be GET or HEAD,
-// status must be 2xx or 304 Not Modified, the request must not carry an
-// Authorization header, the response must not emit Set-Cookie headers, and the
-// handler must not have already set a restrictive Cache-Control directive
-// (private, no-store, or no-cache).
+// status must be 2xx or 304 Not Modified, the request must not carry a non-blank
+// Authorization, Proxy-Authorization, or Cookie header, the response must not
+// emit Set-Cookie or Vary: * headers, and the handler must not have already set
+// a restrictive Cache-Control directive (private, no-store, or no-cache).
 func ShouldEdgeCacheResponse(r *http.Request, status int, h http.Header) bool {
+	return ShouldEdgeCacheResponseWithConfig(r, status, h, EdgeCacheConfig{})
+}
+
+// ShouldEdgeCacheResponseWithConfig reports whether a response with status and
+// headers h to request r is safe for shared CDN/edge caching under cfg.
+// Unless cfg.IgnoreRequestCookies is true, any request carrying a non-blank
+// Cookie header returns false so cookie-authenticated responses are never shared.
+func ShouldEdgeCacheResponseWithConfig(r *http.Request, status int, h http.Header, cfg EdgeCacheConfig) bool {
 	if r != nil {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return false
 		}
-		for _, v := range r.Header.Values("Authorization") {
-			if strings.TrimSpace(v) != "" {
-				return false
-			}
+		if hasNonBlankHeader(r.Header, "Authorization") || hasNonBlankHeader(r.Header, "Proxy-Authorization") {
+			return false
+		}
+		if !cfg.IgnoreRequestCookies && hasNonBlankHeader(r.Header, "Cookie") {
+			return false
 		}
 	}
 	if (status < 200 || status >= 300) && status != http.StatusNotModified {
 		return false
 	}
-	if len(h.Values("Set-Cookie")) > 0 {
+	if len(h.Values("Set-Cookie")) > 0 || hasWildcardVary(h) {
 		return false
 	}
 	return !hasRestrictiveCacheControl(h)
@@ -150,9 +185,10 @@ func EdgeCacheWithConfig(cfg EdgeCacheConfig) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ecw := &edgeCacheResponseWriter{
-				ResponseWriter: w,
-				req:            r,
-				apply:          apply,
+				w:     w,
+				req:   r,
+				cfg:   cfg,
+				apply: apply,
 			}
 			next.ServeHTTP(ecw, r)
 			if !ecw.headerWritten {
@@ -163,14 +199,19 @@ func EdgeCacheWithConfig(cfg EdgeCacheConfig) Middleware {
 }
 
 type edgeCacheResponseWriter struct {
-	http.ResponseWriter
+	w             http.ResponseWriter
 	req           *http.Request
+	cfg           EdgeCacheConfig
 	apply         func(http.Header)
 	headerWritten bool
 }
 
+func (w *edgeCacheResponseWriter) Header() http.Header {
+	return w.w.Header()
+}
+
 func (w *edgeCacheResponseWriter) applyForStatus(code int) {
-	if ShouldEdgeCacheResponse(w.req, code, w.Header()) {
+	if ShouldEdgeCacheResponseWithConfig(w.req, code, w.Header(), w.cfg) {
 		w.apply(w.Header())
 		return
 	}
@@ -179,32 +220,32 @@ func (w *edgeCacheResponseWriter) applyForStatus(code int) {
 
 func (w *edgeCacheResponseWriter) WriteHeader(code int) {
 	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(code)
+		w.w.WriteHeader(code)
 		return
 	}
 	if !w.headerWritten {
 		w.headerWritten = true
 		w.applyForStatus(code)
 	}
-	w.ResponseWriter.WriteHeader(code)
+	w.w.WriteHeader(code)
 }
 
 func (w *edgeCacheResponseWriter) Write(p []byte) (int, error) {
 	if !w.headerWritten {
 		w.WriteHeader(http.StatusOK)
 	}
-	return w.ResponseWriter.Write(p)
+	return w.w.Write(p)
 }
 
 func (w *edgeCacheResponseWriter) Flush() {
 	if !w.headerWritten {
 		w.WriteHeader(http.StatusOK)
 	}
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+	if f, ok := w.w.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
 func (w *edgeCacheResponseWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
+	return w.w
 }

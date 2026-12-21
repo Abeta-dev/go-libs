@@ -249,4 +249,28 @@ func TestEdgeCache_RestrictiveCacheControlAndFlushBeforeWrite(t *testing.T) {
 	if !recFlushCookie.flushed || recFlushCookie.ccAtFlush != "no-store" {
 		t.Fatalf("gin Flush with Set-Cookie missed no-store clamp: flushed=%t ccAtFlush=%q", recFlushCookie.flushed, recFlushCookie.ccAtFlush)
 	}
+
+	// 4. Incoming request Cookie header clamps to no-store by default; IgnoreRequestCookies opts in explicitly.
+	r.GET("/public-ignore-cookies", ginmw.EdgeCacheWithConfig(ginmw.EdgeCacheConfig{
+		MaxAge:               60,
+		IgnoreRequestCookies: true,
+	}), func(c *gin.Context) {
+		c.String(http.StatusOK, "ok")
+	})
+
+	reqWithCookie := httptest.NewRequest(http.MethodGet, "/flush-ok", nil)
+	reqWithCookie.Header.Set("Cookie", "sid=user-secret")
+	recWithCookie := httptest.NewRecorder()
+	r.ServeHTTP(recWithCookie, reqWithCookie)
+	if got := recWithCookie.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("gin EdgeCache with incoming Cookie = %q, want no-store", got)
+	}
+
+	reqIgnoreCookie := httptest.NewRequest(http.MethodGet, "/public-ignore-cookies", nil)
+	reqIgnoreCookie.Header.Set("Cookie", "_ga=anon")
+	recIgnoreCookie := httptest.NewRecorder()
+	r.ServeHTTP(recIgnoreCookie, reqIgnoreCookie)
+	if got := recIgnoreCookie.Header().Get("Cache-Control"); got != "public, s-maxage=60" {
+		t.Fatalf("gin EdgeCache IgnoreRequestCookies = %q, want public, s-maxage=60", got)
+	}
 }
