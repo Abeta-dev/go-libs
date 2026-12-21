@@ -4,11 +4,22 @@ package ratelimit
 
 import (
 	"container/list"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/abeta-dev/go-libs/clock"
 )
+
+const defaultIdleTimeout = 5 * time.Minute
+
+func defaultSlidingWindowIdleTimeout(window time.Duration) time.Duration {
+	twoWindows := time.Duration(math.MaxInt64)
+	if window <= time.Duration(math.MaxInt64)/2 {
+		twoWindows = 2 * window
+	}
+	return max(defaultIdleTimeout, twoWindows)
+}
 
 // SlidingWindowLimiter implements the Sliding Window Counter algorithm (Cloudflare approximation).
 // It weights the previous window's counter by the remaining fraction of the window,
@@ -66,8 +77,8 @@ func NewSlidingWindow(limit int, window time.Duration, opts ...Option) *SlidingW
 		maxKeys:     cfg.maxKeys,
 		clock:       clk,
 		lastGC:      clk.Now(),
-		gcInterval:  5 * time.Minute,
-		idleTimeout: 5 * time.Minute,
+		gcInterval:  defaultIdleTimeout,
+		idleTimeout: defaultSlidingWindowIdleTimeout(window),
 	}
 }
 
@@ -85,10 +96,10 @@ func (l *SlidingWindowLimiter) initDefaults() {
 		l.clock = clock.NewReal()
 	}
 	if l.gcInterval <= 0 {
-		l.gcInterval = 5 * time.Minute
+		l.gcInterval = defaultIdleTimeout
 	}
 	if l.idleTimeout <= 0 {
-		l.idleTimeout = 5 * time.Minute
+		l.idleTimeout = defaultSlidingWindowIdleTimeout(l.window)
 	}
 	if l.lastGC.IsZero() {
 		l.lastGC = l.clock.Now()
@@ -171,13 +182,13 @@ func (l *SlidingWindowLimiter) evictOldest() {
 }
 
 func (l *SlidingWindowLimiter) maybeGC() {
-	if l.clock.Since(l.lastGC) < l.gcInterval {
+	now := l.clock.Now()
+	if now.Sub(l.lastGC) < l.gcInterval {
 		return
 	}
-	cutoff := l.clock.Now().Add(-l.idleTimeout)
 	for k, e := range l.windows {
 		e.mu.Lock()
-		idle := e.currWindowStart.Before(cutoff)
+		idle := now.Sub(e.currWindowStart) >= l.idleTimeout
 		e.mu.Unlock()
 		if idle {
 			if e.elem != nil {
@@ -187,7 +198,7 @@ func (l *SlidingWindowLimiter) maybeGC() {
 			delete(l.windows, k)
 		}
 	}
-	l.lastGC = l.clock.Now()
+	l.lastGC = now
 }
 
 func (e *swEntry) advance(now time.Time, window time.Duration) {

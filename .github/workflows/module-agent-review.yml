@@ -67,20 +67,159 @@ jobs:
           ORIG_SHA="$(git rev-parse HEAD)"
 
           if [ -n "${DISPATCH_PR_NUM:-}" ]; then
-            PR_JSON="$(gh pr view "${DISPATCH_PR_NUM}" --json number,baseRefName,headRefName | jq -c '[.]')"
+            PR_JSON="$(gh pr view "${DISPATCH_PR_NUM}" --json number,baseRefName,headRefName,headRefOid | jq -c '[.]')"
           else
-            PR_JSON="$(gh pr list --state open --limit 50 --json number,baseRefName,headRefName | jq -c 'sort_by(.number)')"
+            PR_JSON="$(gh pr list --state open --limit 50 --json number,baseRefName,headRefName,headRefOid | jq -c 'sort_by(.number)')"
           fi
 
           echo "Discovered open PRs to evaluate: ${PR_JSON}"
           TRIGGER_FAILED=0
           ANY_FAILED=0
 
+          check_review_hold_state() {
+            local pr_num="$1"
+            python3 - "${GITHUB_REPOSITORY}" "${pr_num}" <<'PYHOLD'
+          import json
+          import subprocess
+          import sys
+
+          repo = sys.argv[1]
+          pr_num = int(sys.argv[2])
+          owner, name = repo.split("/", 1)
+
+          def run_gh(args):
+              proc = subprocess.run(
+                  ["gh"] + args,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  shell=False,
+              )
+              if proc.returncode != 0:
+                  raise RuntimeError(f"gh {' '.join(args)} failed: {proc.stderr.strip()}")
+              return proc.stdout
+
+          query = """
+          query($owner: String!, $name: String!, $num: Int!, $after: String) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $num) {
+                headRefOid
+                reviewThreads(first: 100, after: $after) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { isResolved isOutdated }
+                }
+              }
+            }
+          }
+          """
+
+          head_oid = ""
+          unresolved_threads = 0
+          cursor = None
+          while True:
+              cmd = [
+                  "api", "graphql",
+                  "-f", f"query={query}",
+                  "-f", f"owner={owner}",
+                  "-f", f"name={name}",
+                  "-F", f"num={pr_num}",
+              ]
+              if cursor:
+                  cmd.extend(["-f", f"after={cursor}"])
+              data = json.loads(run_gh(cmd))
+              pr = data["data"]["repository"]["pullRequest"]
+              head_oid = pr["headRefOid"]
+              rt = pr["reviewThreads"]
+              for node in rt["nodes"]:
+                  if not node["isResolved"] and not node["isOutdated"]:
+                      unresolved_threads += 1
+              if not rt["pageInfo"]["hasNextPage"]:
+                  break
+              cursor = rt["pageInfo"]["endCursor"]
+
+          raw_reviews = json.loads(
+              run_gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr_num}/reviews"])
+          )
+          reviews = []
+          for page in raw_reviews:
+              if isinstance(page, list):
+                  reviews.extend(page)
+              elif isinstance(page, dict):
+                  reviews.append(page)
+          reviews.sort(key=lambda r: (r.get("submitted_at") or "", r.get("id") or 0))
+
+          # 1. Active non-bot CHANGES_REQUESTED reviews (latest state-changing review per human reviewer).
+          latest_human_state = {}
+          for rev in reviews:
+              user = rev.get("user") or {}
+              login = user.get("login") or ""
+              if user.get("type") == "Bot" or login.endswith("[bot]"):
+                  continue
+              state = rev.get("state") or ""
+              if state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+                  latest_human_state[login] = state
+          active_cr_users = sorted(u for u, st in latest_human_state.items() if st == "CHANGES_REQUESTED")
+
+          # 2. Blocking review markers on current headRefOid without a newer clearing review on the same headRefOid.
+          blocking_markers = ("NEEDS FIXES", "VERDICT: BLOCK", "**[P0", "**[P1")
+          def is_clearing(body_upper):
+              return (
+                  "MERGE-READY" in body_upper
+                  or "LGTM" in body_upper
+                  or ("0 P0" in body_upper and "0 P1" in body_upper)
+              )
+
+          open_blocking_ids = []
+          for rev in reviews:
+              if rev.get("commit_id") != head_oid:
+                  continue
+              if rev.get("state") == "DISMISSED":
+                  continue
+              login = (rev.get("user") or {}).get("login") or ""
+              if login == "github-actions[bot]":
+                  continue
+              body_upper = (rev.get("body") or "").upper()
+              if is_clearing(body_upper):
+                  open_blocking_ids.clear()
+              elif any(marker in body_upper for marker in blocking_markers):
+                  open_blocking_ids.append(rev.get("id"))
+
+          hold = (
+              unresolved_threads > 0
+              or len(open_blocking_ids) > 0
+              or len(active_cr_users) > 0
+          )
+          print(json.dumps({
+              "head_oid": head_oid,
+              "unresolved_threads": unresolved_threads,
+              "blocking_head_reviews": len(open_blocking_ids),
+              "active_changes_requested": len(active_cr_users),
+              "active_cr_users": active_cr_users,
+              "hold": hold,
+          }))
+          PYHOLD
+          }
+
+          dismiss_bot_approvals() {
+            local pr_num="$1"
+            local reason="$2"
+            local app_ids
+            app_ids="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_num}/reviews" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and .state == "APPROVED") | .id' || true)"
+            for rid in ${app_ids}; do
+              echo "Dismissing stale APPROVED PR review #${rid} on PR #${pr_num}..."
+              gh api --method PUT \
+                "repos/${GITHUB_REPOSITORY}/pulls/${pr_num}/reviews/${rid}/dismissals" \
+                -f message="${reason}" >/dev/null 2>&1 || true
+            done
+          }
+
           review_single_pr() {
             local pr_num="$1"
             local base_branch="$2"
             local head_branch="$3"
             local report_file="/tmp/module-agent-report-${pr_num}.md"
+            local hold_report_file="/tmp/module-agent-hold-${pr_num}.md"
 
             echo "=================================================================="
             echo "🛡️ Reviewing PR #${pr_num} (origin/${base_branch}...origin/${head_branch})"
@@ -101,11 +240,6 @@ jobs:
               pr_passed=1
             fi
 
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "${report_file}" ]; then
-              cat "${report_file}" >> "${GITHUB_STEP_SUMMARY}"
-              echo "" >> "${GITHUB_STEP_SUMMARY}"
-            fi
-
             # 1. Delete any existing <!-- abeta-module-agent-review --> issue comments to prevent duplicates
             EXISTING_COMMENT_IDS="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr_num}/comments" \
               --jq '.[] | select(.body | contains("<!-- abeta-module-agent-review -->")) | .id' || true)"
@@ -116,15 +250,38 @@ jobs:
               done
             fi
 
-            # 2. Deduplicate PR Reviews (update latest APPROVED review in-place and collapse older ones)
-            if [ "${pr_passed}" -eq 0 ]; then
+            # 2. Check PR review threads, current-HEAD blocking reviews, and active non-bot CHANGES_REQUESTED
+            local hold_json hold_flag unresolved_threads blocking_reviews active_cr head_oid
+            if hold_json="$(check_review_hold_state "${pr_num}")"; then
+              hold_flag="$(echo "${hold_json}" | jq -r '.hold')"
+              unresolved_threads="$(echo "${hold_json}" | jq -r '.unresolved_threads')"
+              blocking_reviews="$(echo "${hold_json}" | jq -r '.blocking_head_reviews')"
+              active_cr="$(echo "${hold_json}" | jq -r '.active_changes_requested')"
+              head_oid="$(echo "${hold_json}" | jq -r '.head_oid')"
+            else
+              echo "⚠️ Failed to inspect PR review state for PR #${pr_num}; failing closed (HOLD)." >&2
+              hold_flag="true"
+              unresolved_threads="unknown"
+              blocking_reviews="unknown"
+              active_cr="unknown"
+              head_oid="$(git rev-parse HEAD)"
+            fi
+            echo "Review gate state for PR #${pr_num} (${head_oid}): hold=${hold_flag} unresolved_threads=${unresolved_threads} blocking_head_reviews=${blocking_reviews} active_changes_requested=${active_cr}"
+
+            # 3. Publish verdict without ever rubber-stamping over open review findings
+            if [ "${pr_passed}" -eq 0 ] && [ "${hold_flag}" = "false" ]; then
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "${report_file}" ]; then
+                cat "${report_file}" >> "${GITHUB_STEP_SUMMARY}"
+                echo "" >> "${GITHUB_STEP_SUMMARY}"
+              fi
+
               CR_IDS="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_num}/reviews" \
                 --jq '.[] | select(.user.login == "github-actions[bot]" and .state == "CHANGES_REQUESTED") | .id' || true)"
               for cr_id in ${CR_IDS}; do
                 echo "Dismissing stale CHANGES_REQUESTED PR review #${cr_id} on PR #${pr_num}..."
                 gh api --method PUT \
                   "repos/${GITHUB_REPOSITORY}/pulls/${pr_num}/reviews/${cr_id}/dismissals" \
-                  -f message="Superseded by passing Module Code-Owner Agent review" >/dev/null 2>&1 || true
+                  -f message="Superseded by passing Module Code-Owner Agent review (0 unresolved threads)" >/dev/null 2>&1 || true
               done
               LATEST_STATE="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_num}/reviews" \
                 --jq '[.[] | select(.user.login == "github-actions[bot]" and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"))] | last | .state // ""' || true)"
@@ -152,14 +309,46 @@ jobs:
                   || gh pr review "${pr_num}" --comment --body-file "${report_file}" \
                   || true
               fi
+              return 0
+            elif [ "${pr_passed}" -eq 0 ] && [ "${hold_flag}" = "true" ]; then
+              dismiss_bot_approvals "${pr_num}" "Approval withheld: unresolved review threads or blocking review findings remain on ${head_oid}"
+              {
+                echo "<!-- abeta-module-agent-review -->"
+                echo "## 🛡️ Module Code-Owner Agent Review: ⏸️ HOLD — Unresolved Review Findings"
+                echo ""
+                echo "Static and module gates passed, but automated approval is **withheld** because open review concerns remain on PR \`#${pr_num}\` (\`${head_oid:0:12}\`):"
+                echo ""
+                echo "- **Unresolved non-outdated review threads**: \`${unresolved_threads}\`"
+                echo "- **Open blocking reviews on current HEAD**: \`${blocking_reviews}\`"
+                echo "- **Active non-bot \`CHANGES_REQUESTED\` reviews**: \`${active_cr}\`"
+                echo ""
+                echo "Resolve every open review thread and post a clean confirmation review (\`MERGE-READY\` / \`LGTM\` / \`0 P0\` + \`0 P1\`) on HEAD, then re-run this workflow."
+                echo ""
+                echo "---"
+                echo ""
+                tail -n +3 "${report_file}"
+              } > "${hold_report_file}"
+
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                cat "${hold_report_file}" >> "${GITHUB_STEP_SUMMARY}"
+                echo "" >> "${GITHUB_STEP_SUMMARY}"
+              fi
+
+              echo "Submitting HOLD COMMENT PR review on PR #${pr_num} (approval withheld)..."
+              gh pr review "${pr_num}" --comment --body-file "${hold_report_file}" || true
+              return 1
             else
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "${report_file}" ]; then
+                cat "${report_file}" >> "${GITHUB_STEP_SUMMARY}"
+                echo "" >> "${GITHUB_STEP_SUMMARY}"
+              fi
+              dismiss_bot_approvals "${pr_num}" "Superseded by failing Module Code-Owner Agent checks"
               echo "Submitting CHANGES_REQUESTED PR review on PR #${pr_num}..."
               gh pr review "${pr_num}" --request-changes --body-file "${report_file}" 2>/dev/null \
                 || gh pr review "${pr_num}" --comment --body-file "${report_file}" \
                 || true
+              return 1
             fi
-
-            return "${pr_passed}"
           }
 
           COUNT="$(echo "${PR_JSON}" | jq 'length')"

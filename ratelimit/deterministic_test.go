@@ -3,6 +3,7 @@
 package ratelimit
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -188,5 +189,153 @@ func TestDeterministic_SlidingWindow_AllBranches(t *testing.T) {
 	ok5, rem5, retry5 := sw2.AllowRemaining("atomic")
 	if !ok5 || rem5 != 0 || retry5 != 0 {
 		t.Fatalf("5th AllowRemaining = (%v, %d, %v), want (true, 0, 0)", ok5, rem5, retry5)
+	}
+}
+
+func TestSlidingWindow_GC_SurvivesLongWindowMidWindow(t *testing.T) {
+	fc := clock.NewFake()
+	fc.Set(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+
+	// 1-hour window with limit 3: default idleTimeout must be max(5m, 2*1h) = 2h.
+	sw := NewSlidingWindow(3, time.Hour, WithClock(fc))
+	if sw.idleTimeout != 2*time.Hour {
+		t.Fatalf("idleTimeout = %v, want 2h", sw.idleTimeout)
+	}
+	for i := range 3 {
+		if !sw.Allow("attacker") {
+			t.Fatalf("initial req %d should be allowed", i+1)
+		}
+	}
+	if sw.Allow("attacker") {
+		t.Fatal("4th request must be denied")
+	}
+
+	// Advance 6 minutes (> 5m gcInterval): trigger maybeGC via a new key.
+	// Active 1-hour window MUST NOT be wiped mid-window.
+	fc.Add(6 * time.Minute)
+	if !sw.Allow("other-key") {
+		t.Fatal("other-key should be allowed")
+	}
+	if sw.Allow("attacker") {
+		t.Fatal("GC bypass: attacker was allowed mid-window after 6m GC")
+	}
+
+	// Advance to +1h20m (next window, prevCount=3 carries 2/3 weight = 2.0 -> 2 more exceeds 3).
+	fc.Add(74 * time.Minute)
+	sw.Allow("other-key-2")
+	if rem := sw.Remaining("attacker"); rem != 1 {
+		t.Fatalf("expected Remaining=1 from preserved prevCount, got %d", rem)
+	}
+	if sw.AllowN("attacker", 2) {
+		t.Fatal("GC bypass: prevCount evicted before 2*window elapsed")
+	}
+
+	// Advance past 2*window from currWindowStart: now safe to evict.
+	fc.Add(2*time.Hour + time.Minute)
+	sw.Allow("other-key-3")
+	sw.mu.RLock()
+	_, exists := sw.windows["attacker"]
+	sw.mu.RUnlock()
+	if exists {
+		t.Fatal("expected attacker entry evicted once >= 2*window elapsed")
+	}
+
+	// Overflow-safe window clamping.
+	swOverflow := NewSlidingWindow(1, time.Duration(math.MaxInt64), WithClock(fc))
+	if swOverflow.idleTimeout != time.Duration(math.MaxInt64) {
+		t.Fatalf("overflow idleTimeout = %v, want MaxInt64", swOverflow.idleTimeout)
+	}
+}
+
+func TestTokenBucket_GC_SurvivesLongRefillWindow(t *testing.T) {
+	fc := clock.NewFake()
+	fc.Set(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+
+	// 5 tokens, 12m/token -> fullRefill = 60m, idleTimeout = 60m.
+	tb := NewTokenBucket(5, 12*time.Minute, WithClock(fc))
+	if tb.idleTimeout != time.Hour {
+		t.Fatalf("idleTimeout = %v, want 1h", tb.idleTimeout)
+	}
+	if !tb.AllowN("attacker", 5) {
+		t.Fatal("expected initial 5 tokens allowed")
+	}
+	if tb.Allow("attacker") {
+		t.Fatal("6th request must be denied")
+	}
+
+	// Advance 6 minutes (> 5m gcInterval): trigger maybeGC via a new key.
+	// Exhausted bucket MUST NOT be wiped before full refill.
+	fc.Add(6 * time.Minute)
+	if !tb.Allow("other-key") {
+		t.Fatal("other-key should be allowed")
+	}
+	if tb.Allow("attacker") {
+		t.Fatal("GC bypass: exhausted token bucket was reset after 6m GC")
+	}
+
+	// Even if idleTimeout were artificially shortened, maybeGC must not evict
+	// a bucket whose elapsed time < fullRefill.
+	tb.mu.Lock()
+	tb.idleTimeout = time.Minute
+	tb.mu.Unlock()
+	fc.Add(5 * time.Minute) // total 11m < 60m fullRefill
+	tb.Allow("other-key-2")
+	if tb.Allow("attacker") {
+		t.Fatal("GC bypass: bucket evicted before fullRefill elapsed")
+	}
+
+	// Restore idleTimeout and advance past fullRefill (60m): GC now evicts cleanly.
+	tb.mu.Lock()
+	tb.idleTimeout = time.Hour
+	tb.mu.Unlock()
+	fc.Add(61 * time.Minute)
+	tb.Allow("other-key-3")
+	tb.mu.RLock()
+	_, exists := tb.buckets["attacker"]
+	tb.mu.RUnlock()
+	if exists {
+		t.Fatal("expected fully refilled idle bucket to be evicted by GC")
+	}
+
+	// Overflow-safe fullRefill clamping.
+	tbOverflow := NewTokenBucket(1000, time.Duration(math.MaxInt64/10), WithClock(fc))
+	if tbOverflow.idleTimeout != time.Duration(math.MaxInt64) {
+		t.Fatalf("overflow idleTimeout = %v, want MaxInt64", tbOverflow.idleTimeout)
+	}
+}
+
+func TestTokenBucket_BackwardClockSkewAndHugeElapsedOverflow(t *testing.T) {
+	fc := clock.NewFake()
+	t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	fc.Set(t0)
+
+	tb := NewTokenBucket(5, time.Second, WithClock(fc))
+	if !tb.AllowN("skew", 3) {
+		t.Fatal("expected 3 tokens allowed")
+	}
+
+	// Simulate backward wall-clock jump: Remaining must NEVER go negative.
+	fc.Set(t0.Add(-10 * time.Second))
+	if rem := tb.Remaining("skew"); rem != 2 {
+		t.Fatalf("Remaining after backward clock jump = %d, want 2", rem)
+	}
+	if !tb.Allow("skew") {
+		t.Fatal("expected 1 token allowed during backward clock skew")
+	}
+
+	// Huge elapsed duration with 1ns refill rate must saturate cleanly at capacity without int overflow.
+	tbFast := NewTokenBucket(5, time.Nanosecond, WithClock(fc))
+	if !tbFast.AllowN("huge", 5) {
+		t.Fatal("expected initial 5 tokens allowed")
+	}
+	fc.Set(t0.Add(200 * 365 * 24 * time.Hour))
+	if rem := tbFast.Remaining("huge"); rem != 5 {
+		t.Fatalf("Remaining after huge elapsed = %d, want 5", rem)
+	}
+	if !tbFast.Allow("huge") {
+		t.Fatal("Allow after huge elapsed should succeed without signed overflow")
+	}
+	if rem := tbFast.Remaining("huge"); rem != 4 {
+		t.Fatalf("Remaining after post-huge Allow = %d, want 4", rem)
 	}
 }

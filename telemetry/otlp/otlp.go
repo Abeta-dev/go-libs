@@ -293,7 +293,7 @@ func (c *config) resolveEndpoint(s signal) (string, error) {
 	appendPath := true
 	sigEnvName := "OTEL_EXPORTER_OTLP_" + s.name + "_ENDPOINT"
 	switch {
-	case c.endpoint != "":
+	case strings.TrimSpace(c.endpoint) != "":
 		raw = strings.TrimSpace(c.endpoint)
 		source = "WithEndpoint"
 	case c.env(sigEnvName) != "":

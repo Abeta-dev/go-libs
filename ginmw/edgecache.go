@@ -55,6 +55,7 @@ func EdgeCacheWithConfig(cfg EdgeCacheConfig) gin.HandlerFunc {
 		gw := &ginEdgeCacheWriter{
 			ResponseWriter: c.Writer,
 			req:            c.Request,
+			cfg:            cfg,
 			apply:          apply,
 		}
 		c.Writer = gw
@@ -68,6 +69,7 @@ func EdgeCacheWithConfig(cfg EdgeCacheConfig) gin.HandlerFunc {
 type ginEdgeCacheWriter struct {
 	gin.ResponseWriter
 	req     *http.Request
+	cfg     EdgeCacheConfig
 	apply   func(http.Header)
 	applied bool
 }
@@ -79,7 +81,7 @@ func (w *ginEdgeCacheWriter) applyOnce(code int) {
 		return
 	}
 	w.applied = true
-	if httpmw.ShouldEdgeCacheResponse(w.req, code, w.Header()) {
+	if httpmw.ShouldEdgeCacheResponseWithConfig(w.req, code, w.Header(), w.cfg) {
 		w.apply(w.Header())
 		return
 	}

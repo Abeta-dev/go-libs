@@ -904,11 +904,128 @@ skill_audit_rows.append(
     }
 )
 
+# ------------------------------------------------------------------------------
+# Skill 5: Naming & Brand Hygiene Gate (Changed Files)
+# ------------------------------------------------------------------------------
+hygiene_passed = True
+hygiene_issues = []
+
+_tp_phase = "pha" + "se"
+_tp_wave = "wa" + "ve"
+_tp_abhr = "ab" + "[-_]?" + "hr"
+_tp_prefixes = "|".join(["g" + "l", "r" + "l", "a" + "k", "u" + "p"])
+_path_tracking_rx = re.compile(
+    r"(?i)(?:^|[-_.])(?:"
+    + _tp_phase + r"[-_]?\d+"
+    + r"|" + _tp_wave + r"[-_]?\d+"
+    + r"|" + _tp_abhr + r"[-_]?\d+"
+    + r"|(?:(?:" + _tp_prefixes + r")[-_]?\d{2,})"
+    + r"|(?:(?:" + _tp_prefixes + r")-)"
+    + r")(?:$|[-_.])"
+)
+_sym_tracking_rx = re.compile(
+    r"(?:"
+    + r"(?:^|(?<=[_\-.])|(?<=[a-z]))(?:[Pp]ha" + r"se|[Ww]a" + r"ve)[-_]?\d+"
+    + r"|(?:^|(?<=[_\-.])|(?<=[a-z0-9]))AB[-_]?HR[-_]?\d+"
+    + r"|(?:^|(?<=[_\-.])|(?<=[a-z]))(?:" + "|".join(["G" + "L", "R" + "L", "A" + "K", "U" + "P"]) + r")[-_]?\d{2,}(?:$|(?=[_\-.A-Z]))"
+    + r"|(?:^|(?<=[_\-.]))(?:" + _tp_abhr + r"[-_]?\d+|(?:" + _tp_prefixes + r")[-_]?\d{2,})(?:$|(?=[_\-.]))"
+    + r")"
+)
+_subtest_tracking_rx = re.compile(
+    r"(?i)(?:^|[\s_\-./(\[:])(?:"
+    + _tp_phase + r"[\s_-]?0\b"
+    + r"|" + _tp_phase + r"[\s_-]?\d+"
+    + r"|" + _tp_abhr + r"[-_]?\d+"
+    + r"|(?:" + _tp_prefixes + r")-\d+"
+    + r")(?:$|[\s_\-./)\]:,])"
+)
+_brand_patterns = [
+    ("forbidden-brand-1", re.compile("blin" + "kit", re.IGNORECASE)),
+    ("forbidden-brand-2", re.compile("gro" + "fer", re.IGNORECASE)),
+    ("forbidden-brand-3", re.compile("deliv" + "erit", re.IGNORECASE)),
+    ("forbidden-brand-4", re.compile(r"\b" + "U" + "H" + r"\b")),
+    ("forbidden-brand-5", re.compile("pin" + "deal", re.IGNORECASE)),
+    ("forbidden-brand-6", re.compile("influ" + "enceum", re.IGNORECASE)),
+]
+_go_decl_rx = re.compile(r"^\s*(?:func\s+(?:\([^)]+\)\s+)?|type\s+)([A-Za-z_][A-Za-z0-9_]*)\b")
+_go_subtest_rx = re.compile(r"""\bt\.Run\s*\(\s*["']([^"']+)["']""")
+_py_decl_rx = re.compile(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+_code_exts = (".go", ".py", ".ts", ".tsx", ".kt", ".kts")
+_binary_exts = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".pdf", ".zip", ".gz", ".tar")
+
+for cf in changed_files:
+    if cf == "scripts/module_agent_review.sh" or not os.path.isfile(cf):
+        continue
+    if cf.lower().endswith(_binary_exts):
+        continue
+
+    parts = cf.split("/")
+    for seg in parts[:-1]:
+        if not seg.startswith(".") and _path_tracking_rx.search(seg):
+            hygiene_passed = False
+            hygiene_issues.append(f"{cf}: folder segment '{seg}' contains forbidden tracking prefix")
+    fname = parts[-1]
+    if fname.lower() != "changelog.md":
+        base_name = re.sub(r"\.[A-Za-z0-9]+$", "", fname)
+        if _path_tracking_rx.search(base_name):
+            hygiene_passed = False
+            hygiene_issues.append(f"{cf}: filename '{fname}' contains forbidden tracking prefix")
+
+    try:
+        with open(cf, "r", encoding="utf-8") as fh:
+            cf_lines = fh.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        continue
+
+    is_code = cf.lower().endswith(_code_exts)
+    for lno, line in enumerate(cf_lines, start=1):
+        for label, rx in _brand_patterns:
+            if rx.search(line):
+                hygiene_passed = False
+                hygiene_issues.append(f"{cf}:{lno}: forbidden brand token matched ({label})")
+        if is_code:
+            code_part = re.sub(r"//.*$", "", line) if cf.endswith(".go") else line
+            m_decl = _go_decl_rx.match(code_part) if cf.endswith(".go") else (_py_decl_rx.match(code_part) if cf.endswith(".py") else None)
+            if m_decl and _sym_tracking_rx.search(m_decl.group(1)):
+                hygiene_passed = False
+                hygiene_issues.append(
+                    f"{cf}:{lno}: declaration '{m_decl.group(1)}' contains forbidden tracking prefix"
+                )
+            if cf.endswith("_test.go"):
+                m_sub = _go_subtest_rx.search(code_part)
+                if m_sub and _subtest_tracking_rx.search(m_sub.group(1)):
+                    hygiene_passed = False
+                    hygiene_issues.append(
+                        f"{cf}:{lno}: subtest '{m_sub.group(1)}' contains forbidden tracking prefix"
+                    )
+
+if not hygiene_passed:
+    overall_passed = False
+    failure_diagnostics.append(
+        {
+            "agent": "@hygiene-gate",
+            "category": "Naming & Brand Hygiene Gate (Changed Files)",
+            "details": "\n".join(hygiene_issues),
+        }
+    )
+    hygiene_result = f"❌ FAIL ({len(hygiene_issues)} hygiene violation(s))"
+else:
+    hygiene_result = f"✅ PASS ({len(changed_files)} changed file(s), 0 tracking-prefix or brand leaks)"
+
+skill_audit_rows.append(
+    {
+        "skill": "**`@hygiene-gate` (Naming & Brand Hygiene)**",
+        "scope": "Changed PR paths, symbols, subtests & text content",
+        "verification": "Zero tracking/ticket/phase prefix names and zero forbidden brand strings across changed files",
+        "result": hygiene_result,
+    }
+)
+
 # Build Markdown Report
 lines = ["<!-- abeta-module-agent-review -->"]
 if overall_passed:
     lines.append(
-        "## 🛡️ Module Code-Owner Agent Review: ✅ APPROVED BY MODULE CODE-OWNER AGENTS"
+        "## 🛡️ Module Code-Owner Agent Review: ✅ STATIC & MODULE GATES PASSED (0 Unresolved Threads)"
     )
 else:
     lines.append(

@@ -33,7 +33,7 @@ func serve(t *testing.T, h http.Handler, remote string, headers map[string]strin
 	return serveRecorder(t, h, remote, headers).Code
 }
 
-// UP-09: the default key ignores client-controlled forwarding headers, so an
+// The default key ignores client-controlled forwarding headers, so an
 // attacker cannot mint a fresh bucket per request by rotating X-Forwarded-For.
 func TestRateLimitWithLimiter_SecureDefaultIgnoresSpoofedForwardedHeaders(t *testing.T) {
 	limiter := ratelimit.NewTokenBucket(1, time.Minute)
@@ -311,4 +311,16 @@ func TestRateLimitWithLimiter_IPNormalizationAndIPv6PrefixMask(t *testing.T) {
 		assert.Equal(t, http.StatusOK, serve(t, r, "", nil))
 		assert.Equal(t, http.StatusTooManyRequests, serve(t, r, "", nil))
 	})
+}
+
+func TestRateLimitWithLimiter_NilLimiterFailsClosed(t *testing.T) {
+	for _, mw := range []gin.HandlerFunc{
+		ginmw.RateLimitWithLimiter(nil),
+		ginmw.RateLimitWithLimiterOptions(nil),
+	} {
+		r := newRouter(mw)
+		w := serveRecorder(t, r, "203.0.113.10:1234", nil)
+		assert.Equal(t, http.StatusTooManyRequests, w.Code)
+		assert.Contains(t, w.Body.String(), "RATE_LIMITED")
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -399,6 +400,101 @@ func TestEdgeCache_RestrictiveDirectiveFlushAndVaryClone(t *testing.T) {
 	if got := recVary.Header().Get("Vary"); got != "Accept-Encoding, X-Custom" {
 		t.Fatalf("Vary mutated after construction: got %q, want %q", got, "Accept-Encoding, X-Custom")
 	}
+
+	// 4. Incoming non-blank Cookie header clamps to no-store by default; opt-in IgnoreRequestCookies overrides safely.
+	reqCookie := httptest.NewRequest(http.MethodGet, "/catalog", nil)
+	reqCookie.Header.Add("Cookie", "   ")
+	reqCookie.Header.Add("Cookie", "session=secret-token")
+	if httpmw.ShouldEdgeCacheResponse(reqCookie, http.StatusOK, http.Header{}) {
+		t.Fatal("ShouldEdgeCacheResponse must reject requests with incoming Cookie header by default")
+	}
+	recCookie := httptest.NewRecorder()
+	httpmw.EdgeCache(60)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(recCookie, reqCookie)
+	if got := recCookie.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("incoming Cookie request Cache-Control = %q, want no-store", got)
+	}
+
+	// Blank-only Cookie header does not suppress edge caching.
+	reqBlankCookie := httptest.NewRequest(http.MethodGet, "/catalog", nil)
+	reqBlankCookie.Header.Set("Cookie", "   ")
+	if !httpmw.ShouldEdgeCacheResponse(reqBlankCookie, http.StatusOK, http.Header{}) {
+		t.Fatal("blank Cookie header should remain cacheable")
+	}
+
+	// Opt-in IgnoreRequestCookies permits public caching for strictly anonymous routes while still blocking Authorization/Set-Cookie.
+	optCfg := httpmw.EdgeCacheConfig{MaxAge: 60, IgnoreRequestCookies: true}
+	if !httpmw.ShouldEdgeCacheResponseWithConfig(reqCookie, http.StatusOK, http.Header{}, optCfg) {
+		t.Fatal("IgnoreRequestCookies=true must permit caching when only Cookie is present")
+	}
+	recIgnoreCookie := httptest.NewRecorder()
+	httpmw.EdgeCacheWithConfig(optCfg)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(recIgnoreCookie, reqCookie)
+	if got := recIgnoreCookie.Header().Get("Cache-Control"); got != "public, s-maxage=60" {
+		t.Fatalf("IgnoreRequestCookies=true Cache-Control = %q, want public, s-maxage=60", got)
+	}
+	reqCookieAndAuth := httptest.NewRequest(http.MethodGet, "/catalog", nil)
+	reqCookieAndAuth.Header.Set("Cookie", "_ga=123")
+	reqCookieAndAuth.Header.Set("Authorization", "Bearer tok")
+	if httpmw.ShouldEdgeCacheResponseWithConfig(reqCookieAndAuth, http.StatusOK, http.Header{}, optCfg) {
+		t.Fatal("IgnoreRequestCookies=true must still block Authorization requests")
+	}
+
+	// 5. Proxy-Authorization request header and Vary: * response header clamp to no-store.
+	reqProxyAuth := httptest.NewRequest(http.MethodGet, "/catalog", nil)
+	reqProxyAuth.Header.Set("Proxy-Authorization", "Basic dXNlcjpwYXNz")
+	if httpmw.ShouldEdgeCacheResponse(reqProxyAuth, http.StatusOK, http.Header{}) {
+		t.Fatal("Proxy-Authorization request must not be edge-cached")
+	}
+
+	varyStar := http.Header{"Vary": []string{"Accept-Encoding, *"}}
+	if httpmw.ShouldEdgeCacheResponse(httptest.NewRequest(http.MethodGet, "/catalog", nil), http.StatusOK, varyStar) {
+		t.Fatal("Vary: * response must not be edge-cached")
+	}
+	recVaryStar := httptest.NewRecorder()
+	httpmw.EdgeCache(60)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Vary", "Accept-Encoding, *")
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(recVaryStar, httptest.NewRequest(http.MethodGet, "/vary-star", nil))
+	if got := recVaryStar.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Vary: * Cache-Control = %q, want no-store", got)
+	}
+
+	// 6. io.Copy against a ReaderFrom-capable ResponseWriter must NOT bypass EdgeCache WriteHeader/no-store.
+	rfRec := &readerFromSnapRecorder{ResponseRecorder: httptest.NewRecorder()}
+	reqAuthedCopy := httptest.NewRequest(http.MethodGet, "/download", nil)
+	reqAuthedCopy.Header.Set("Authorization", "Bearer secret")
+	httpmw.EdgeCache(60)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.Copy(w, strings.NewReader("private-file-bytes"))
+	})).ServeHTTP(rfRec, reqAuthedCopy)
+	if rfRec.usedReadFrom {
+		t.Fatal("edgeCacheResponseWriter promoted ReadFrom and bypassed WriteHeader")
+	}
+	if rfRec.ccAtFirstWrite != "no-store" {
+		t.Fatalf("Cache-Control at first write during io.Copy = %q, want no-store", rfRec.ccAtFirstWrite)
+	}
+}
+
+type readerFromSnapRecorder struct {
+	*httptest.ResponseRecorder
+	usedReadFrom   bool
+	ccAtFirstWrite string
+	wroteOnce      bool
+}
+
+func (r *readerFromSnapRecorder) Write(p []byte) (int, error) {
+	if !r.wroteOnce {
+		r.wroteOnce = true
+		r.ccAtFirstWrite = r.Header().Get("Cache-Control")
+	}
+	return r.ResponseRecorder.Write(p)
+}
+
+func (r *readerFromSnapRecorder) ReadFrom(src io.Reader) (int64, error) {
+	r.usedReadFrom = true
+	return io.Copy(r.ResponseRecorder, src)
 }
 
 type keyCapturingIdempotencyStore struct {

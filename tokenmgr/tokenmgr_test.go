@@ -346,6 +346,110 @@ func TestManager_PanicRecoveryZeroValOnInvalidExpiryShortTTLAndDetachedCancel(t 
 	}
 }
 
+func TestManager_InvalidateIfReentrantAndCASConcurrentRefresh(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	var seq atomic.Int32
+	mgr, err := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+		n := seq.Add(1)
+		return tokenmgr.Token[string]{
+			Value:     fmt.Sprintf("%s-v%d", key, n),
+			ExpiresAt: time.Now().Add(time.Hour),
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// 1. pred == nil on an existing key removes it immediately.
+	if _, err := mgr.Get(ctx, "nil-pred"); err != nil {
+		t.Fatalf("Get(nil-pred): %v", err)
+	}
+	if !mgr.InvalidateIf("nil-pred", nil) || mgr.Len() != 0 {
+		t.Fatalf("InvalidateIf(existing, nil) failed: Len=%d", mgr.Len())
+	}
+
+	// 2. Re-entrant predicate calling mgr.Len() and mgr.Get() must NOT deadlock.
+	v1, err := mgr.Get(ctx, "reentrant")
+	if err != nil {
+		t.Fatalf("Get(reentrant): %v", err)
+	}
+	reentrantDone := make(chan bool, 1)
+	go func() {
+		reentrantDone <- mgr.InvalidateIf("reentrant", func(val string) bool {
+			if mgr.Len() < 1 {
+				return false
+			}
+			_, _ = mgr.Get(ctx, "other-key")
+			return val == v1
+		})
+	}()
+	select {
+	case removed := <-reentrantDone:
+		if !removed {
+			t.Fatal("re-entrant InvalidateIf returned false, want true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("InvalidateIf deadlocked when predicate called back into Manager")
+	}
+
+	// 3. Concurrent replacement during predicate evaluation must fail CAS and preserve the newer token.
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	var casSeq atomic.Int32
+	casMgr, err := tokenmgr.New[string, string](
+		func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+			n := casSeq.Add(1)
+			return tokenmgr.Token[string]{
+				Value:     fmt.Sprintf("tok-%d", n),
+				ExpiresAt: clockFn().Add(time.Minute),
+			}, nil
+		},
+		tokenmgr.WithClock(clockFn),
+	)
+	if err != nil {
+		t.Fatalf("New(casMgr): %v", err)
+	}
+	if v, err := casMgr.Get(ctx, "k"); err != nil || v != "tok-1" {
+		t.Fatalf("initial Get = (%q, %v)", v, err)
+	}
+
+	predEntered := make(chan struct{})
+	predRelease := make(chan struct{})
+	casResult := make(chan bool, 1)
+	go func() {
+		casResult <- casMgr.InvalidateIf("k", func(val string) bool {
+			close(predEntered)
+			<-predRelease
+			return val == "tok-1"
+		})
+	}()
+	<-predEntered
+
+	// Advance clock past expiry and refresh "k" in-place to "tok-2" while pred is running.
+	mu.Lock()
+	now = now.Add(2 * time.Minute)
+	mu.Unlock()
+	if v, err := casMgr.Get(ctx, "k"); err != nil || v != "tok-2" {
+		t.Fatalf("refresh Get = (%q, %v)", v, err)
+	}
+
+	close(predRelease)
+	if removed := <-casResult; removed {
+		t.Fatal("InvalidateIf CAS must return false when entry was updated concurrently")
+	}
+	// Fresh "tok-2" must still be cached!
+	if v, err := casMgr.Get(ctx, "k"); err != nil || v != "tok-2" || casSeq.Load() != 2 {
+		t.Fatalf("newer token was clobbered: (%q, %v, calls=%d)", v, err, casSeq.Load())
+	}
+}
+
 func ExampleManager() {
 	mgr, _ := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
 		return tokenmgr.Token[string]{

@@ -135,6 +135,9 @@ func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
 }
 
 func evaluateLimiter(limiter Limiter, key string) (allowed bool, remaining int, retryAfter time.Duration) {
+	if limiter == nil {
+		return false, 0, time.Second
+	}
 	if rl, ok := limiter.(ResultLimiter); ok {
 		return rl.AllowRemaining(key)
 	}

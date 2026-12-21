@@ -48,12 +48,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "ratelimit",
 			document:    "README.md",
-			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "ratelimit",
 			document:    "ratelimit/README.md",
-			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "recovery",
@@ -288,12 +288,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httpmw",
 			document:    "README.md",
-			exports:     []string{"ErrorWriter", "NewMetricsTracker", "WithServiceName", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "MetricsSnapshot", "LoopbackOnly", "EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithSkipPaths", "WithRouteResolver", "WithMinStatus", "WithSlowThreshold", "WithMembershipChecker", "WithMembershipResolver", "WithBypassRoles", "WithTenantErrorWriter", "RequirePermissionWithOptions", "FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
+			exports:     []string{"ErrorWriter", "NewMetricsTracker", "WithServiceName", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "MetricsSnapshot", "LoopbackOnly", "EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig", "ShouldEdgeCacheResponse", "ShouldEdgeCacheResponseWithConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithSkipPaths", "WithRouteResolver", "WithMinStatus", "WithSlowThreshold", "WithMembershipChecker", "WithMembershipResolver", "WithBypassRoles", "WithTenantErrorWriter", "RequirePermissionWithOptions", "FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
 		},
 		{
 			packageName: "httpmw",
 			document:    "httpmw/README.md",
-			exports:     []string{"ErrorWriter", "NewMetricsTracker", "WithServiceName", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "MetricsSnapshot", "LoopbackOnly", "EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithSkipPaths", "WithRouteResolver", "WithMinStatus", "WithSlowThreshold", "WithMembershipChecker", "WithMembershipResolver", "WithBypassRoles", "WithTenantErrorWriter", "RequirePermissionWithOptions", "FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
+			exports:     []string{"ErrorWriter", "NewMetricsTracker", "WithServiceName", "WithRuntimeMetrics", "WithSkipFunc", "WithMetricsRouteResolver", "MetricsSnapshot", "LoopbackOnly", "EdgeCache", "EdgeCacheWithConfig", "EdgeCacheConfig", "ShouldEdgeCacheResponse", "ShouldEdgeCacheResponseWithConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithSkipPaths", "WithRouteResolver", "WithMinStatus", "WithSlowThreshold", "WithMembershipChecker", "WithMembershipResolver", "WithBypassRoles", "WithTenantErrorWriter", "RequirePermissionWithOptions", "FeatureGateConfig", "RequireFeature", "ImpersonationGuardConfig", "ImpersonationGuard", "WithRecoveryErrorWriter"},
 		},
 		{
 			packageName: "ginmw",
