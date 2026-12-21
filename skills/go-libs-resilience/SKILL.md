@@ -1,9 +1,9 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, bounded async batching (batcher), per-key CAS proactive token refresh (tokenmgr), caching (background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.17.0 (retry, batcher, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, token refresh managers, caches, rate limiters, or state machines.
+description: Resilience, concurrency, bounded async batching (batcher), per-key CAS proactive token refresh (tokenmgr), caching (background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPStrict, StrictRealIPOptions, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.18.0 (retry, batcher, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, token refresh managers, caches, rate limiters, or state machines.
 ---
 
-# `go-libs-resilience` Subskill (`@v0.17.0` · `100.0%` coverage)
+# `go-libs-resilience` Subskill (`@v0.18.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`
@@ -74,7 +74,7 @@ memCache.DeletePrefix("screen:people:")
 ## 5. Bounded Multi-Consumer Rate Limiting (`ratelimit`)
 
 - The default key is the canonical direct peer (`r.RemoteAddr`, with IPv4-mapped IPv6 unmapped to IPv4 and IPv6 canonicalized): `X-Forwarded-For` / `X-Real-IP` are ignored unless `WithTrustedProxies` names the proxy range (Gin: `ginmw.GlobalRateLimitWithOptions` / `ginmw.AuthRateLimitWithOptions` / `ginmw.RateLimitWithLimiterOptions` delegating directly to `ratelimit.NewWithLimiterOptions`; the old `c.ClientIP()` key is `ginmw.LegacyClientIPKeyFunc`, deprecated).
-- Extract client IPs safely behind reverse proxies with `ratelimit.RealIPWithOptions(r, ratelimit.WithTrustedProxies("10.0.0.0/8"), ratelimit.WithStrictXFFSuffix(), ratelimit.WithIgnoreXRealIP(), ratelimit.WithIPv6PrefixMask(64))` (stops fail-closed at malformed XFF hops, disables `X-Real-IP` fallback, and mitigates IPv6 `/64` host-bit rotation).
+- Extract client IPs safely behind reverse proxies with `ratelimit.RealIPStrict(r, trusted...)` or `ratelimit.RealIPWithOptions(r, append(ratelimit.StrictRealIPOptions(trusted...), ratelimit.WithIPv6PrefixMask(64))...)` (stops fail-closed at malformed XFF hops, always ignores `X-Real-IP`, and mitigates IPv6 `/64` host-bit rotation; prefer over backward-compatible `RealIP`).
 - Bound memory under distributed IP floods with `ratelimit.WithMaxKeys(100_000)` on `New`, `NewTokenBucket`, and `NewSlidingWindow`, evaluate atomically without TOCTOU races via `AllowRemaining(key)`, and customize keys, 429 envelopes, headers, and observer hooks via `NewWithLimiterOptions` (`WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `WithMetrics(Metrics{OnAllow, OnLimit})`).
 
 ## 6. Bounded Async Event Batching & Anti-Stampede Token Refresh (`batcher`, `tokenmgr`)

@@ -58,3 +58,17 @@ func ExampleNewWithLimiter() {
 	// Output:
 	// Allowed: true
 }
+
+func ExampleRealIPStrict() {
+	trusted := ratelimit.ParseTrustedProxies("10.0.0.0/8")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	req.RemoteAddr = "10.0.0.1:443"
+	req.Header.Set("X-Real-IP", "198.51.100.99")
+
+	// X-Real-IP is ignored fail-closed; without a valid X-Forwarded-For chain,
+	// RealIPStrict returns the canonical direct peer address.
+	fmt.Println(ratelimit.RealIPStrict(req, trusted...))
+	// Output:
+	// 10.0.0.1
+}

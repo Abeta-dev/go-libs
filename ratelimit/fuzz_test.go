@@ -49,14 +49,27 @@ func FuzzRealIP(f *testing.F) {
 		if ipNoProxies != expectedDirect {
 			t.Fatalf("spoofed headers not ignored without trusted proxy: got %q, want %q", ipNoProxies, expectedDirect)
 		}
+		if strictNoProxies := RealIPStrict(req); strictNoProxies != expectedDirect {
+			t.Fatalf("RealIPStrict ignored-header invariant failed without trusted proxy: got %q, want %q", strictNoProxies, expectedDirect)
+		}
 
 		// 2. With trusted proxies: if direct connection is NOT trusted, MUST ignore spoofed headers
 		ipWithProxies := RealIP(req, trusted...)
+		strictWithProxies := RealIPStrict(req, trusted...)
+		if strictOpts := RealIPWithOptions(req, StrictRealIPOptions(trusted...)...); strictWithProxies != strictOpts {
+			t.Fatalf("RealIPStrict (%q) != RealIPWithOptions(StrictRealIPOptions) (%q)", strictWithProxies, strictOpts)
+		}
 		directIP := net.ParseIP(expectedDirect)
 		if directIP != nil && !IsTrusted(directIP, trusted) {
 			if ipWithProxies != expectedDirect {
 				t.Fatalf("spoofed headers not ignored when direct IP is untrusted: got %q, want %q", ipWithProxies, expectedDirect)
 			}
+			if strictWithProxies != expectedDirect {
+				t.Fatalf("RealIPStrict did not ignore spoofed headers for untrusted peer: got %q, want %q", strictWithProxies, expectedDirect)
+			}
+		}
+		if xff == "" && strictWithProxies != expectedDirect {
+			t.Fatalf("RealIPStrict must ignore X-Real-IP when XFF is absent: got %q, want %q", strictWithProxies, expectedDirect)
 		}
 
 		// 3. Verify middleware handlers never panic with arbitrary inputs

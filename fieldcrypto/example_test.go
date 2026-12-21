@@ -35,3 +35,22 @@ func ExampleNewKeyring() {
 	// alice@example.com
 	// 64 true
 }
+
+func ExampleWithBlindIndexEmptyPassthrough() {
+	masterKey := []byte("0123456789abcdef0123456789abcdef")
+	kr, err := fieldcrypto.NewKeyring(
+		masterKey,
+		fieldcrypto.WithEmptyPassthrough(true),
+		fieldcrypto.WithBlindIndexEmptyPassthrough(false),
+	)
+	if err != nil {
+		panic(err)
+	}
+	defer kr.Close()
+
+	ct, _ := kr.Encrypt("")
+	digest := kr.BlindIndex("")
+	fmt.Println(ct == "", len(digest), kr.VerifyBlindIndex("", digest))
+	// Output:
+	// true 64 true
+}

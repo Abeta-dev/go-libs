@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, SSRF urlguard, stdlib httpmw full parity, strict real-preflight CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, RFC 8693 impersonation safety guards, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, tenant-scoped idempotency & pgstore adapter, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.17.0 (ginmw & httpmw sharing canonical MetricsTracker, EdgeCache, RequireTenant, Logger, RequireFeature, ImpersonationGuard & ErrorWriter, plus httpmw.LoopbackOnly & pure-stdlib httpmw.Idempotency, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, idempotency/pgstore, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
+description: HTTP server/client, SSRF urlguard, stdlib httpmw full parity, bounded JSON decoding, strict real-preflight CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, RFC 8693 impersonation safety guards, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, loopback CSRF guard, tenant-scoped idempotency & pgstore adapter, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.18.0 (ginmw & httpmw sharing canonical MetricsTracker, EdgeCache, RequireTenant, Logger, RequireFeature, ImpersonationGuard & ErrorWriter, plus httpmw.LoopbackOnly & pure-stdlib httpmw.Idempotency, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, idempotency/pgstore, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.17.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.18.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -79,6 +79,7 @@ r.Use(
 ## 4. Standardized JSON Envelopes, Safe URLs, RFC 6266 Filenames & Validation (`httputil` + `validation`)
 
 - Return consistent JSON envelopes using `httputil.OK(w, data)`, `httputil.Created(w, data)`, `httputil.NoContent(w)`, and `httputil.ErrorFromDomain(w, err)`.
+- Decode inbound JSON request bodies safely with `httputil.DecodeJSON(w, r, &dst, opts...)` and `httputil.DecodeOptionalJSON(w, r, &dst, opts...)` (`DecodeJSONOptions{MaxBytes, DisallowUnknownFields, RejectNull}` with default `DefaultMaxJSONBodyBytes` = 1 MiB, chunked/HTTP/2 `ContentLength == -1` empty/whitespace handling, and typed sentinel errors `ErrEmptyBody`, `ErrBodyTooLarge`, `ErrUnknownField`, `ErrNullBody`, `ErrTrailingData`, `ErrInvalidJSON`).
 - Validate syntactic HTTP(S) URLs (UI links/dev callbacks) with `httputil.ValidateSafeURL(raw, httputil.URLOptions{...})`, `httputil.IsSafeHTTPURL`, and `httputil.IsSafeHTTPSURL` (for outbound SSRF blocking of private/metadata IPs and DNS rebinding, use `urlguard`); sanitize download headers with `httputil.SanitizeFilename` and `httputil.FormatContentDisposition`.
 - Compile strict HTTPS preview CORS patterns with `httputil.HTTPSPreviewOriginPattern(hostPattern)` and enforce strict real-preflight CORS (`OPTIONS` + `Origin` + `Access-Control-Request-Method`, `MaxAge`, non-destructive `Vary` merging via `httputil.MergeVaryHeaders`) via `httputil.CORS` / `ginmw.CORSWithConfig`.
 - Format `validator/v10` errors into clean client field diagnostics using `validation.FormatErrors(err)`.

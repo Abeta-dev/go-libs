@@ -598,3 +598,158 @@ func TestRealIPWithOptions_IPv6PrefixMaskAndNormalization(t *testing.T) {
 		}
 	})
 }
+
+func TestRealIPStrict_AndStrictRealIPOptions(t *testing.T) {
+	trusted := ParseTrustedProxies("10.0.0.0/8", "172.16.0.0/12", "127.0.0.1/32")
+
+	if got := RealIPStrict(nil, trusted...); got != "" {
+		t.Fatalf("RealIPStrict(nil) = %q, want empty string", got)
+	}
+
+	t.Run("fail_closed_behavior_and_x_real_ip_ignored", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			remoteAddr string
+			xff        []string
+			xri        string
+			trusted    []*net.IPNet
+			want       string
+		}{
+			{
+				name:       "empty_trusted_returns_canonical_remote_addr",
+				remoteAddr: "[::ffff:203.0.113.9]:443",
+				xff:        []string{"1.1.1.1"},
+				xri:        "2.2.2.2",
+				trusted:    nil,
+				want:       "203.0.113.9",
+			},
+			{
+				name:       "nil_ipnet_entry_returns_canonical_ipv6_remote_addr",
+				remoteAddr: "[2001:0DB8::0001]:443",
+				xff:        []string{"1.1.1.1"},
+				xri:        "2.2.2.2",
+				trusted:    []*net.IPNet{nil},
+				want:       "2001:db8::1",
+			},
+			{
+				name:       "untrusted_peer_ignores_all_forwarded_headers",
+				remoteAddr: "198.51.100.50:4321",
+				xff:        []string{"203.0.113.195"},
+				xri:        "8.8.8.8",
+				trusted:    trusted,
+				want:       "198.51.100.50",
+			},
+			{
+				name:       "trusted_peer_with_only_x_real_ip_ignores_x_real_ip",
+				remoteAddr: "10.0.0.1:443",
+				xri:        "198.51.100.99",
+				trusted:    trusted,
+				want:       "10.0.0.1",
+			},
+			{
+				name:       "trusted_peer_valid_xff_chain_returns_first_untrusted_right_to_left",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"1.1.1.1, 203.0.113.195, 172.16.10.5"},
+				xri:        "9.9.9.9",
+				trusted:    trusted,
+				want:       "203.0.113.195",
+			},
+			{
+				name:       "trusted_peer_malformed_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, not-an-ip, 172.16.10.5"},
+				xri:        "9.9.9.9",
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "trusted_peer_empty_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, , 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "trusted_peer_malformed_rightmost_hop_fails_closed_to_remote_addr",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, garbage"},
+				xri:        "1.2.3.4",
+				trusted:    trusted,
+				want:       "10.0.0.1",
+			},
+			{
+				name:       "trusted_peer_trailing_blank_xff_header_fails_closed_to_remote_addr",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.55, 172.16.10.5", "   "},
+				xri:        "1.2.3.4",
+				trusted:    trusted,
+				want:       "10.0.0.1",
+			},
+			{
+				name:       "trusted_peer_all_xff_trusted_returns_leftmost_trusted",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"10.0.0.3, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "10.0.0.3",
+			},
+			{
+				name:       "trusted_peer_canonicalizes_ipv4_mapped_xff",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"::ffff:203.0.113.42, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "203.0.113.42",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/strict", nil)
+				req.RemoteAddr = tc.remoteAddr
+				for _, v := range tc.xff {
+					req.Header.Add("X-Forwarded-For", v)
+				}
+				if tc.xri != "" {
+					req.Header.Set("X-Real-IP", tc.xri)
+				}
+
+				gotStrict := RealIPStrict(req, tc.trusted...)
+				if gotStrict != tc.want {
+					t.Fatalf("RealIPStrict() = %q, want %q", gotStrict, tc.want)
+				}
+
+				gotOpts := RealIPWithOptions(req, StrictRealIPOptions(tc.trusted...)...)
+				if gotOpts != tc.want {
+					t.Fatalf("RealIPWithOptions(StrictRealIPOptions) = %q, want %q", gotOpts, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("strict_options_defensive_copy_and_middleware_composition", func(t *testing.T) {
+		localTrusted := ParseTrustedProxies("10.0.0.0/8")
+		opts := StrictRealIPOptions(localTrusted...)
+		// Mutating caller slice must not affect returned StrictRealIPOptions.
+		localTrusted[0] = nil
+
+		req := httptest.NewRequest(http.MethodGet, "/api", nil)
+		req.RemoteAddr = "10.0.0.1:443"
+		req.Header.Set("X-Forwarded-For", "2001:0DB8:abcd:0012::0001")
+		req.Header.Set("X-Real-IP", "1.2.3.4")
+
+		kf := KeyFuncWithRealIPOptions(append(opts, WithIPv6PrefixMask(64))...)
+		if got := kf(req); got != "2001:db8:abcd:12::/64" {
+			t.Fatalf("KeyFuncWithRealIPOptions(StrictRealIPOptions + /64) = %q, want 2001:db8:abcd:12::/64", got)
+		}
+
+		// Direct contrast with legacy RealIP on X-Real-IP-only request from trusted proxy.
+		reqXRIOnly := httptest.NewRequest(http.MethodGet, "/api", nil)
+		reqXRIOnly.RemoteAddr = "10.0.0.1:443"
+		reqXRIOnly.Header.Set("X-Real-IP", "198.51.100.77")
+		if got := RealIP(reqXRIOnly, trusted...); got != "198.51.100.77" {
+			t.Fatalf("legacy RealIP() = %q, want 198.51.100.77", got)
+		}
+		if got := RealIPStrict(reqXRIOnly, trusted...); got != "10.0.0.1" {
+			t.Fatalf("RealIPStrict() = %q, want 10.0.0.1", got)
+		}
+	})
+}

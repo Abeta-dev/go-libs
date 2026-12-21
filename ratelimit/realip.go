@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -90,6 +91,18 @@ func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 	return realIPWithConfig(r, cfg.realIP)
 }
 
+// StrictRealIPOptions returns a fail-closed RealIPOption set configured with
+// trusted proxies, WithStrictXFFSuffix(), and WithIgnoreXRealIP(). Combine it
+// with WithIPv6PrefixMask when passing to RealIPWithOptions,
+// KeyFuncWithRealIPOptions, or rate-limiting middleware constructors.
+func StrictRealIPOptions(trusted ...*net.IPNet) []RealIPOption {
+	return []RealIPOption{
+		WithTrustedIPNets(slices.Clone(trusted)...),
+		WithStrictXFFSuffix(),
+		WithIgnoreXRealIP(),
+	}
+}
+
 // RealIP extracts the client IP address from an HTTP request.
 // Security rules:
 //  1. Safe by default: If no trusted proxies are configured, it extracts the IP directly
@@ -102,8 +115,30 @@ func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 //     If all IPs in X-Forwarded-For are trusted, the leftmost valid IP is returned.
 //  4. Fallback: If X-Forwarded-For is absent or contains only invalid IPs, X-Real-IP is checked
 //     if the direct connection peer is a trusted proxy. Otherwise, r.RemoteAddr is returned.
+//
+// Untrusted-header hardening: RealIP preserves X-Real-IP fallback and lenient
+// X-Forwarded-For parsing for backward compatibility. For hardened deployments
+// behind reverse proxies where a client could inject X-Real-IP or malformed
+// X-Forwarded-For hops, prefer RealIPStrict (or RealIPWithOptions with
+// StrictRealIPOptions / WithIgnoreXRealIP() + WithStrictXFFSuffix()).
 func RealIP(r *http.Request, trusted ...*net.IPNet) string {
 	return realIPWithConfig(r, realIPConfig{trustedProxies: trusted})
+}
+
+// RealIPStrict extracts the client IP address fail-closed from an HTTP request.
+// Unlike RealIP, it always ignores X-Real-IP and enforces strict right-to-left
+// X-Forwarded-For suffix traversal (stopping fail-closed at the first malformed
+// or empty hop). When trusted is empty, r.RemoteAddr is not in trusted, or
+// X-Forwarded-For is absent or has a malformed rightmost hop, RealIPStrict
+// returns canonical ExtractIP(r.RemoteAddr) (or "" when r == nil).
+//
+// Equivalent to RealIPWithOptions(r, StrictRealIPOptions(trusted...)...).
+func RealIPStrict(r *http.Request, trusted ...*net.IPNet) string {
+	return realIPWithConfig(r, realIPConfig{
+		trustedProxies:  trusted,
+		ignoreXRealIP:   true,
+		strictXFFSuffix: true,
+	})
 }
 
 func realIPWithConfig(r *http.Request, cfg realIPConfig) string {

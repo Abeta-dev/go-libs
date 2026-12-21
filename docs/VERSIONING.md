@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.17.0` / `v0.17.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.18.0` / `v0.18.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -42,7 +42,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `fsm` | **Stable** | 100.0% | Declarative in-memory finite state machine with O(1) state transitions. API frozen. |
 | `ginmw` | **Stable** | 100.0% | Unified Gin middleware chain; guarded by strict 100% CI gate. |
 | `health` | **Stable** | 100.0% | Parallel dependency checks (`WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors`, zero-body `HEAD`, lock-free `runtime/metrics`) and Kubernetes HTTP probes. API frozen. |
-| `httputil` | **Stable** | 100.0% | Standardized JSON envelopes, strict real-preflight CORS (`MaxAge`, `MergeVaryHeaders`, HTTPS preview regexes), safe URL validation, and RFC 6266 Content-Disposition helpers. API frozen. |
+| `httputil` | **Stable** | 100.0% | Standardized JSON envelopes, bounded single-value JSON request decoders (`DecodeJSON`, `DecodeOptionalJSON`), strict real-preflight CORS (`MaxAge`, `MergeVaryHeaders`, HTTPS preview regexes), safe URL validation, and RFC 6266 Content-Disposition helpers. API frozen. |
 | `jwks` | **Stable** | 100.0% | Thread-safe cached ECDSA P-256 JWKS public key resolver. API frozen. |
 | `maputil` | **Stable** | 100.0% | Generic map helpers (Merge, Filter). API frozen. |
 | `metrics` | **Stable** | *Interfaces* | Framework-agnostic Counter, Gauge, Histogram interfaces. API frozen. |
@@ -67,7 +67,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `idempotency` | **Early** | 100.0% | In-memory idempotency store and tenant-scoped, bounded-buffer middleware (`WithKeyScope`, `WithMaxResponseBytes`); root `PGStore` helpers were removed in `v0.16.0` (announced in `v0.13.0`); use `idempotency/pgstore`. The package is now a pgx-free Depth-0 leaf. |
 | `idempotency/pgstore` | **Early** | 100.0% | Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` with atomic lease reclaim and minimal `DBTX` interface. |
 | `logger` | **Early** | 100.0% | Context-aware structured logging with slog, sampling, pluggable value scrubbers, zero-OTel trace correlation, and sensitive field redaction. |
-| `ratelimit` | **Early** | 100.0% | In-memory Token Bucket & Sliding Window limiters with bounded `WithMaxKeys`, atomic `AllowRemaining`, dynamic `Retry-After`, and strict `RealIPWithOptions`. |
+| `ratelimit` | **Early** | 100.0% | In-memory Token Bucket & Sliding Window limiters with bounded `WithMaxKeys`, atomic `AllowRemaining`, dynamic `Retry-After`, and fail-closed `RealIPStrict` / `StrictRealIPOptions` / `RealIPWithOptions`. |
 | `telemetry` | **Early** | 100.0% | OpenTelemetry distributed tracing wrapper with global/instance-scoped providers (`WithTracerProvider`) and `TraceAndSpanID`. Opt-in OTLP/HTTP bootstrap lives in standalone submodule `telemetry/otlp` (`go.mod` isolated). |
 | `etag` | **Early** | 100.0% | RFC 9110 ETag / If-None-Match (304) and version-gated JSON middleware with client auto-bust. |
 | `httpmw` | **Early** | 100.0% | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite (`MetricsTracker`, `RequireTenant`, `Logger`, `Recovery`, `LoopbackOnly`, `EdgeCache`, `Idempotency`, `Timeout`, `RequireFeature`, `ImpersonationGuard`, `ETag`, `SSE`, `ErrorWriter`) with full `ginmw` parity. |
@@ -80,7 +80,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `hmacauth` | **Early** | 100.0% | Zero-dependency canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard. |
 | `reverseproxy` | **Early** | 100.0% | Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing. |
 | `configlayer` | **Early** | 100.0% | Zero-dependency generic layered configuration resolver with restrictive merge policies, allowlists, and hard bounds clamping. |
-| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, wire-compatibility encoding/KDF/normalizer/passthrough options, constant-time `VerifyBlindIndex`, and legacy-key fallback. |
+| `fieldcrypto` | **Early** | 100.0% | Zero-dependency versioned AES-256-GCM field encryption with HKDF-SHA256 subkey separation, wire-compatibility encoding/KDF/normalizer/independent empty-passthrough options (`WithBlindIndexEmptyPassthrough`), constant-time `VerifyBlindIndex`, and legacy-key fallback. |
 | `markdownutil` | **Early** | 100.0% | Zero-dependency linear-time `O(n)` safe Markdown inline link sanitizer and extractor. |
 | `urlguard` | **Early** | 100.0% | Zero-dependency SSRF-safe outbound URL validator, single-label host defense, private/metadata IP classifier, cross-origin credential-stripping `SafeCheckRedirect`, `SafeDialFunc`, and `ResolveAndValidateIPs`. |
 | `csvimport` | **Early** | 100.0% | Zero-dependency memory-bounded CSV ingestion with UTF-8 BOM handling, header normalization, alias resolution, ragged-row safety, and 1-based line tracking. |

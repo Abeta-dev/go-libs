@@ -551,3 +551,223 @@ func TestKeyring_OptionReuseAndPostCloseFailClosed(t *testing.T) {
 		t.Fatal("post-Close IsEncrypted = true, want false")
 	}
 }
+
+func TestKeyring_BlindIndexEmptyPassthroughMatrixAndGoldenVectors(t *testing.T) {
+	t.Parallel()
+
+	master := []byte("0123456789abcdef0123456789abcdef")
+	explicitMACKey := []byte("fedcba9876543210fedcba9876543210")
+
+	// Independent RFC 5869 / HMAC-SHA256 golden vectors for "".
+	const (
+		goldenExplicitEmpty = "fe7faf20348a0778cafb2a8ed5923c74cf296d8e582b7b6bf713d0f1f05eae34"
+		goldenExplicitAlice = "367d73bff8d25d0cdb79c7f2af6ab7651fbf4f9e5e65fc463d2db95384e9c11e"
+		goldenHKDFEmpty     = "42a97003b032c5fba0691a029ba0f67cd4ea63b8dbdcba8e8fd285e52f5eface"
+	)
+
+	// Verify HKDF-derived golden vector with WithEmptyPassthrough(true) + WithBlindIndexEmptyPassthrough(false).
+	t.Run("hkdf_golden_vector_empty_passthrough_with_blind_index_computed", func(t *testing.T) {
+		kr, err := fieldcrypto.NewKeyring(
+			master,
+			fieldcrypto.WithEmptyPassthrough(true),
+			fieldcrypto.WithBlindIndexEmptyPassthrough(false),
+		)
+		if err != nil {
+			t.Fatalf("NewKeyring: %v", err)
+		}
+		if ct, err := kr.Encrypt(""); err != nil || ct != "" {
+			t.Fatalf("Encrypt(\"\") = (%q, %v), want (\"\", nil)", ct, err)
+		}
+		if pt, err := kr.Decrypt(""); err != nil || pt != "" {
+			t.Fatalf("Decrypt(\"\") = (%q, %v), want (\"\", nil)", pt, err)
+		}
+		if got := kr.BlindIndex(""); got != goldenHKDFEmpty {
+			t.Fatalf("BlindIndex(\"\") = %q, want golden %q", got, goldenHKDFEmpty)
+		}
+		if !kr.VerifyBlindIndex("", goldenHKDFEmpty) {
+			t.Fatal("VerifyBlindIndex(\"\", goldenHKDFEmpty) = false, want true")
+		}
+		if kr.VerifyBlindIndex("", "") {
+			t.Fatal("VerifyBlindIndex(\"\", \"\") = true, want false")
+		}
+	})
+
+	// Full 2x2 matrix + inherited defaults + reversed option ordering.
+	cases := []struct {
+		name               string
+		opts               []fieldcrypto.Option
+		wantEncPassthrough bool
+		wantBIPassthrough  bool
+	}{
+		{
+			name:               "default_both_false",
+			opts:               nil,
+			wantEncPassthrough: false,
+			wantBIPassthrough:  false,
+		},
+		{
+			name:               "empty_passthrough_true_inherited_by_blind_index",
+			opts:               []fieldcrypto.Option{fieldcrypto.WithEmptyPassthrough(true)},
+			wantEncPassthrough: true,
+			wantBIPassthrough:  true,
+		},
+		{
+			name: "matrix_false_false",
+			opts: []fieldcrypto.Option{
+				fieldcrypto.WithEmptyPassthrough(false),
+				fieldcrypto.WithBlindIndexEmptyPassthrough(false),
+			},
+			wantEncPassthrough: false,
+			wantBIPassthrough:  false,
+		},
+		{
+			name: "matrix_false_true",
+			opts: []fieldcrypto.Option{
+				fieldcrypto.WithEmptyPassthrough(false),
+				fieldcrypto.WithBlindIndexEmptyPassthrough(true),
+			},
+			wantEncPassthrough: false,
+			wantBIPassthrough:  true,
+		},
+		{
+			name: "matrix_true_false",
+			opts: []fieldcrypto.Option{
+				fieldcrypto.WithEmptyPassthrough(true),
+				fieldcrypto.WithBlindIndexEmptyPassthrough(false),
+			},
+			wantEncPassthrough: true,
+			wantBIPassthrough:  false,
+		},
+		{
+			name: "matrix_true_false_reversed_option_order",
+			opts: []fieldcrypto.Option{
+				fieldcrypto.WithBlindIndexEmptyPassthrough(false),
+				fieldcrypto.WithEmptyPassthrough(true),
+			},
+			wantEncPassthrough: true,
+			wantBIPassthrough:  false,
+		},
+		{
+			name: "matrix_true_true",
+			opts: []fieldcrypto.Option{
+				fieldcrypto.WithEmptyPassthrough(true),
+				fieldcrypto.WithBlindIndexEmptyPassthrough(true),
+			},
+			wantEncPassthrough: true,
+			wantBIPassthrough:  true,
+		},
+		{
+			name: "matrix_false_true_reversed_option_order",
+			opts: []fieldcrypto.Option{
+				fieldcrypto.WithBlindIndexEmptyPassthrough(true),
+				fieldcrypto.WithEmptyPassthrough(false),
+			},
+			wantEncPassthrough: false,
+			wantBIPassthrough:  true,
+		},
+	}
+
+	aad := []byte("table:records|col:field")
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append([]fieldcrypto.Option{
+				fieldcrypto.WithMACKey(explicitMACKey),
+				fieldcrypto.WithBlindIndexNormalizer(strings.TrimSpace),
+			}, tc.opts...)
+			kr, err := fieldcrypto.NewKeyring(master, opts...)
+			if err != nil {
+				t.Fatalf("NewKeyring: %v", err)
+			}
+
+			// 1. Encrypt / Decrypt empty behavior.
+			ct, err := kr.Encrypt("")
+			if err != nil {
+				t.Fatalf("Encrypt(\"\"): %v", err)
+			}
+			ctAAD, err := kr.EncryptWithAAD("", aad)
+			if err != nil {
+				t.Fatalf("EncryptWithAAD(\"\"): %v", err)
+			}
+			if tc.wantEncPassthrough {
+				if ct != "" || ctAAD != "" {
+					t.Fatalf("expected empty passthrough ciphertexts, got %q and %q", ct, ctAAD)
+				}
+				if pt, err := kr.Decrypt(""); err != nil || pt != "" {
+					t.Fatalf("Decrypt(\"\") = (%q, %v), want (\"\", nil)", pt, err)
+				}
+				if pt, err := kr.DecryptWithAAD("", aad); err != nil || pt != "" {
+					t.Fatalf("DecryptWithAAD(\"\") = (%q, %v), want (\"\", nil)", pt, err)
+				}
+			} else {
+				if !kr.IsEncrypted(ct) || !kr.IsEncrypted(ctAAD) {
+					t.Fatalf("expected versioned encrypted ciphertexts, got %q and %q", ct, ctAAD)
+				}
+				if pt, err := kr.Decrypt(ct); err != nil || pt != "" {
+					t.Fatalf("Decrypt(ct) = (%q, %v), want (\"\", nil)", pt, err)
+				}
+				if pt, err := kr.DecryptWithAAD(ctAAD, aad); err != nil || pt != "" {
+					t.Fatalf("DecryptWithAAD(ctAAD) = (%q, %v), want (\"\", nil)", pt, err)
+				}
+				if _, err := kr.Decrypt(""); !errors.Is(err, fieldcrypto.ErrInvalidCiphertext) {
+					t.Fatalf("Decrypt(\"\") = %v, want ErrInvalidCiphertext", err)
+				}
+			}
+
+			// 2. BlindIndex / VerifyBlindIndex empty & whitespace-normalized behavior.
+			gotEmpty := kr.BlindIndex("")
+			gotSpaces := kr.BlindIndex("  \t\n ")
+			if tc.wantBIPassthrough {
+				if gotEmpty != "" || gotSpaces != "" {
+					t.Fatalf("expected empty blind index passthrough, got %q and %q", gotEmpty, gotSpaces)
+				}
+				if kr.VerifyBlindIndex("", "") || kr.VerifyBlindIndex("", goldenExplicitEmpty) || kr.VerifyBlindIndex("   ", "") {
+					t.Fatal("VerifyBlindIndex must return false when blind-index empty passthrough is enabled")
+				}
+			} else {
+				if gotEmpty != goldenExplicitEmpty {
+					t.Fatalf("BlindIndex(\"\") = %q, want golden %q", gotEmpty, goldenExplicitEmpty)
+				}
+				if gotSpaces != goldenExplicitEmpty {
+					t.Fatalf("BlindIndex(spaces) = %q, want golden %q", gotSpaces, goldenExplicitEmpty)
+				}
+				if !kr.VerifyBlindIndex("", goldenExplicitEmpty) || !kr.VerifyBlindIndex("   ", goldenExplicitEmpty) {
+					t.Fatal("VerifyBlindIndex must verify golden HMAC digest for empty/whitespace values")
+				}
+				if kr.VerifyBlindIndex("", "") {
+					t.Fatal("VerifyBlindIndex(\"\", \"\") must return false")
+				}
+			}
+
+			// 3. Non-empty inputs behave identically across every combination.
+			nonEmptyCT, err := kr.Encrypt("alice@example.com")
+			if err != nil {
+				t.Fatalf("Encrypt(non-empty): %v", err)
+			}
+			if pt, err := kr.Decrypt(nonEmptyCT); err != nil || pt != "alice@example.com" {
+				t.Fatalf("Decrypt(non-empty) = (%q, %v)", pt, err)
+			}
+			if got := kr.BlindIndex(" alice@example.com "); got != goldenExplicitAlice {
+				t.Fatalf("BlindIndex(non-empty) = %q, want golden %q", got, goldenExplicitAlice)
+			}
+			if !kr.VerifyBlindIndex("alice@example.com", goldenExplicitAlice) {
+				t.Fatal("VerifyBlindIndex(non-empty) = false, want true")
+			}
+
+			// 4. Post-Close always fails closed regardless of passthrough configuration.
+			kr.Close()
+			if _, err := kr.Encrypt(""); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+				t.Fatalf("post-Close Encrypt(\"\") = %v, want ErrKeyringClosed", err)
+			}
+			if _, err := kr.Decrypt(""); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+				t.Fatalf("post-Close Decrypt(\"\") = %v, want ErrKeyringClosed", err)
+			}
+			if got := kr.BlindIndex(""); got != "" {
+				t.Fatalf("post-Close BlindIndex(\"\") = %q, want \"\"", got)
+			}
+			if kr.VerifyBlindIndex("", goldenExplicitEmpty) {
+				t.Fatal("post-Close VerifyBlindIndex accepted empty digest")
+			}
+		})
+	}
+}
