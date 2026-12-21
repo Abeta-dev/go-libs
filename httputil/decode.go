@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 )
 
@@ -58,11 +59,20 @@ type DecodeJSONOptions struct {
 // http.ResponseWriter is available. If multiple DecodeJSONOptions values are
 // passed, only the first is used.
 //
+// dst must be a non-nil pointer; otherwise DecodeJSON fails upfront before
+// inspecting r or reading r.Body with an error wrapping ErrInvalidJSON and
+// *json.InvalidUnmarshalError.
+//
 // It returns ErrEmptyBody when r is nil, r.Body is nil or http.NoBody, or the
 // body (including chunked or HTTP/2 requests where r.ContentLength == -1)
-// contains zero bytes or only JSON whitespace. Other failures wrap
-// ErrBodyTooLarge, ErrNullBody, ErrUnknownField, ErrTrailingData, or
-// ErrInvalidJSON.
+// contains zero bytes or only JSON whitespace. Other decode failures wrap one
+// of ErrBodyTooLarge, ErrNullBody, ErrUnknownField, ErrTrailingData, or
+// ErrInvalidJSON. These six sentinels are mutually exclusive — ErrEmptyBody,
+// ErrBodyTooLarge, ErrNullBody, ErrUnknownField, and ErrTrailingData do not
+// wrap ErrInvalidJSON (errors.Is(err, ErrInvalidJSON) is false for them).
+// Underlying r.Body.Read transport or context errors (such as client
+// disconnects or deadlines) are returned unwrapped without matching any
+// sentinel.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any, opts ...DecodeJSONOptions) error {
 	present, err := DecodeOptionalJSON(w, r, dst, opts...)
 	if err != nil {
@@ -79,12 +89,23 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any, opts ...DecodeJ
 // http.ResponseWriter is available. If multiple DecodeJSONOptions values are
 // passed, only the first is used.
 //
+// dst must be a non-nil pointer; otherwise DecodeOptionalJSON fails upfront
+// before inspecting r or reading r.Body with an error wrapping ErrInvalidJSON
+// and *json.InvalidUnmarshalError.
+//
 // When r is nil, r.Body is nil or http.NoBody, or the body (including chunked
 // or HTTP/2 requests where r.ContentLength == -1) is empty or contains only
 // JSON whitespace, DecodeOptionalJSON leaves dst untouched and returns
 // (false, nil). When a JSON value is decoded successfully, it returns
-// (true, nil). On error it returns (false, err).
+// (true, nil). On error it returns (false, err). Decode sentinels
+// (ErrBodyTooLarge, ErrNullBody, ErrUnknownField, ErrTrailingData,
+// ErrInvalidJSON) are mutually exclusive — none of the other sentinels wrap
+// ErrInvalidJSON — and underlying r.Body.Read transport or context errors are
+// returned unwrapped.
 func DecodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any, opts ...DecodeJSONOptions) (bool, error) {
+	if err := validateDecodeTarget(dst); err != nil {
+		return false, err
+	}
 	if r == nil || r.Body == nil || r.Body == http.NoBody {
 		return false, nil
 	}
@@ -99,14 +120,24 @@ func DecodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any, opts ..
 	if len(trimmed) == 0 {
 		return false, nil
 	}
-	if cfg.RejectNull && bytes.Equal(trimmed, []byte("null")) {
-		return false, ErrNullBody
+	if json.Valid(trimmed) {
+		if cfg.RejectNull && bytes.Equal(trimmed, []byte("null")) {
+			return false, ErrNullBody
+		}
+		if err := decodeValidJSON(trimmed, dst, cfg.DisallowUnknownFields); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
+	return false, classifyInvalidJSON(trimmed, cfg.RejectNull)
+}
 
-	if err := decodeSingleJSON(trimmed, dst, cfg.DisallowUnknownFields); err != nil {
-		return false, err
+func validateDecodeTarget(dst any) error {
+	rv := reflect.ValueOf(dst)
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return fmt.Errorf("%w: %w", ErrInvalidJSON, &json.InvalidUnmarshalError{Type: reflect.TypeOf(dst)})
 	}
-	return true, nil
+	return nil
 }
 
 func normalizeDecodeJSONOptions(opts ...DecodeJSONOptions) DecodeJSONOptions {
@@ -132,24 +163,53 @@ func readBoundedBody(w http.ResponseWriter, body io.ReadCloser, maxBytes int64) 
 	return raw, nil
 }
 
-func decodeSingleJSON(data []byte, dst any, disallowUnknown bool) error {
+func decodeValidJSON(data []byte, dst any, disallowUnknown bool) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if disallowUnknown {
 		dec.DisallowUnknownFields()
 	}
 	if err := dec.Decode(dst); err != nil {
-		if strings.HasPrefix(err.Error(), unknownFieldErrPrefix) {
+		if disallowUnknown && strings.HasPrefix(err.Error(), unknownFieldErrPrefix) {
 			return fmt.Errorf("%w: %w", ErrUnknownField, err)
 		}
 		return fmt.Errorf("%w: %w", ErrInvalidJSON, err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrTrailingData, err)
-		}
-		return ErrTrailingData
-	}
 	return nil
+}
+
+func classifyInvalidJSON(data []byte, rejectNull bool) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var first json.RawMessage
+	if err := dec.Decode(&first); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidJSON, err)
+	}
+	if isMalformedSingleJSONLiteral(data, dec.InputOffset()) {
+		var discard any
+		err := json.Unmarshal(data, &discard)
+		return fmt.Errorf("%w: %w", ErrInvalidJSON, err)
+	}
+	if rejectNull && bytes.Equal(first, []byte("null")) {
+		return ErrNullBody
+	}
+	if _, err := dec.Token(); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: %w", ErrTrailingData, err)
+	}
+	return ErrTrailingData
+}
+
+func isMalformedSingleJSONLiteral(data []byte, off int64) bool {
+	return off > 0 && off < int64(len(data)) &&
+		data[off-1] != '}' && data[off-1] != ']' && data[off-1] != '"' &&
+		!isJSONDelimiterOrSpace(data[off])
+}
+
+func isJSONDelimiterOrSpace(c byte) bool {
+	switch c {
+	case ' ', '\t', '\r', '\n', '{', '[', '"', ',', ':', '}', ']':
+		return true
+	default:
+		return false
+	}
 }
 
 func trimJSONSpace(b []byte) []byte {

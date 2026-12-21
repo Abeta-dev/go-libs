@@ -22,6 +22,15 @@ func FuzzDecodeJSON(f *testing.F) {
 	f.Add([]byte(`{"name":"a"} trailing`), int64(64))
 	f.Add([]byte(`{invalid`), int64(64))
 	f.Add([]byte("\x0b\x0c\u00a0"), int64(64))
+	f.Add([]byte("null {}"), int64(64))
+	f.Add([]byte("null,1"), int64(64))
+	f.Add([]byte("null garbage"), int64(64))
+	f.Add([]byte("01"), int64(64))
+	f.Add([]byte("0.1.2"), int64(64))
+	f.Add([]byte("1e2e3"), int64(64))
+	f.Add([]byte("123abc"), int64(64))
+	f.Add([]byte("truefalse"), int64(64))
+	f.Add([]byte("nullify"), int64(64))
 
 	f.Fuzz(func(t *testing.T, body []byte, maxBytes int64) {
 		if maxBytes <= 0 {

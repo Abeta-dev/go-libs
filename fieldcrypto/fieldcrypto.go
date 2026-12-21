@@ -404,8 +404,11 @@ func (k *Keyring) Encrypt(plaintext string) (string, error) {
 
 // EncryptWithAAD encrypts plaintext using AES-256-GCM bound to optional
 // additional authenticated data (AAD) and returns a version-prefixed base64
-// ciphertext.
+// ciphertext. Returns ErrKeyringClosed when k is nil or closed.
 func (k *Keyring) EncryptWithAAD(plaintext string, aad []byte) (string, error) {
+	if k == nil {
+		return "", ErrKeyringClosed
+	}
 	k.mu.RLock()
 	encAEAD := k.encAEAD
 	closed := k.closed
@@ -433,7 +436,11 @@ func (k *Keyring) Decrypt(ciphertext string) (string, error) {
 
 // DecryptWithAAD decrypts a versioned ciphertext (or an unversioned legacy
 // ciphertext when WithLegacyKey is configured) verifying the provided AAD.
+// Returns ErrKeyringClosed when k is nil or closed.
 func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) {
+	if k == nil {
+		return "", ErrKeyringClosed
+	}
 	k.mu.RLock()
 	encAEAD := k.encAEAD
 	legacyAEAD := k.legacyAEAD
@@ -459,17 +466,21 @@ func (k *Keyring) DecryptWithAAD(ciphertext string, aad []byte) (string, error) 
 // with the keyring's MAC subkey. When blind-index empty passthrough is active
 // (via WithBlindIndexEmptyPassthrough(true), or inherited from
 // WithEmptyPassthrough(true) when WithBlindIndexEmptyPassthrough is unset), an
-// empty post-normalized value returns "". Returns "" after Close().
+// empty post-normalized value returns "". Returns "" when k is nil or closed
+// (without invoking any configured normalizer).
 func (k *Keyring) BlindIndex(value string) string {
-	if k.normalizer != nil {
-		value = k.normalizer(value)
-	}
-	if k.blindIndexEmptyPassthrough && value == "" {
+	if k == nil {
 		return ""
 	}
 	k.mu.RLock()
 	defer k.mu.RUnlock()
 	if k.closed || len(k.macKey) == 0 {
+		return ""
+	}
+	if k.normalizer != nil {
+		value = k.normalizer(value)
+	}
+	if k.blindIndexEmptyPassthrough && value == "" {
 		return ""
 	}
 	mac := hmac.New(sha256.New, k.macKey)
@@ -479,9 +490,12 @@ func (k *Keyring) BlindIndex(value string) string {
 
 // VerifyBlindIndex reports in constant time whether expected matches the
 // keyring's lowercase hex-encoded BlindIndex digest for value. Returns false
-// when the computed digest is empty (such as when blind-index empty passthrough
-// is active or after Close()).
+// when k is nil, after Close(), or when the computed digest is empty (such as
+// when blind-index empty passthrough is active).
 func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
+	if k == nil {
+		return false
+	}
 	digest := k.BlindIndex(value)
 	if digest == "" {
 		return false
@@ -491,7 +505,11 @@ func (k *Keyring) VerifyBlindIndex(value, expected string) bool {
 
 // IsEncrypted reports whether value carries the keyring's current version
 // prefix followed by a structurally valid strict base64-encoded AES-GCM payload.
+// Returns false when k is nil or closed.
 func (k *Keyring) IsEncrypted(value string) bool {
+	if k == nil {
+		return false
+	}
 	k.mu.RLock()
 	encAEAD := k.encAEAD
 	closed := k.closed

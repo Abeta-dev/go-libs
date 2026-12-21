@@ -119,9 +119,39 @@ func TestKeyring_ValidationAndErrors(t *testing.T) {
 		}
 	}
 
-	// Nil receiver Close is a safe no-op
+	// Nil and zero-value *Keyring receivers fail closed on every method without panicking.
 	var nilKR *fieldcrypto.Keyring
-	nilKR.Close()
+	var zeroKR fieldcrypto.Keyring
+	for _, tc := range []struct {
+		name string
+		kr   *fieldcrypto.Keyring
+	}{
+		{name: "nil_keyring", kr: nilKR},
+		{name: "zero_value_keyring", kr: &zeroKR},
+	} {
+		if _, err := tc.kr.Encrypt("secret"); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+			t.Fatalf("%s.Encrypt() = %v, want ErrKeyringClosed", tc.name, err)
+		}
+		if _, err := tc.kr.EncryptWithAAD("secret", []byte("aad")); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+			t.Fatalf("%s.EncryptWithAAD() = %v, want ErrKeyringClosed", tc.name, err)
+		}
+		if _, err := tc.kr.Decrypt("v2:abc"); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+			t.Fatalf("%s.Decrypt() = %v, want ErrKeyringClosed", tc.name, err)
+		}
+		if _, err := tc.kr.DecryptWithAAD("v2:abc", []byte("aad")); !errors.Is(err, fieldcrypto.ErrKeyringClosed) {
+			t.Fatalf("%s.DecryptWithAAD() = %v, want ErrKeyringClosed", tc.name, err)
+		}
+		if got := tc.kr.BlindIndex("value"); got != "" {
+			t.Fatalf("%s.BlindIndex() = %q, want empty string", tc.name, got)
+		}
+		if tc.kr.VerifyBlindIndex("value", "deadbeef") || tc.kr.VerifyBlindIndex("value", "") {
+			t.Fatalf("%s.VerifyBlindIndex() = true, want false", tc.name)
+		}
+		if tc.kr.IsEncrypted("v2:abc") {
+			t.Fatalf("%s.IsEncrypted() = true, want false", tc.name)
+		}
+		tc.kr.Close()
+	}
 
 	if _, err := fieldcrypto.NewKeyring(testMasterKey(2), fieldcrypto.WithLegacyKey([]byte("bad-len"))); !errors.Is(err, fieldcrypto.ErrInvalidKey) {
 		t.Fatalf("expected ErrInvalidKey for invalid legacy key length, got %v", err)
@@ -669,7 +699,6 @@ func TestKeyring_BlindIndexEmptyPassthroughMatrixAndGoldenVectors(t *testing.T) 
 
 	aad := []byte("table:records|col:field")
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			opts := append([]fieldcrypto.Option{
 				fieldcrypto.WithMACKey(explicitMACKey),
@@ -770,4 +799,32 @@ func TestKeyring_BlindIndexEmptyPassthroughMatrixAndGoldenVectors(t *testing.T) 
 			}
 		})
 	}
+
+	t.Run("blind_index_does_not_invoke_normalizer_after_close", func(t *testing.T) {
+		normalizerCalls := 0
+		kr, err := fieldcrypto.NewKeyring(
+			master,
+			fieldcrypto.WithBlindIndexNormalizer(func(s string) string {
+				normalizerCalls++
+				return strings.ToLower(strings.TrimSpace(s))
+			}),
+		)
+		if err != nil {
+			t.Fatalf("NewKeyring: %v", err)
+		}
+		digest := kr.BlindIndex(" Alice@Example.COM ")
+		if digest == "" || normalizerCalls != 1 {
+			t.Fatalf("pre-Close BlindIndex = (%q, calls=%d), want non-empty and 1 call", digest, normalizerCalls)
+		}
+		kr.Close()
+		if got := kr.BlindIndex(" Alice@Example.COM "); got != "" {
+			t.Fatalf("post-Close BlindIndex = %q, want empty string", got)
+		}
+		if kr.VerifyBlindIndex(" Alice@Example.COM ", digest) {
+			t.Fatal("post-Close VerifyBlindIndex = true, want false")
+		}
+		if normalizerCalls != 1 {
+			t.Fatalf("normalizer was invoked %d times after Close, want 1", normalizerCalls)
+		}
+	})
 }

@@ -330,10 +330,12 @@ func TestParseTrustedProxies_Comprehensive(t *testing.T) {
 		{"::1/128", true},
 		{"192.168.1.1", true},
 		{"::1", true},
+		{"::ffff:10.0.0.1", true},
 		{"", false},
 		{"invalid", false},
 		{"256.256.256.256", false},
 		{"10.0.0.0/33", false},
+		{"fe80::1%eth0", false},
 	}
 
 	for _, tt := range tests {
@@ -344,6 +346,22 @@ func TestParseTrustedProxies_Comprehensive(t *testing.T) {
 		if !tt.valid && err == nil {
 			t.Errorf("ParseCIDRorIP(%q) succeeded unexpectedly", tt.input)
 		}
+	}
+
+	// Regression: IPv4-mapped IPv6 single IP must produce an IPv4 /32 (10.0.0.1/32),
+	// NOT an IPv6 /32 (::/32) that matches ::1 and fails to match 10.0.0.1.
+	mappedNet, err := ParseCIDRorIP("::ffff:10.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseCIDRorIP(::ffff:10.0.0.1) failed: %v", err)
+	}
+	if mappedNet.String() != "10.0.0.1/32" {
+		t.Fatalf("ParseCIDRorIP(::ffff:10.0.0.1) = %q, want 10.0.0.1/32", mappedNet.String())
+	}
+	if !mappedNet.Contains(net.ParseIP("10.0.0.1")) || !mappedNet.Contains(net.ParseIP("::ffff:10.0.0.1")) {
+		t.Fatalf("mappedNet %v must contain 10.0.0.1 and ::ffff:10.0.0.1", mappedNet)
+	}
+	if mappedNet.Contains(net.ParseIP("::1")) || mappedNet.Contains(net.ParseIP("10.0.0.2")) {
+		t.Fatalf("mappedNet %v must NOT contain ::1 or 10.0.0.2", mappedNet)
 	}
 }
 
@@ -698,6 +716,106 @@ func TestRealIPStrict_AndStrictRealIPOptions(t *testing.T) {
 				xff:        []string{"::ffff:203.0.113.42, 172.16.10.5"},
 				trusted:    trusted,
 				want:       "203.0.113.42",
+			},
+			{
+				name:       "empty_remote_addr_returns_empty_string",
+				remoteAddr: "",
+				xff:        []string{"203.0.113.195"},
+				xri:        "8.8.8.8",
+				trusted:    trusted,
+				want:       "",
+			},
+			{
+				name:       "ipv6_loopback_untrusted_peer_returns_canonical_remote_addr",
+				remoteAddr: "[::1]:8080",
+				xff:        []string{"203.0.113.195"},
+				trusted:    trusted,
+				want:       "::1",
+			},
+			{
+				name:       "ipv6_loopback_trusted_peer_resolves_xff",
+				remoteAddr: "[::1]:8080",
+				xff:        []string{"203.0.113.195"},
+				trusted:    ParseTrustedProxies("::1/128"),
+				want:       "203.0.113.195",
+			},
+			{
+				name:       "ipv4_mapped_ipv6_trusted_peer_resolves_xff",
+				remoteAddr: "[::ffff:10.0.0.1]:8080",
+				xff:        []string{"203.0.113.195, 172.16.10.5"},
+				trusted:    ParseTrustedProxies("::ffff:10.0.0.1", "172.16.0.0/12"),
+				want:       "203.0.113.195",
+			},
+			{
+				name:       "single_header_trailing_comma_fails_closed_to_remote_addr",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195,"},
+				xri:        "1.2.3.4",
+				trusted:    trusted,
+				want:       "10.0.0.1",
+			},
+			{
+				name:       "multi_header_spoofed_left_xff_stops_at_first_untrusted_right_to_left",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"1.1.1.1, 2.2.2.2", "203.0.113.195, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "203.0.113.195",
+			},
+			{
+				name:       "malformed_port_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, 10.0.0.2:notaport, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "empty_port_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, 10.0.0.2:, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "out_of_range_port_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, 10.0.0.2:99999, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "multi_bracket_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, [[[10.0.0.2]]], 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "bracketed_ipv4_without_port_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, [10.0.0.2], 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "bracketed_ipv4_with_port_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, [10.0.0.2]:8080, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "zoned_ipv6_hop_stops_fail_closed",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"203.0.113.195, fe80::1%eth0, 172.16.10.5"},
+				trusted:    trusted,
+				want:       "172.16.10.5",
+			},
+			{
+				name:       "valid_ipv4_and_ipv6_ports_and_bracketed_ipv6_accepted",
+				remoteAddr: "10.0.0.1:443",
+				xff:        []string{"[2001:0DB8::0001], [::ffff:172.16.10.5]:8080, 10.0.0.2:443"},
+				trusted:    trusted,
+				want:       "2001:db8::1",
 			},
 		}
 
