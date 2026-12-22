@@ -26,8 +26,12 @@ const (
 	// numeric layers. Zero (or non-positive) values represent unlimited / no cap:
 	// a non-positive candidate never relaxes an active positive cap, a positive
 	// candidate replaces an unlimited state, and when both values are positive the
-	// strictly smaller cap wins (ties preserve earlier layer provenance). Negative
-	// resolved values are clamped to zero (Clamped = true).
+	// strictly smaller cap wins (ties preserve earlier layer provenance). Resolved
+	// values are guaranteed non-negative: any negative value (including from
+	// negative rule defaults or negative clamping bounds) is clamped to zero
+	// (Clamped = true). As with all numeric policies, rule.Default is used only
+	// when every layer is nil; callers enforcing an immutable baseline cap should
+	// pass it as the earliest Layer.
 	PolicyPositiveCap
 )
 
@@ -110,13 +114,15 @@ type signedInt interface {
 }
 
 // ResolveInt evaluates layers against rule using rule.Policy and applies hard
-// [Min, Max] clamping when bounds are configured.
+// [Min, Max] clamping when bounds are configured. rule.Default is used only
+// when no non-nil layer is supplied.
 func ResolveInt(rule IntRule, layers ...Layer[int]) Resolution[int] {
 	return resolveOrdered(rule.Default, rule.Min, rule.Max, rule.Policy, layers)
 }
 
 // ResolveInt64 evaluates layers against rule using rule.Policy and applies hard
-// [Min, Max] clamping when bounds are configured.
+// [Min, Max] clamping when bounds are configured. rule.Default is used only
+// when no non-nil layer is supplied.
 func ResolveInt64(rule Int64Rule, layers ...Layer[int64]) Resolution[int64] {
 	return resolveOrdered(rule.Default, rule.Min, rule.Max, rule.Policy, layers)
 }
@@ -144,14 +150,12 @@ func resolveOrdered[T signedInt](def, minVal, maxVal T, policy MergePolicy, laye
 	}
 
 	clamped := false
+	if minVal != 0 || maxVal != 0 {
+		val, clamped = clampOrdered(val, minVal, maxVal)
+	}
 	if policy == PolicyPositiveCap && val < 0 {
 		val = 0
 		clamped = true
-	}
-	if minVal != 0 || maxVal != 0 {
-		var boundClamped bool
-		val, boundClamped = clampOrdered(val, minVal, maxVal)
-		clamped = clamped || boundClamped
 	}
 	return Resolution[T]{
 		Value:        val,

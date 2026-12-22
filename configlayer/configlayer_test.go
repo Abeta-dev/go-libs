@@ -128,6 +128,14 @@ func TestResolveInt(t *testing.T) {
 		if res.Value != 200 || res.WinningLayer != "team" || res.Clamped {
 			t.Fatalf("expected team 200 unclamped, got %+v", res)
 		}
+
+		negClamped := configlayer.ResolveInt(
+			configlayer.IntRule{Key: "daily_limit", Default: 0, Min: -50, Max: -10, Policy: configlayer.PolicyPositiveCap},
+			configlayer.Layer[int]{Name: "org", Value: ptr(25)},
+		)
+		if negClamped.Value != 0 || negClamped.WinningLayer != "org" || !negClamped.Clamped {
+			t.Fatalf("expected negative-bound PolicyPositiveCap clamped to 0, got %+v", negClamped)
+		}
 	})
 }
 
@@ -366,7 +374,7 @@ func TestResolveInt64(t *testing.T) {
 			t.Fatalf("expected org normalized to 0 with Clamped=true, got %+v", negThenZero)
 		}
 
-		// Hard [Min, Max] lower bound clamps positive caps below Min.
+		// Hard [Min, Max] lower bound clamps positive caps below Min and unlimited 0 up to Min.
 		minBoundRule := configlayer.Int64Rule{Key: "cap", Default: 0, Min: 100, Max: 1000, Policy: configlayer.PolicyPositiveCap}
 		resBelowMin := configlayer.ResolveInt64(minBoundRule,
 			configlayer.Layer[int64]{Name: "global", Value: ptr(int64(0))},
@@ -375,7 +383,103 @@ func TestResolveInt64(t *testing.T) {
 		if resBelowMin.Value != 100 || resBelowMin.WinningLayer != "org" || !resBelowMin.Clamped {
 			t.Fatalf("expected org clamped up to 100, got %+v", resBelowMin)
 		}
+
+		resZeroMinBound := configlayer.ResolveInt64(minBoundRule,
+			configlayer.Layer[int64]{Name: "global", Value: ptr(int64(0))},
+		)
+		if resZeroMinBound.Value != 100 || resZeroMinBound.WinningLayer != "global" || !resZeroMinBound.Clamped {
+			t.Fatalf("expected global 0 clamped up to Min=100, got %+v", resZeroMinBound)
+		}
+
+		// Negative [Min, Max] bounds must never force PolicyPositiveCap below 0.
+		negBoundsPosLayer := configlayer.ResolveInt64(
+			configlayer.Int64Rule{Key: "cap", Default: 0, Min: -100, Max: -10, Policy: configlayer.PolicyPositiveCap},
+			configlayer.Layer[int64]{Name: "org", Value: ptr(int64(50))},
+		)
+		if negBoundsPosLayer.Value != 0 || negBoundsPosLayer.WinningLayer != "org" || !negBoundsPosLayer.Clamped {
+			t.Fatalf("expected negative-bound PolicyPositiveCap clamped to 0, got %+v", negBoundsPosLayer)
+		}
+
+		negMinPosMax := configlayer.ResolveInt64(
+			configlayer.Int64Rule{Key: "cap", Default: 0, Min: -100, Max: 10_000, Policy: configlayer.PolicyPositiveCap},
+			configlayer.Layer[int64]{Name: "org", Value: ptr(int64(-5))},
+		)
+		if negMinPosMax.Value != 0 || negMinPosMax.WinningLayer != "org" || !negMinPosMax.Clamped {
+			t.Fatalf("expected negative value under [-100, 10000] clamped to 0, got %+v", negMinPosMax)
+		}
+
+		// Extreme int64 boundaries under PolicyPositiveCap and full-range bounds.
+		minIntOnly := configlayer.ResolveInt64(
+			configlayer.Int64Rule{Key: "cap", Default: 0, Policy: configlayer.PolicyPositiveCap},
+			configlayer.Layer[int64]{Name: "org", Value: ptr(int64(math.MinInt64))},
+		)
+		if minIntOnly.Value != 0 || minIntOnly.WinningLayer != "org" || !minIntOnly.Clamped {
+			t.Fatalf("expected MinInt64 clamped to 0, got %+v", minIntOnly)
+		}
+
+		minToMaxToOne := configlayer.ResolveInt64(
+			configlayer.Int64Rule{Key: "cap", Default: 0, Min: math.MinInt64, Max: math.MaxInt64, Policy: configlayer.PolicyPositiveCap},
+			configlayer.Layer[int64]{Name: "global", Value: ptr(int64(math.MinInt64))},
+			configlayer.Layer[int64]{Name: "org", Value: ptr(int64(math.MaxInt64))},
+			configlayer.Layer[int64]{Name: "team", Value: ptr(int64(1))},
+		)
+		if minToMaxToOne.Value != 1 || minToMaxToOne.WinningLayer != "team" || minToMaxToOne.Clamped {
+			t.Fatalf("expected team 1 unclamped across extreme int64 layers, got %+v", minToMaxToOne)
+		}
 	})
+}
+
+var resolveInt64BenchSink configlayer.Resolution[int64]
+
+func TestResolveInt64ZeroAllocs(t *testing.T) {
+	rule := configlayer.Int64Rule{
+		Key:     "max_budget_minor",
+		Default: 0,
+		Min:     0,
+		Max:     1_000_000_000,
+		Policy:  configlayer.PolicyPositiveCap,
+	}
+	vGlobal := int64(0)
+	vOrg := int64(5_000_000)
+	vTeam := int64(2_500_000)
+	vUser := int64(0)
+	layers := []configlayer.Layer[int64]{
+		{Name: "global", Value: &vGlobal},
+		{Name: "org", Value: &vOrg},
+		{Name: "team", Value: &vTeam},
+		{Name: "user", Value: &vUser},
+	}
+
+	if allocs := testing.AllocsPerRun(1000, func() {
+		resolveInt64BenchSink = configlayer.ResolveInt64(rule, layers...)
+	}); allocs != 0 {
+		t.Fatalf("ResolveInt64 allocated %.2f allocs/op, want 0", allocs)
+	}
+}
+
+func BenchmarkResolveInt64(b *testing.B) {
+	rule := configlayer.Int64Rule{
+		Key:     "max_budget_minor",
+		Default: 0,
+		Min:     0,
+		Max:     1_000_000_000,
+		Policy:  configlayer.PolicyPositiveCap,
+	}
+	vGlobal := int64(0)
+	vOrg := int64(5_000_000)
+	vTeam := int64(2_500_000)
+	vUser := int64(0)
+	layers := []configlayer.Layer[int64]{
+		{Name: "global", Value: &vGlobal},
+		{Name: "org", Value: &vOrg},
+		{Name: "team", Value: &vTeam},
+		{Name: "user", Value: &vUser},
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		resolveInt64BenchSink = configlayer.ResolveInt64(rule, layers...)
+	}
 }
 
 func TestResolveBool(t *testing.T) {
