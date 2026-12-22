@@ -52,6 +52,7 @@ jobs:
             ./impersonation/... \
             ./fileguard/... \
             ./oauthstate/... \
+            ./obsring/... \
             ./tokenmgr/... \
             ./revocation/... \
             ./batcher/... \

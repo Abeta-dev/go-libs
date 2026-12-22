@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `obsring`: Added zero-dependency Depth-0 in-process diagnostics primitives: generic concurrency-safe O(1) bounded ring buffer (`DefaultRingCapacity`, `Ring`, `NewRing`, `Push`, `Snapshot`, `Recent`, `Len`, `Cap`, `Dropped`, `Clear` with slot zeroing on clear), cardinality-bounded per-route latency percentile and event counter recorder (`DefaultMaxRoutes`, `DefaultRouteWindowSize`, `DefaultMaxEvents`, `OverflowRoute`, `OverflowEvent`, `RouteStats`, `RuntimeStats`, `DiagnosticsSnapshot`, `Option`, `WithMaxRoutes`, `WithRouteWindowSize`, `WithMaxEvents`, `WithClock`, `Recorder`, `NewRecorder`, `IncInFlight`, `DecInFlight`, `RecordRequest`, `IncrementEvent`, `AddEvent`, `HTTPMiddleware`, `Reset`) with atomic total/4xx/5xx/in-flight counters, automatic `"_other"` overflow rollup, and lock-free `runtime/metrics` runtime snapshots, plus structured log and span diagnostics hub (`DefaultLogCapacity`, `DefaultSpanCapacity`, `LogEntry`, `Clone`, `SpanEntry`, `HubSnapshot`, `HubOption`, `WithLogCapacity`, `WithSpanCapacity`, `WithRecorderOptions`, `WithHubClock`, `Hub`, `NewHub`, `RecordLog`, `RecordSpan`, `RecentLogs`, `SnapshotLogs`, `RecentSpans`, `SnapshotSpans`) with defensive attribute map cloning on writes and reads.
+
 ## [0.19.0] - 2026-12-22
 
 ### Added

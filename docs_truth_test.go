@@ -341,6 +341,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
 		},
 		{
+			packageName: "obsring",
+			document:    "README.md",
+			exports:     []string{"Ring", "NewRing", "RouteStats", "RuntimeStats", "DiagnosticsSnapshot", "Recorder", "NewRecorder", "WithMaxRoutes", "WithRouteWindowSize", "WithMaxEvents", "WithClock", "LogEntry", "SpanEntry", "Hub", "NewHub", "HubSnapshot", "WithLogCapacity", "WithSpanCapacity", "WithRecorderOptions", "WithHubClock"},
+		},
+		{
+			packageName: "obsring",
+			document:    "obsring/README.md",
+			exports:     []string{"Ring", "NewRing", "RouteStats", "RuntimeStats", "DiagnosticsSnapshot", "Recorder", "NewRecorder", "WithMaxRoutes", "WithRouteWindowSize", "WithMaxEvents", "WithClock", "LogEntry", "SpanEntry", "Hub", "NewHub", "HubSnapshot", "WithLogCapacity", "WithSpanCapacity", "WithRecorderOptions", "WithHubClock"},
+		},
+		{
 			packageName: "tokenmgr",
 			document:    "README.md",
 			exports:     []string{"Manager", "New", "Token", "RefreshFunc", "WithRefreshBefore", "WithMaxKeys", "WithClock"},
