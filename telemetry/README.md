@@ -78,6 +78,6 @@ _ = tracer
 For production OTLP/HTTP export (traces, metrics, and batched JSON `/v1/logs` via `LogExporter` + `NewSlogHandler`) from standard `OTEL_*` environment variables without pulling the OpenTelemetry SDK or exporters into the root `go-libs` module, use the standalone submodule [`telemetry/otlp`](otlp/README.md):
 
 ```bash
-go get github.com/abeta-dev/go-libs/telemetry/otlp@v0.19.0
+go get github.com/abeta-dev/go-libs/telemetry/otlp@v0.20.0
 ```
 
