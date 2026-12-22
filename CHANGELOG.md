@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-22
+
 ### Added
 - `tokenmgr`: Added `Seed` to pre-populate the in-memory cache with already-persisted credentials without invoking `RefreshFunc` (respecting `WithMaxKeys` LRU eviction and `WithRefreshBefore` lead-window bounds while rejecting expired, older/equal-expiry, or in-flight keys) and `ForceRefresh` for atomic version-CAS stale-token invalidation and singleflight rotation returning a refreshed `Token`, a single-winner `rotated` indicator (`true` for exactly one surviving coalesced caller only when the refreshed token actually commits to the cache, suppressing `rotated=true` on concurrent `Invalidate`/`Clear`, error, or cancellation), and an error; hardened `Manager` methods to fail closed on nil/uninitialized receivers and `nil` contexts, and evicted stale proactive-window entries cleanly on `ForceRefresh`.
 - `piimask`: Expanded `WithRedactContactLinks` contact-link detection to redact `wa.link/` short links and `chat.whatsapp.com/` invite URLs (with optional `http://`/`https://` scheme, case-insensitive matching, rune-aware boundary guards, backtick/brace wrapper preservation, bare `send`/fragment-only rejection, and trailing-punctuation preservation), and added `ScrubCategory` (`CategoryContactLink`, `CategoryEmail`, `CategoryNumericID`, `CategoryOTPOrSecret`, `CategoryPhone`, `CategoryTaxID`) plus `WithCategoryPlaceholder` for single-pass sentinel-isolated per-category replacement overrides that take precedence over global `WithPlaceholder` and default category placeholders in `ScrubText` / `ScrubTextWithOptions`.
@@ -32,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `impersonation`: Evaluated strictly deeper `AllowedReadOnlyPostPaths` routes whose pattern literally names every segment of the deepest matched `BlockedPathPrefixes` entry without being shadowed while keeping wildcard routes, exact prefix matches, non-allowlisted paths, other methods, `BlockedPathSuffixes`, `BlockedPathMatcher`, and `BlockedMethodPathMatcher` blocked.
 - `httputil`: Fixed `DecodeJSON` and `DecodeOptionalJSON` invalid-payload classification when `DecodeJSONOptions` sets `RejectNull` so payloads such as `null {}` or `null garbage` return `ErrTrailingData` or `ErrInvalidJSON` instead of `ErrNullBody`.
 - `telemetry/otlp`: Updated `Provider` `ForceFlush` and `Shutdown` to execute trace and metric pipelines concurrently and join errors via `errors.Join`, preventing a stalled trace exporter from starving metric flushing or teardown.
+
+### Documentation
+- **Release `v0.19.0` Security Hardening, Ergonomic Features, CodeGraph & Grounding Sync**: Synchronized `v0.19.0` (root module + dual-tag standalone submodule `telemetry/otlp/v0.19.0`) across `CHANGELOG.md` (`#82`–`#87`), `README.md`, `AGENTS.md`, `SECURITY.md` (`0.19.x` active series), `TESTING_PARAMETERS.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/CODEGRAPH.md` (64 root packages / 51 Depth-0 leaves / 58 minimal-footprint leaves / 1579 root AST symbols + 31 `telemetry/otlp` exported symbols), `docs/index.html`, `llms.txt` / `docs/llms.txt`, `skills/*/SKILL.md`, `telemetry/README.md`, `telemetry/otlp/README.md`, `.github/workflows/release.yml`, and `.github` agent instructions.
 
 ## [0.18.0] - 2026-12-21
 
