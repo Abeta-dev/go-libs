@@ -35,6 +35,7 @@ const (
 	envEndpoint        = "OTEL_EXPORTER_OTLP_ENDPOINT"
 	envTracesExporter  = "OTEL_TRACES_EXPORTER"
 	envMetricsExporter = "OTEL_METRICS_EXPORTER"
+	envLogsExporter    = "OTEL_LOGS_EXPORTER"
 	envSampler         = "OTEL_TRACES_SAMPLER"
 	envSamplerArg      = "OTEL_TRACES_SAMPLER_ARG"
 	envMetricInterval  = "OTEL_METRIC_EXPORT_INTERVAL"
@@ -46,7 +47,7 @@ const (
 )
 
 type signal struct {
-	name     string // "TRACES" or "METRICS"
+	name     string // "TRACES", "METRICS", or "LOGS"
 	path     string // OTLP/HTTP URL path
 	exporter string // OTEL_<SIGNAL>_EXPORTER variable
 }
@@ -54,6 +55,7 @@ type signal struct {
 var (
 	signalTraces  = signal{name: "TRACES", path: "/v1/traces", exporter: envTracesExporter}
 	signalMetrics = signal{name: "METRICS", path: "/v1/metrics", exporter: envMetricsExporter}
+	signalLogs    = signal{name: "LOGS", path: "/v1/logs", exporter: envLogsExporter}
 )
 
 // httpSettings is the resolved, signal-specific OTLP/HTTP exporter configuration.
@@ -125,21 +127,23 @@ func WithInsecure() Option { return func(c *config) { c.insecure = true } }
 // WithHeaders sets OTLP request headers (for example an authorization token). Header names are
 // canonicalized via http.CanonicalHeaderKey and deterministically override OTEL_EXPORTER_OTLP_HEADERS.
 func WithHeaders(headers map[string]string) Option {
-	return func(c *config) {
-		if len(headers) == 0 {
-			return
-		}
-		if c.headers == nil {
-			c.headers = make(map[string]string, len(headers))
-		}
-		keys := make([]string, 0, len(headers))
-		for k := range headers {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			c.headers[http.CanonicalHeaderKey(strings.TrimSpace(k))] = headers[k]
-		}
+	return func(c *config) { c.addHeaders(headers) }
+}
+
+func (c *config) addHeaders(headers map[string]string) {
+	if len(headers) == 0 {
+		return
+	}
+	if c.headers == nil {
+		c.headers = make(map[string]string, len(headers))
+	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		c.headers[http.CanonicalHeaderKey(strings.TrimSpace(k))] = headers[k]
 	}
 }
 
@@ -293,13 +297,17 @@ func (c *config) exporterEnabled(s signal) (bool, error) {
 
 // resolveEndpoint returns the full signal URL, or "" when no endpoint is configured.
 func (c *config) resolveEndpoint(s signal) (string, error) {
+	return c.resolveEndpointWithSource(s, "WithEndpoint")
+}
+
+func (c *config) resolveEndpointWithSource(s signal, optSource string) (string, error) {
 	var raw, source string
 	appendPath := true
 	sigEnvName := "OTEL_EXPORTER_OTLP_" + s.name + "_ENDPOINT"
 	switch {
 	case strings.TrimSpace(c.endpoint) != "":
 		raw = strings.TrimSpace(c.endpoint)
-		source = "WithEndpoint"
+		source = optSource
 	case c.env(sigEnvName) != "":
 		raw = c.env(sigEnvName)
 		source = sigEnvName
@@ -327,12 +335,24 @@ func (c *config) resolveEndpoint(s signal) (string, error) {
 	}
 	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) && !c.isInsecure(s) {
 		sigInsecure := "OTEL_EXPORTER_OTLP_" + s.name + "_INSECURE=true"
-		return "", fmt.Errorf("%w: %s uses cleartext http:// for non-loopback host; use https:// or opt in with WithInsecure(), %s, or OTEL_EXPORTER_OTLP_INSECURE=true", ErrInvalidConfig, source, sigInsecure)
+		optInsecure := "WithInsecure()"
+		if optSource == "WithLogEndpoint" {
+			optInsecure = "WithLogInsecure()"
+		}
+		return "", fmt.Errorf("%w: %s uses cleartext http:// for non-loopback host; use https:// or opt in with %s, %s, or OTEL_EXPORTER_OTLP_INSECURE=true", ErrInvalidConfig, source, optInsecure, sigInsecure)
 	}
 	if appendPath {
-		u.Path = strings.TrimRight(u.Path, "/") + s.path
+		u.Path = appendSignalPath(u.Path, s.path)
 	}
 	return u.String(), nil
+}
+
+func appendSignalPath(basePath, signalPath string) string {
+	trimmed := strings.TrimRight(basePath, "/")
+	if strings.HasSuffix(trimmed, signalPath) {
+		return trimmed
+	}
+	return trimmed + signalPath
 }
 
 func isLoopbackHost(host string) bool {
@@ -364,11 +384,15 @@ func validateEndpointURL(source, raw string) (*url.URL, error) {
 }
 
 func (c *config) resolveHTTP(s signal, endpointURL string) (httpSettings, error) {
+	return c.resolveHTTPWithOptions(s, endpointURL, "WithHeaders", "http/protobuf")
+}
+
+func (c *config) resolveHTTPWithOptions(s signal, endpointURL, optHeaderSource, allowedProto string) (httpSettings, error) {
 	var hs httpSettings
-	if protoRaw, protoEnv := c.signalEnv(s, "PROTOCOL"); protoRaw != "" && !strings.EqualFold(protoRaw, "http/protobuf") {
-		return hs, fmt.Errorf("%w: %s=%q (only http/protobuf is supported by this bootstrap)", ErrInvalidConfig, protoEnv, protoRaw)
+	if err := c.validateProtocol(s, allowedProto); err != nil {
+		return hs, err
 	}
-	headers, err := c.resolveHeaders(s)
+	headers, err := c.resolveHeadersWithSource(s, optHeaderSource)
 	if err != nil {
 		return hs, err
 	}
@@ -403,12 +427,23 @@ func (c *config) resolveHTTP(s signal, endpointURL string) (httpSettings, error)
 	return hs, nil
 }
 
+func (c *config) validateProtocol(s signal, allowedProto string) error {
+	protoRaw, protoEnv := c.signalEnv(s, "PROTOCOL")
+	if protoRaw == "" || strings.EqualFold(protoRaw, allowedProto) {
+		return nil
+	}
+	if allowedProto == "http/json" && protoEnv == "OTEL_EXPORTER_OTLP_PROTOCOL" && strings.EqualFold(protoRaw, "http/protobuf") {
+		return nil
+	}
+	return fmt.Errorf("%w: %s=%q (only %s is supported by this bootstrap)", ErrInvalidConfig, protoEnv, protoRaw, allowedProto)
+}
+
 type kvPair struct {
 	key   string
 	value string
 }
 
-func (c *config) resolveHeaders(s signal) (map[string]string, error) {
+func (c *config) resolveHeadersWithSource(s signal, optSource string) (map[string]string, error) {
 	merged := map[string]string{}
 	if raw, headersEnv := c.signalEnv(s, "HEADERS"); raw != "" {
 		parsed, err := parseKeyValues(headersEnv, raw)
@@ -419,7 +454,7 @@ func (c *config) resolveHeaders(s signal) (map[string]string, error) {
 			return nil, err
 		}
 	}
-	if err := mergeHeaderMap(merged, "WithHeaders", c.headers); err != nil {
+	if err := mergeHeaderMap(merged, optSource, c.headers); err != nil {
 		return nil, err
 	}
 	return merged, nil

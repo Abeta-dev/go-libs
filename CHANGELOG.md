@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `telemetry/otlp`: Added a bounded asynchronous OTLP/HTTP JSON `/v1/logs` batching exporter (`LogExporter`, `NewLogExporter`, `LogRecord`, `LogOption`, `DefaultLogBatchSize`, `DefaultLogFlushInterval`, `DefaultLogQueueSize`, `WithLogEndpoint`, `WithLogInsecure`, `WithLogHeaders`, `WithLogCompression`, `WithLogGzip`, `WithLogTimeout`, `WithLogTLSConfig`, `WithLogBatchSize`, `WithLogFlushInterval`, `WithLogQueueSize`, `WithLogHTTPClient`, `WithLogResourceAttributes`, `WithLogServiceName`, `WithLogServiceVersion`, `WithLogEnvironment`, `WithLogOnError`, `WithLogEnvLookup`) and a `log/slog` bridge (`SlogHandler`, `NewSlogHandler`) with `WithAttrs`/`WithGroup` scoping and automatic active `trace.SpanContextFromContext(ctx)` `TraceID`/`SpanID` correlation; reuses existing `telemetry/otlp` URL validation, loopback-only cleartext HTTP guards, header canonicalization/redaction, gzip compression, bounded HTTP timeouts, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` path resolution without `/v1/logs` duplication, non-blocking bounded O(1) ring-buffer intake with atomic `Dropped()` counters, panic-isolated error callbacks, and idempotent `Shutdown` draining with zero goroutine leaks (zero new module dependencies, `100.0%` statement coverage).
+
 ## [0.19.0] - 2026-12-22
 
 ### Added

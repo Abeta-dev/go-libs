@@ -403,7 +403,7 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "telemetry/otlp",
 			document:    "telemetry/otlp/README.md",
-			exports:     []string{"ErrInvalidConfig", "Option", "Provider", "New", "Init", "WithServiceName", "WithServiceVersion", "WithEnvironment", "WithResourceAttributes", "WithEndpoint", "WithInsecure", "WithHeaders", "WithTimeout", "WithCompression", "WithGzip", "WithTLSConfig", "WithHTTPClient", "WithPropagator", "WithSampler", "WithMetricInterval", "WithEnvLookup", "WithSpanExporter", "WithMetricReader"},
+			exports:     []string{"ErrInvalidConfig", "Option", "Provider", "New", "Init", "WithServiceName", "WithServiceVersion", "WithEnvironment", "WithResourceAttributes", "WithEndpoint", "WithInsecure", "WithHeaders", "WithTimeout", "WithCompression", "WithGzip", "WithTLSConfig", "WithHTTPClient", "WithPropagator", "WithSampler", "WithMetricInterval", "WithEnvLookup", "WithSpanExporter", "WithMetricReader", "DefaultLogBatchSize", "DefaultLogFlushInterval", "DefaultLogQueueSize", "LogRecord", "LogOption", "LogExporter", "NewLogExporter", "WithLogEndpoint", "WithLogInsecure", "WithLogHeaders", "WithLogCompression", "WithLogGzip", "WithLogTimeout", "WithLogTLSConfig", "WithLogBatchSize", "WithLogFlushInterval", "WithLogQueueSize", "WithLogHTTPClient", "WithLogResourceAttributes", "WithLogServiceName", "WithLogServiceVersion", "WithLogEnvironment", "WithLogOnError", "WithLogEnvLookup", "SlogHandler", "NewSlogHandler"},
 		},
 	} {
 		assertion := assertion
