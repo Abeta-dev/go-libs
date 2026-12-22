@@ -323,12 +323,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fileguard",
 			document:    "README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "fileguard",
 			document:    "fileguard/README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "oauthstate",

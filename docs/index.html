@@ -1878,8 +1878,8 @@ func main() {
         name: "fileguard",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency deep upload content verifier sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
-        exports: ["Verify", "New", "Verifier", "Result", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
+        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
+        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
       },
       {
         name: "fsm",
