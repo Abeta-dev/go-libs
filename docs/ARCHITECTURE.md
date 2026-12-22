@@ -46,7 +46,8 @@ Layer 3: Cross-Cutting Middleware & HTTP Utilities
               ▼
 Layer 2: Core Infrastructure Primitives
          ├── batcher (generic bounded async event batcher with O(1) ring buffer)
-         ├── cache (generic singleflight stampede protection & eviction policies)
+         ├── budgetguard (zero-dep UTC daily spend circuit breaker in exact int64 micro-units)
+         ├── cache (generic singleflight stampede protection, SWR & eviction policies)
          ├── circuitbreaker (outbound 3-state failure machine)
          ├── retry (context-aware backoff algorithms)
          ├── tokenmgr (generic per-key CAS anti-stampede proactive token refresh manager)
@@ -104,7 +105,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 
 ---
 
-## 4. Master Module Directory (68 Packages)
+## 4. Master Module Directory (69 Packages)
 
 | Package | Layer | Primary Responsibility | Key Types / Constructors |
 |---|:---:|---|---|
@@ -113,8 +114,9 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `async` | 2 | Panic-safe goroutines and bounded concurrency orchestration | `Go`, `GoCtx`, `Parallel`, `ParallelLimit` |
 | `batcher` | 2 | Zero-dependency generic bounded async event batcher with O(1) ring buffer, overflow strategies & graceful drain | `Batcher`, `New`, `FlushFunc`, `OverflowPolicy`, `DropOldest`, `DropNewest`, `Block`, `Enqueue`, `Flush`, `Close` |
 | `bodylimit` | 3 | HTTP request body size bounding | `New`, `MB`, `KB` |
+| `budgetguard` | 2 | Zero-dependency concurrency-safe UTC daily spend circuit breaker in exact `int64` micro-units | `MicrosPerUnit`, `ErrBudgetExceeded`, `ErrInvalidAmount`, `Option`, `WithClock`, `Snapshot`, `Guard`, `New`, `USDToMicros`, `Allow`, `TrySpend`, `ReserveUSD`, `Refund` |
 | `buildinfo` | 1 | Zero-dependency process build & VCS metadata extraction with linker-flag override merging, HTTP-safe response header formatting, and health map adapters | `Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap` |
-| `cache` | 2 | Typed cache with singleflight, prefix/tag invalidation, and `FetchStatus` | `TypedCache`, `NewTypedCache`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag` |
+| `cache` | 2 | Typed cache with singleflight, bounded stale-while-revalidate (`GetOrFetchSWR`), prefix/tag invalidation, and `FetchStatus` | `TypedCache`, `NewTypedCache`, `GetOrFetchWithStatus`, `GetOrFetchSWR`, `FetchStatusStale`, `WithMaxSWRConcurrency`, `WithSWRRefreshTimeout`, `DeletePrefix`, `SetWithTags`, `InvalidateTag` |
 | `cacheepoch` | 3 | Zero-dependency global & per-user `X-Cache-Epoch: g:<n>:u:<n>` HTTP cache-invalidation protocol, bounded LRU singleflight TTL service & fail-open `net/http` middleware | `DefaultHeaderName`, `Epochs`, `FormatHeader`, `ParseHeader`, `Store`, `MemoryStore`, `NewMemoryStore`, `Service`, `NewService`, `Middleware`, `WithHeaderName`, `WithUserIDFunc`, `WithExposeHeader` |
 | `circuitbreaker` | 2 | 3-state failure machine for outbound dependencies | `ConsecutiveBreaker`, `RatioBreaker`, `NewConsecutiveBreaker` |
 | `clock` | 1 | Mockable time abstraction with RealClock and advanceable FakeClock | `Clock`, `RealClock`, `FakeClock`, `NewReal`, `NewFake` |
@@ -135,7 +137,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Timeout`, `CORSWithConfig`, `Telemetry`, `AuthMiddleware`, `RBAC`, `RequireTenant`, `RequireFeature`, `ImpersonationGuard`, `REDMetrics`, `NewMetricsTracker`, `WithRuntimeMetrics`, `MetricsSnapshot`, `ETag`, `EdgeCache`, `LoopbackGuard`, `SSE` |
 | `health` | 3 | Kubernetes-compliant liveness and readiness probes with build metadata, error redaction, zero-body `HEAD`, and lock-free `runtime/metrics` | `Handler`, `New`, `WithChecker`, `BuildInfo`, `WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors` |
 | `hmacauth` | 3 | Canonical HMAC-SHA256 request signing, anti-replay `NonceStore`, and private/Tailscale peer guard | `SignRequest`, `VerifySignature`, `NonceStore`, `NewNonceStore`, `IsPrivateOrTailscaleIP`, `NewMiddleware` |
-| `httpclient` | 3 | Resilient composed HTTP client pipeline with tuned transport, circuit breaker, rate limit, idempotent retries, `429`/`Retry-After`, and `WithOnAttempt` | `DefaultTransport`, `NewInstrumented`, `New`, `NewRoundTripper`, `WithRetry`, `WithIdempotentRetryOnly`, `WithOnAttempt`, `AttemptInfo`, `WithCircuitBreaker` |
+| `httpclient` | 3 | Resilient composed HTTP client pipeline with tuned transport, batch throttle abort guard, circuit breaker, rate limit, idempotent retries, `429`/`Retry-After`, and `WithOnAttempt` | `DefaultTransport`, `NewInstrumented`, `New`, `NewRoundTripper`, `WithRetry`, `WithIdempotentRetryOnly`, `WithOnAttempt`, `AttemptInfo`, `BatchThrottleGuard`, `NewBatchThrottleGuard`, `WithBatchThrottleGuard`, `ErrBatchThrottled`, `WithCircuitBreaker` |
 | `httpmw` | 4 | Zero-Gin, zero-pgx, zero-OTel stdlib `net/http` middleware suite with full `ginmw` parity | `Chain`, `Use`, `Timeout`, `Logger`, `Recovery`, `REDMetrics`, `NewMetricsTracker`, `MetricsEndpoint`, `RequireTenant`, `RequireFeature`, `ImpersonationGuard`, `LoopbackOnly`, `EdgeCache`, `Idempotency`, `ErrorWriter`, `ETag`, `SSE` |
 | `httputil` | 3 | Standard JSON response envelopes, bounded JSON request decoders (`DecodeJSON`, `DecodeOptionalJSON`), hardened real-preflight CORS (`MaxAge`, `MergeVaryHeaders`), safe URL validation, and RFC 6266 filenames | `OK`, `Created`, `ErrorFromDomain`, `DecodeJSON`, `DecodeOptionalJSON`, `DecodeJSONOptions`, `CORS`, `NewCORSApplier`, `MergeVaryHeaders`, `HTTPSPreviewOriginPattern`, `ValidateSafeURL`, `SanitizeFilename`, `FormatContentDisposition` |
 | `idempotency` | 3 | Two-phase atomic request locking, tenant-scoped replay (`WithKeyScope`), and bounded response buffering (`WithMaxResponseBytes`) | `Store`, `MemoryStore`, `NewMemoryStore`, `Middleware`, `WithKeyScope`, `WithMaxResponseBytes` |
@@ -150,7 +152,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `metrics` | 1 | Framework-agnostic instrumentation interfaces | `Counter`, `Gauge`, `Histogram` |
 | `oauthstate` | 1 | Zero-dependency OAuth 2.0 CSRF state, RFC 7636 PKCE, AES-256-GCM AAD sealed tokens, single-use `StateStore`/`SealedStore`, secret-safe `RedactError`, same-origin SPA callback redirects & permanent-error classifier | `PKCEPair`, `GeneratePKCE`, `VerifyPKCE`, `GenerateState`, `Sealer`, `NewSealer`, `StateStore`, `HashState`, `MemoryStateStore`, `NewMemoryStateStore`, `SealedStore`, `NewSealedStore`, `RedactError`, `BuildSafeCallbackRedirect`, `ClassifyOAuthError`, `IsPermanentOAuthError` |
 | `obsring` | 1 | Zero-dependency bounded generic diagnostics ring buffer, cardinality-capped per-route RED latency percentile snapshotter (`HTTPMiddleware`, lock-free `runtime/metrics`) & defensive-cloning log/span hub | `Ring`, `NewRing`, `RouteStats`, `RuntimeStats`, `DiagnosticsSnapshot`, `Recorder`, `NewRecorder`, `WithMaxRoutes`, `WithRouteWindowSize`, `WithMaxEvents`, `WithClock`, `LogEntry`, `SpanEntry`, `Hub`, `NewHub`, `HubSnapshot` |
-| `pagination` | 3 | Clamped offset and cursor pagination and SQL calculations | `Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor` |
+| `pagination` | 3 | Clamped offset and composite `(time.Time, ID)` cursor pagination and SQL calculations | `Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor`, `TimeIDCursor`, `EncodeTimeIDCursor`, `DecodeTimeIDCursor`, `ErrInvalidCursor` |
 | `piimask` | 1 | Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/secret scrubbing, configurable free-text & contact-link PII scrubbing with per-category placeholders, and recursive map redaction | `MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets`, `ScrubText`, `ScrubTextWithOptions`, `ScrubCategory`, `WithPlaceholder`, `WithCategoryPlaceholder`, `WithRedactContactLinks`, `ScrubOption`, `ScrubMap` |
 | `ratelimit` | 3 | In-memory IP/keyed rate limiting (TokenBucket, SlidingWindow) with bounded `WithMaxKeys` (`MaxKeysSetter`), atomic `AllowRemaining`, dynamic `Retry-After`, and fail-closed `RealIPStrict` / `RealIPWithOptions` / `WithTrustedPlatformHeader` / `WithServerlessPlatformHeader` | `NewTokenBucket`, `NewSlidingWindow`, `NewWithLimiterOptions`, `MaxKeysSetter`, `RealIPStrict`, `StrictRealIPOptions`, `RealIPWithOptions`, `WithTrustedPlatformHeader`, `WithServerlessPlatformHeader`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler` |
 | `rbac` | 3 | Multi-segment wildcard permission evaluator | `Match`, `HasPermission` |
@@ -317,9 +319,9 @@ func main() {
 
 ## 8. AI Agent Skills & Context Routing (`AGENTS.md` + `skills/`)
 
-To prevent LLM context bloat across all 68 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
-- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 68-package router and truth-gate guide
-- [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus`), bounded async `batcher`, anti-stampede `tokenmgr`, concurrency, and deterministic time
+To prevent LLM context bloat across all 69 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
+- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 69-package router and truth-gate guide
+- [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus` + `GetOrFetchSWR`), bounded async `batcher`, UTC daily spend `budgetguard`, anti-stampede `tokenmgr`, concurrency, and deterministic time
 - [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines (including `RequireFeature`, `ImpersonationGuard`, and SLI `Snapshot`/`Quantile`/`WithRuntimeMetrics`), `cacheepoch` (`X-Cache-Epoch` invalidation protocol), SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `reverseproxy`, `sse` (`RelayStream` + sharded `Hub`), `tenantguard`, `urlguard`, `ginmw.EdgeCache`, HTTP client/utilities, `recovery` panic hooks, `securityheaders` dynamic CSP, idempotency, and pagination
 - [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, `admintoken`, `forwardauth`, `fileguard`, `oauthstate`, `obsring`, `revocation`, `hmacauth`, `fieldcrypto`, JWKS, dynamic RBAC, `cryptoutil` (AEAD/HMAC/signed tokens/bcrypt), `logger`, and `telemetry`
 - [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `buildinfo`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `idgen`, `impersonation`, `markdownutil`, `runtimesettings`, `sliceutil`, `spacedrep`, `maputil`, `stringutil` (`PrefixedID`, `FirstNonEmpty`, `NullIfBlank`), `piimask` (`ScrubText`, `ScrubTextWithOptions`, `ScrubMap`), `timeutil` (`CalendarDaysBetween`, `FiscalYearRange`), and `uuidutil`

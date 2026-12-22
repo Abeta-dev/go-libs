@@ -39,6 +39,7 @@
 # ------------------------------------------------------------------------------
 /retry/             @umesh0492
 /batcher/           @umesh0492
+/budgetguard/       @umesh0492
 /circuitbreaker/    @umesh0492
 /ratelimit/         @umesh0492
 /workerpool/        @umesh0492

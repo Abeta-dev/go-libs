@@ -29,7 +29,7 @@ The `pagination` package provides high-performance, standard-library pagination 
 | Strategy | Helpers | Best For | DB Complexity | Consistency Under Mutations |
 |:---|:---|:---|:---|:---|
 | **Offset Pagination** | `Parse`, `NewResponse`, `NewTypedResponse` | Administrative search tables, catalogs with random page jumping (e.g. Page 1, 2, 5) | $O(N)$ (scans and discards skipped rows) | Vulnerable to page-drift / duplicate items when rows are inserted/deleted |
-| **Cursor / Keyset Pagination** | `ParseCursor`, `NewCursorResponse`, `EncodeCursor`, `DecodeCursor` | High-throughput feeds, infinite scroll, real-time transaction ledgers, event logs | $O(1)$ (indexed `WHERE id > :cursor LIMIT :n`) | Immune to page-drift and duplicates |
+| **Cursor / Keyset Pagination** | `ParseCursor`, `NewCursorResponse`, `EncodeCursor`, `DecodeCursor`, `TimeIDCursor`, `EncodeTimeIDCursor`, `DecodeTimeIDCursor`, `ErrInvalidCursor` | High-throughput feeds, infinite scroll, real-time transaction ledgers, event logs | $O(1)$ (indexed `WHERE (updated_at, id) < (:t, :id) LIMIT :n`) | Immune to page-drift and duplicates |
 
 ---
 
@@ -63,6 +63,18 @@ func ListAuditEventsHandler(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
+### 1b. Composite `(time.Time, ID)` Keyset Cursor (`TimeIDCursor`)
+```go
+cursorToken := pagination.EncodeTimeIDCursor(lastItem.UpdatedAt, lastItem.ID)
+
+pos, err := pagination.DecodeTimeIDCursor(r.URL.Query().Get("cursor"))
+if errors.Is(err, pagination.ErrInvalidCursor) {
+    http.Error(w, "invalid cursor", http.StatusBadRequest)
+    return
+}
+// Query using pos.Time (UTC) and pos.ID as composite keyset bounds.
+```
+
 ### 2. Offset-Based Pagination (Admin Tables & Page Jumpers)
 ```go
 func ListUsersHandler(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +94,6 @@ func ListUsersHandler(w http.ResponseWriter, r *http.Request) {
 ---
 
 ## 🛡️ Edge Cases Handled
-- **Negative & Malformed Parameter Bypassing**: Values like `?limit=-999` or `?page=invalid` are defensively clamped to stable defaults (`page=1`, `limit=20`, `max=100`) with zero panic risks.
-- **Opaque URL-Safe Cursors**: `EncodeCursor` and `DecodeCursor` use URL-safe, unpadded Base64 encoding (`base64.RawURLEncoding`) so cursors can safely be passed in query strings without percent-encoding corruption.
+- **Negative & Malformed Parameter Bypassing**: Values like `?limit=-999`, `?page=5evil`, or `nil` requests are defensively clamped to stable defaults (`page=1`, `limit=20`, `max=100`) with zero panic risks.
+- **Opaque URL-Safe Cursors**: `EncodeCursor` and `DecodeCursor` use URL-safe, unpadded Base64 encoding (`base64.RawURLEncoding`), and `DecodeTimeIDCursor` strictly rejects oversized cursors, embedded CR/LF/whitespace bytes, non-UTF-8 or NUL/control/BiDi IDs, and malformed timestamps.
 - **Zero External Dependencies**: Pure Go standard library.

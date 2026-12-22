@@ -4,8 +4,10 @@ package cache
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/abeta-dev/go-libs/clock"
@@ -13,7 +15,73 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-func getMapEntry[T, N any](
+type singleflightPanic struct {
+	value any
+}
+
+func addDeadlineUnixNano(nowNano int64, d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	dn := int64(d)
+	if nowNano > math.MaxInt64-dn {
+		return math.MaxInt64
+	}
+	return nowNano + dn
+}
+
+func doSingleflight[T any](
+	ctx context.Context,
+	sf *singleflight.Group,
+	key string,
+	fetchFn func(context.Context) (T, error),
+	storeFn func(T),
+) (T, FetchStatus, error) {
+	var executed atomic.Bool
+	ch := sf.DoChan(key, func() (val any, err error) {
+		executed.Store(true)
+		defer func() {
+			if r := recover(); r != nil {
+				val = singleflightPanic{value: r}
+				err = nil
+			}
+		}()
+		bgCtx := context.WithoutCancel(ctx)
+		newValue, fetchErr := fetchFn(bgCtx)
+		if fetchErr != nil {
+			var zero T
+			return zero, fetchErr
+		}
+		storeFn(newValue)
+		return newValue, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		var zero T
+		return zero, "", ctx.Err()
+	case res := <-ch:
+		if sp, ok := res.Val.(singleflightPanic); ok {
+			panic(sp.value)
+		}
+		if res.Err != nil {
+			var zero T
+			return zero, "", res.Err
+		}
+		if executed.Load() {
+			return res.Val.(T), FetchStatusMiss, nil
+		}
+		return res.Val.(T), FetchStatusCoalesced, nil
+	}
+}
+
+type entryMeta[T any] struct {
+	value      T
+	freshUntil int64
+	seq        uint64
+}
+
+func getMapEntryMeta[T, N any](
 	mu *sync.Mutex,
 	items map[string]*N,
 	key string,
@@ -21,17 +89,17 @@ func getMapEntry[T, N any](
 	m Metrics,
 	expOf func(*N) int64,
 	valOf func(*N) T,
+	metaOf func(*N) (int64, uint64),
 	removeNode func(*N),
 	onHit func(*N),
 	onEvict func(string),
-) (T, bool) {
+) (entryMeta[T], bool) {
 	mu.Lock()
 	node, exists := items[key]
 	if !exists {
 		mu.Unlock()
 		m.Misses.Inc()
-		var zero T
-		return zero, false
+		return entryMeta[T]{}, false
 	}
 
 	if exp := expOf(node); exp > 0 && exp <= clk.Now().UnixNano() {
@@ -43,17 +111,25 @@ func getMapEntry[T, N any](
 		if onEvict != nil {
 			onEvict(key)
 		}
-		var zero T
-		return zero, false
+		return entryMeta[T]{}, false
 	}
 
 	if onHit != nil {
 		onHit(node)
 	}
 	val := valOf(node)
+	freshUntil, seq := metaOf(node)
 	mu.Unlock()
 	m.Hits.Inc()
-	return val, true
+	return entryMeta[T]{value: val, freshUntil: freshUntil, seq: seq}, true
+}
+
+func hasMapEntrySeq[N any](mu *sync.Mutex, items map[string]*N, key string, seq uint64, seqOf func(*N) uint64) bool {
+	mu.Lock()
+	node, exists := items[key]
+	ok := exists && seqOf(node) == seq
+	mu.Unlock()
+	return ok
 }
 
 func getOrFetchMapBackend[T any](

@@ -15,7 +15,7 @@ This document outlines the versioning guarantees, breaking change communication 
   - **Strict `N + 2` Deprecation Window (`./scripts/check_deprecation.sh`)**: Any symbol slated for deprecation must carry a machine-verifiable Godoc annotation matching the exact format:
     `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <NewSymbol> instead.`
     where `(A > X) || (A == X && B >= Y + 2)` (at least **2 minor releases** between initial deprecation and removal). CI (`./scripts/check_deprecation.sh`) rejects malformed deprecation comments, windows shorter than `N + 2` minor releases, and premature symbol removals against the previous release tag.
-  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **55 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **62 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
+  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **56 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **63 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
   - Compile-time breaking changes are never introduced in patch releases.
 
 ---
@@ -28,7 +28,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
-### Complete Inventory (68 Packages: 28 Stable, 40 Early, 0 Deprecated)
+### Complete Inventory (69 Packages: 28 Stable, 41 Early, 0 Deprecated)
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
@@ -93,6 +93,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `tokenmgr` | **Early** | 100.0% | Zero-dependency generic per-key anti-stampede CAS proactive token refresh manager with context-cancelable singleflight waits and bounded LRU eviction. |
 | `revocation` | **Early** | 100.0% | Zero-dependency fail-closed positive+negative LRU cached JTI and subject revocation checker with pluggable `Backend` port. |
 | `batcher` | **Early** | 100.0% | Zero-dependency generic bounded async event batcher with O(1) ring buffer, configurable overflow strategies, panic isolation, and graceful shutdown drain. |
+| `budgetguard` | **Early** | 100.0% | Zero-dependency concurrency-safe UTC daily spend circuit breaker in exact `int64` micro-units with automatic midnight rollover, validated `ReserveUSD`, and clamped `Refund`. |
 | `runtimesettings` | **Early** | 100.0% | Zero-dependency singleflight TTL-cached runtime settings store with fail-safe last-known-good fallback and clamped typed accessors. |
 | `idgen` | **Early** | 100.0% | Zero-dependency cryptographically random prefixed public ID generator with Base62/Base32/Base64URL/Hex alphabet strategies. |
 | `buildinfo` | **Early** | 100.0% | Zero-dependency process build & VCS metadata extraction (`runtime/debug.ReadBuildInfo`), override merging, and flat map adapters for `health` and metrics. |
