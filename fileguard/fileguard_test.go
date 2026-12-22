@@ -17,23 +17,37 @@ import (
 	"github.com/abeta-dev/go-libs/fileguard"
 )
 
-func buildZip(t *testing.T, files map[string][]byte) []byte {
+type zipEntry struct {
+	name    string
+	content []byte
+}
+
+func buildZipEntries(t *testing.T, entries []zipEntry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for name, content := range files {
-		w, err := zw.Create(name)
+	for _, entry := range entries {
+		w, err := zw.Create(entry.name)
 		if err != nil {
-			t.Fatalf("zip create %q: %v", name, err)
+			t.Fatalf("zip create %q: %v", entry.name, err)
 		}
-		if _, err := w.Write(content); err != nil {
-			t.Fatalf("zip write %q: %v", name, err)
+		if _, err := w.Write(entry.content); err != nil {
+			t.Fatalf("zip write %q: %v", entry.name, err)
 		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatalf("zip close: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func buildZip(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	entries := make([]zipEntry, 0, len(files))
+	for name, content := range files {
+		entries = append(entries, zipEntry{name: name, content: content})
+	}
+	return buildZipEntries(t, entries)
 }
 
 func TestVerify_ValidPayloadsAndMagicSniffing(t *testing.T) {
@@ -686,6 +700,203 @@ func TestVerify_NamespaceSmugglingSchemeWhitespacePolyglotAndArchiveHardening(t 
 	})
 	if _, err := fileguard.Verify(zXMLBomb, "application/zip", fileguard.WithMaxCompressionRatio(10)); !errors.Is(err, fileguard.ErrZipBomb) {
 		t.Fatalf("XML ratio bomb err = %v, want ErrZipBomb", err)
+	}
+}
+
+func TestVerify_DuplicateZipArchiveEntries(t *testing.T) {
+	t.Parallel()
+
+	const docxMIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+	duplicateCases := []struct {
+		name    string
+		entries []zipEntry
+		opts    []fileguard.Option
+	}{
+		{
+			name: "exact_duplicate_entry",
+			entries: []zipEntry{
+				{name: "[Content_Types].xml", content: []byte("<Types/>")},
+				{name: "word/document.xml", content: []byte("<w:doc>clean</w:doc>")},
+				{name: "word/document.xml", content: []byte("<w:doc>smuggled</w:doc>")},
+			},
+		},
+		{
+			name: "case_variant_duplicate_entry",
+			entries: []zipEntry{
+				{name: "[Content_Types].xml", content: []byte("<Types/>")},
+				{name: "word/document.xml", content: []byte("<w:doc>clean</w:doc>")},
+				{name: "WORD/Document.xml", content: []byte("<w:doc>smuggled</w:doc>")},
+			},
+		},
+		{
+			name: "dot_slash_normalized_duplicate_entry",
+			entries: []zipEntry{
+				{name: "[Content_Types].xml", content: []byte("<Types/>")},
+				{name: "word/document.xml", content: []byte("<w:doc>clean</w:doc>")},
+				{name: "./word/document.xml", content: []byte("<w:doc>smuggled</w:doc>")},
+			},
+		},
+		{
+			name: "redundant_slash_and_case_duplicate_entry",
+			entries: []zipEntry{
+				{name: "[Content_Types].xml", content: []byte("<Types/>")},
+				{name: "word/document.xml", content: []byte("<w:doc>clean</w:doc>")},
+				{name: "./WORD//./Document.xml", content: []byte("<w:doc>smuggled</w:doc>")},
+			},
+		},
+		{
+			name: "case_variant_content_types_duplicate",
+			entries: []zipEntry{
+				{name: "[Content_Types].xml", content: []byte("<Types/>")},
+				{name: "[content_types].xml", content: []byte("<Types/>")},
+				{name: "word/document.xml", content: []byte("<w:doc/>")},
+			},
+		},
+		{
+			name: "case_variant_rels_duplicate_with_allow_macros",
+			entries: []zipEntry{
+				{name: "[Content_Types].xml", content: []byte("<Types/>")},
+				{name: "_rels/.rels", content: []byte("<Relationships/>")},
+				{name: "_RELS/.RELS", content: []byte("<Relationships/>")},
+				{name: "word/document.xml", content: []byte("<w:doc/>")},
+			},
+			opts: []fileguard.Option{fileguard.WithAllowMacros(true)},
+		},
+		{
+			name: "trailing_slash_directory_file_collision",
+			entries: []zipEntry{
+				{name: "word/", content: nil},
+				{name: "WORD", content: []byte("collision")},
+			},
+		},
+		{
+			name: "implicit_directory_before_file_collision",
+			entries: []zipEntry{
+				{name: "word/document.xml", content: []byte("<w:doc/>")},
+				{name: "WORD", content: []byte("collision")},
+			},
+		},
+		{
+			name: "file_before_implicit_directory_collision",
+			entries: []zipEntry{
+				{name: "WORD", content: []byte("collision")},
+				{name: "word/document.xml", content: []byte("<w:doc/>")},
+			},
+		},
+		{
+			name: "unicode_long_s_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "word/styles.xml", content: []byte("<w:styles/>")},
+				{name: "word/\u017ftyles.xml", content: []byte("<w:smuggled/>")},
+			},
+		},
+		{
+			name: "unicode_greek_sigma_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "notes/\u03a3.xml", content: []byte("<a/>")},
+				{name: "notes/\u03c2.xml", content: []byte("<b/>")},
+			},
+		},
+		{
+			name: "unicode_micro_sign_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "notes/\u03bc.xml", content: []byte("<a/>")},
+				{name: "notes/\u00b5.xml", content: []byte("<b/>")},
+			},
+		},
+		{
+			name: "unicode_turkish_dotted_i_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "notes/index.xml", content: []byte("<a/>")},
+				{name: "notes/\u0130ndex.xml", content: []byte("<b/>")},
+			},
+		},
+	}
+
+	for _, tc := range duplicateCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			z := buildZipEntries(t, tc.entries)
+			_, err := fileguard.Verify(z, "application/zip", tc.opts...)
+			if !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("%s: err = %v, want ErrUnsafeContent", tc.name, err)
+			}
+			if !strings.Contains(err.Error(), "duplicate archive entry") {
+				t.Fatalf("%s: err = %q, want duplicate archive entry context", tc.name, err.Error())
+			}
+		})
+	}
+
+	// Directory entries cannot spoof OOXML MIME detection or smuggle non-empty payloads.
+	dirSpoofOOXML := buildZipEntries(t, []zipEntry{
+		{name: "[Content_Types].xml/", content: nil},
+		{name: "word/document.xml/", content: nil},
+	})
+	dirSpoofRes, err := fileguard.Verify(dirSpoofOOXML, "application/zip")
+	if err != nil {
+		t.Fatalf("dirSpoofOOXML unexpected err = %v", err)
+	}
+	if dirSpoofRes.DetectedMIME != "application/zip" {
+		t.Fatalf("dirSpoofOOXML DetectedMIME = %q, want application/zip", dirSpoofRes.DetectedMIME)
+	}
+
+	// Crafted directory entry (ModeDir bit set with non-empty payload) fails closed as ErrUnsafeContent.
+	var dirPayloadBuf bytes.Buffer
+	dirZW := zip.NewWriter(&dirPayloadBuf)
+	dirFH := &zip.FileHeader{Name: "word", Method: zip.Store}
+	dirFH.SetMode(fs.ModeDir | 0o755)
+	dirW, err := dirZW.CreateHeader(dirFH)
+	if err != nil {
+		t.Fatalf("dirPayload CreateHeader: %v", err)
+	}
+	if _, err := dirW.Write([]byte("smuggled-dir-bytes")); err != nil {
+		t.Fatalf("dirPayload Write: %v", err)
+	}
+	if err := dirZW.Close(); err != nil {
+		t.Fatalf("dirPayload Close: %v", err)
+	}
+	if _, err := fileguard.Verify(dirPayloadBuf.Bytes(), "application/zip"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+		t.Fatalf("dirPayload err = %v, want ErrUnsafeContent", err)
+	}
+
+	// Root "." and "./" entries fail closed as ErrPathTraversal.
+	for _, rootPath := range []string{".", "./", "././"} {
+		z := buildZipEntries(t, []zipEntry{{name: rootPath, content: nil}})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrPathTraversal) {
+			t.Fatalf("root path %q err = %v, want ErrPathTraversal", rootPath, err)
+		}
+	}
+
+	// Unicode case-folded macro paths and Windows trailing-dot/space executables fail closed as ErrMacroDetected.
+	for _, badEntry := range []string{
+		"xl/macro\u017fheets/s.xml",
+		"bin/evil.p\u017f1",
+		"bin/run.exe.",
+		"bin/run.exe ",
+		"bin/run.ps1. .",
+	} {
+		z := buildZipEntries(t, []zipEntry{{name: badEntry, content: []byte("payload")}})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrMacroDetected) {
+			t.Fatalf("macro/ext bypass %q err = %v, want ErrMacroDetected", badEntry, err)
+		}
+	}
+
+	// Legitimate OOXML archive with directory entries (both before and after children) continues to pass.
+	validOOXML := buildZipEntries(t, []zipEntry{
+		{name: "_rels/", content: nil},
+		{name: "[Content_Types].xml", content: []byte("<Types/>")},
+		{name: "_rels/.rels", content: []byte(`<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`)},
+		{name: "word/document.xml", content: []byte("<w:doc/>")},
+		{name: "word/", content: nil},
+		{name: "word/styles.xml", content: []byte("<w:styles/>")},
+	})
+	res, err := fileguard.Verify(validOOXML, docxMIME)
+	if err != nil {
+		t.Fatalf("validOOXML unexpected err = %v", err)
+	}
+	if res.DetectedMIME != docxMIME || res.ArchiveEntries != 6 {
+		t.Fatalf("validOOXML = %+v, want mime=%q entries=6", res, docxMIME)
 	}
 }
 
