@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1621` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1647` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -55,7 +55,7 @@ This deterministic AST index maps every production package, internal/external de
 | `maputil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 2 |
 | `markdownutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
-| `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 35 |
+| `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 61 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
 | `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 63 |
@@ -320,11 +320,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Counter` (`metrics/metrics.go:20`), `Gauge` (`metrics/metrics.go:28`), `Histogram` (`metrics/metrics.go:36`), `NoopCounter` (`metrics/metrics.go:45`), `NoopGauge` (`metrics/metrics.go:54`), `NoopHistogram` (`metrics/metrics.go:63`)
 - **Functions / Methods**: `NoopCounter.Inc` (`metrics/metrics.go:48`), `NoopCounter.Add` (`metrics/metrics.go:51`), `NoopGauge.Set` (`metrics/metrics.go:57`), `NoopGauge.Add` (`metrics/metrics.go:60`), `NoopHistogram.Observe` (`metrics/metrics.go:66`)
 
-### `oauthstate` (35 symbols)
+### `oauthstate` (61 symbols)
 
-- **Types / Interfaces / Structs**: `PKCEPair` (`oauthstate/oauthstate.go:64`), `Option` (`oauthstate/oauthstate.go:150`), `Sealer` (`oauthstate/oauthstate.go:208`), `ErrorClass` (`oauthstate/oauthstate.go:353`)
-- **Functions / Methods**: `GeneratePKCE` (`oauthstate/oauthstate.go:71`), `GeneratePKCEFromReader` (`oauthstate/oauthstate.go:77`), `ComputePKCEChallenge` (`oauthstate/oauthstate.go:94`), `VerifyPKCE` (`oauthstate/oauthstate.go:101`), `GenerateState` (`oauthstate/oauthstate.go:127`), `GenerateStateFromReader` (`oauthstate/oauthstate.go:133`), `WithTTL` (`oauthstate/oauthstate.go:160`), `WithNowFunc` (`oauthstate/oauthstate.go:167`), `WithRandReader` (`oauthstate/oauthstate.go:176`), `WithMaxClockSkew` (`oauthstate/oauthstate.go:186`), `NewSealer` (`oauthstate/oauthstate.go:217`), `*Sealer.Seal` (`oauthstate/oauthstate.go:257`), `*Sealer.SealWithTTL` (`oauthstate/oauthstate.go:265`), `*Sealer.Open` (`oauthstate/oauthstate.go:299`), `ClassifyOAuthError` (`oauthstate/oauthstate.go:390`), `IsPermanentOAuthError` (`oauthstate/oauthstate.go:411`)
-- **Constants / Vars**: `KeySize` (`oauthstate/oauthstate.go:26`), `PKCEMethodS256` (`oauthstate/oauthstate.go:28`), `DefaultPKCEVerifierBytes` (`oauthstate/oauthstate.go:30`), `DefaultStateBytes` (`oauthstate/oauthstate.go:32`), `MinStateBytes` (`oauthstate/oauthstate.go:34`), `MaxStateBytes` (`oauthstate/oauthstate.go:36`), `DefaultTTL` (`oauthstate/oauthstate.go:38`), `ErrInvalidKey` (`oauthstate/oauthstate.go:46`), `ErrInvalidToken` (`oauthstate/oauthstate.go:48`), `ErrExpiredToken` (`oauthstate/oauthstate.go:50`), `ErrInvalidTTL` (`oauthstate/oauthstate.go:52`), `ErrInvalidStateSize` (`oauthstate/oauthstate.go:54`), `ErrorClassPermanent` (`oauthstate/oauthstate.go:357`), `ErrorClassTransient` (`oauthstate/oauthstate.go:359`), `ErrorClassUnknown` (`oauthstate/oauthstate.go:361`)
+- **Types / Interfaces / Structs**: `PKCEPair` (`oauthstate/oauthstate.go:66`), `Option` (`oauthstate/oauthstate.go:155`), `Sealer` (`oauthstate/oauthstate.go:213`), `ErrorClass` (`oauthstate/oauthstate.go:358`), `StateStore` (`oauthstate/store.go:40`), `StoreOption` (`oauthstate/store.go:72`), `MemoryStateStore` (`oauthstate/store.go:101`), `SealedStoreOption` (`oauthstate/store.go:259`), `SealedStore` (`oauthstate/store.go:282`)
+- **Functions / Methods**: `RedactError` (`oauthstate/callback.go:59`), `BuildSafeCallbackRedirect` (`oauthstate/callback.go:84`), `GeneratePKCE` (`oauthstate/oauthstate.go:73`), `GeneratePKCEFromReader` (`oauthstate/oauthstate.go:79`), `ComputePKCEChallenge` (`oauthstate/oauthstate.go:97`), `VerifyPKCE` (`oauthstate/oauthstate.go:104`), `GenerateState` (`oauthstate/oauthstate.go:130`), `GenerateStateFromReader` (`oauthstate/oauthstate.go:136`), `WithTTL` (`oauthstate/oauthstate.go:165`), `WithNowFunc` (`oauthstate/oauthstate.go:172`), `WithRandReader` (`oauthstate/oauthstate.go:181`), `WithMaxClockSkew` (`oauthstate/oauthstate.go:191`), `NewSealer` (`oauthstate/oauthstate.go:222`), `*Sealer.Seal` (`oauthstate/oauthstate.go:262`), `*Sealer.SealWithTTL` (`oauthstate/oauthstate.go:270`), `*Sealer.Open` (`oauthstate/oauthstate.go:304`), `ClassifyOAuthError` (`oauthstate/oauthstate.go:395`), `IsPermanentOAuthError` (`oauthstate/oauthstate.go:416`), `HashState` (`oauthstate/store.go:48`), `WithStoreClock` (`oauthstate/store.go:76`), `WithMaxEntries` (`oauthstate/store.go:86`), `NewMemoryStateStore` (`oauthstate/store.go:113`), `*MemoryStateStore.Save` (`oauthstate/store.go:143`), `*MemoryStateStore.Consume` (`oauthstate/store.go:188`), `*MemoryStateStore.Len` (`oauthstate/store.go:221`), `WithStateBytes` (`oauthstate/store.go:263`), `WithStateRandReader` (`oauthstate/store.go:271`), `NewSealedStore` (`oauthstate/store.go:290`), `*SealedStore.Issue` (`oauthstate/store.go:319`), `*SealedStore.Consume` (`oauthstate/store.go:357`)
+- **Constants / Vars**: `ErrInvalidCallbackURL` (`oauthstate/callback.go:17`), `KeySize` (`oauthstate/oauthstate.go:28`), `PKCEMethodS256` (`oauthstate/oauthstate.go:30`), `DefaultPKCEVerifierBytes` (`oauthstate/oauthstate.go:32`), `DefaultStateBytes` (`oauthstate/oauthstate.go:34`), `MinStateBytes` (`oauthstate/oauthstate.go:36`), `MaxStateBytes` (`oauthstate/oauthstate.go:38`), `DefaultTTL` (`oauthstate/oauthstate.go:40`), `ErrInvalidKey` (`oauthstate/oauthstate.go:48`), `ErrInvalidToken` (`oauthstate/oauthstate.go:50`), `ErrExpiredToken` (`oauthstate/oauthstate.go:52`), `ErrInvalidTTL` (`oauthstate/oauthstate.go:54`), `ErrInvalidStateSize` (`oauthstate/oauthstate.go:56`), `ErrorClassPermanent` (`oauthstate/oauthstate.go:362`), `ErrorClassTransient` (`oauthstate/oauthstate.go:364`), `ErrorClassUnknown` (`oauthstate/oauthstate.go:366`), `DefaultMaxStoreEntries` (`oauthstate/store.go:19`), `ErrStateNotFound` (`oauthstate/store.go:25`), `ErrStoreFull` (`oauthstate/store.go:27`), `ErrEmptyState` (`oauthstate/store.go:29`), `ErrNilSealer` (`oauthstate/store.go:31`), `ErrNilStore` (`oauthstate/store.go:33`)
 
 ### `pagination` (21 symbols)
 
@@ -474,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1621` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1647` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)

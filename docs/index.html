@@ -2011,8 +2011,8 @@ func main() {
         name: "oauthstate",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency OAuth 2.0 / OIDC CSRF state generator, RFC 7636 S256 PKCE helpers, AES-256-GCM AAD-bound expiring sealed tokens, and permanent-vs-transient error classifier.",
-        exports: ["PKCEPair", "GeneratePKCE", "VerifyPKCE", "GenerateState", "Sealer", "NewSealer", "ClassifyOAuthError", "IsPermanentOAuthError"]
+        desc: "Zero-dependency OAuth 2.0 / OIDC CSRF state generator, RFC 7636 S256 PKCE helpers, AES-256-GCM AAD-bound expiring sealed tokens, replay-proof single-use StateStore & SealedStore, secret-safe RedactError, same-origin BuildSafeCallbackRedirect, and permanent-vs-transient error classifier.",
+        exports: ["PKCEPair", "GeneratePKCE", "VerifyPKCE", "GenerateState", "Sealer", "NewSealer", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ClassifyOAuthError", "IsPermanentOAuthError"]
       },
       {
         name: "pagination",
