@@ -512,7 +512,7 @@ func TestDecodeJSON_UnknownFieldsNullTrailingAndMalformed(t *testing.T) {
 		}
 	})
 
-	t.Run("reject_null_with_trailing_bytes_never_mutates_dst", func(t *testing.T) {
+	t.Run("reject_null_with_trailing_bytes_returns_trailing_data_and_never_mutates_dst", func(t *testing.T) {
 		payloads := []string{
 			"null {}",
 			"null garbage",
@@ -523,7 +523,7 @@ func TestDecodeJSON_UnknownFieldsNullTrailingAndMalformed(t *testing.T) {
 		}
 
 		for _, payload := range payloads {
-			// Pointer target
+			// Pointer target: trailing data after null must return ErrTrailingData (not ErrNullBody) and leave dst untouched.
 			ptrVal := &decodePayload{Name: "keep", Count: 42}
 			present, err := httputil.DecodeOptionalJSON(
 				httptest.NewRecorder(),
@@ -531,8 +531,8 @@ func TestDecodeJSON_UnknownFieldsNullTrailingAndMalformed(t *testing.T) {
 				&ptrVal,
 				httputil.DecodeJSONOptions{RejectNull: true},
 			)
-			if present || !errors.Is(err, httputil.ErrNullBody) {
-				t.Fatalf("RejectNull=true ptr payload %q: got (%v, %v), want (false, ErrNullBody)", payload, present, err)
+			if present || !errors.Is(err, httputil.ErrTrailingData) || errors.Is(err, httputil.ErrNullBody) {
+				t.Fatalf("RejectNull=true ptr payload %q: got (%v, %v), want (false, ErrTrailingData)", payload, present, err)
 			}
 			if ptrVal == nil || ptrVal.Name != "keep" || ptrVal.Count != 42 {
 				t.Fatalf("RejectNull=true payload %q mutated pointer dst: %#v", payload, ptrVal)
@@ -545,8 +545,8 @@ func TestDecodeJSON_UnknownFieldsNullTrailingAndMalformed(t *testing.T) {
 				httptest.NewRequest(http.MethodPost, "/", strings.NewReader(payload)),
 				&sliceVal,
 				httputil.DecodeJSONOptions{RejectNull: true},
-			); !errors.Is(err, httputil.ErrNullBody) {
-				t.Fatalf("RejectNull=true slice payload %q: got %v, want ErrNullBody", payload, err)
+			); !errors.Is(err, httputil.ErrTrailingData) || errors.Is(err, httputil.ErrNullBody) {
+				t.Fatalf("RejectNull=true slice payload %q: got %v, want ErrTrailingData", payload, err)
 			}
 			if len(sliceVal) != 1 || sliceVal[0] != "keep" {
 				t.Fatalf("RejectNull=true payload %q mutated slice dst: %#v", payload, sliceVal)
@@ -559,8 +559,8 @@ func TestDecodeJSON_UnknownFieldsNullTrailingAndMalformed(t *testing.T) {
 				httptest.NewRequest(http.MethodPost, "/", strings.NewReader(payload)),
 				&mapVal,
 				httputil.DecodeJSONOptions{RejectNull: true},
-			); !errors.Is(err, httputil.ErrNullBody) {
-				t.Fatalf("RejectNull=true map payload %q: got %v, want ErrNullBody", payload, err)
+			); !errors.Is(err, httputil.ErrTrailingData) || errors.Is(err, httputil.ErrNullBody) {
+				t.Fatalf("RejectNull=true map payload %q: got %v, want ErrTrailingData", payload, err)
 			}
 			if len(mapVal) != 1 || mapVal["keep"] != 1 {
 				t.Fatalf("RejectNull=true payload %q mutated map dst: %#v", payload, mapVal)

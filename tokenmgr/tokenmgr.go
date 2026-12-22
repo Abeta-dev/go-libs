@@ -87,6 +87,7 @@ type inflightCall[T any] struct {
 	cancel         context.CancelFunc
 	waiters        int
 	invalidated    bool
+	cached         bool
 	tok            Token[T]
 	err            error
 	rotatedClaimed atomic.Bool
@@ -132,10 +133,28 @@ func New[K comparable, T any](refresh RefreshFunc[K, T], opts ...Option) (*Manag
 	}, nil
 }
 
+func (m *Manager[K, T]) isInitialized() bool {
+	return m != nil && m.refresh != nil && m.nowFn != nil &&
+		m.entries != nil && m.lru != nil && m.inflight != nil
+}
+
+func normalizeContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
 // Get returns a cached fresh token for key or refreshes it using singleflight
 // deduplication. Concurrent callers sharing an in-flight refresh honor their
-// individual contexts without canceling other active waiters.
+// individual contexts without canceling other active waiters. Calling Get on a
+// nil or uninitialized Manager returns ErrNilRefreshFunc.
 func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
+	if !m.isInitialized() {
+		var zero T
+		return zero, ErrNilRefreshFunc
+	}
+	ctx = normalizeContext(ctx)
 	now := m.nowFn()
 
 	m.mu.Lock()
@@ -167,12 +186,15 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 
 // Seed pre-populates the in-memory cache for key with an already-persisted
 // token without invoking RefreshFunc. It returns false without modifying the
-// cache when tok has a zero expiry, is already expired or within the proactive
-// refreshBefore lead window, when a refresh for key is currently in flight, or
-// when the cache already holds a token for key with an equal or later
-// ExpiresAt. When accepted, Seed enforces WithMaxKeys LRU eviction identically
-// to post-refresh caching and returns true.
+// cache when m is nil or uninitialized, tok has a zero expiry, is already
+// expired or within the proactive refreshBefore lead window, when a refresh for
+// key is currently in flight, or when the cache already holds a token for key
+// with an equal or later ExpiresAt. When accepted, Seed enforces WithMaxKeys
+// LRU eviction identically to post-refresh caching and returns true.
 func (m *Manager[K, T]) Seed(key K, tok Token[T]) bool {
+	if !m.isInitialized() {
+		return false
+	}
 	now := m.nowFn()
 	if tok.ExpiresAt.IsZero() || tok.ExpiresAt.Sub(now) <= m.refreshBefore {
 		return false
@@ -206,12 +228,20 @@ func (m *Manager[K, T]) Seed(key K, tok Token[T]) bool {
 //     RefreshFunc execution.
 //
 // When key is absent or its cached token has entered the proactive refresh
-// window, ForceRefresh coalesces onto any in-flight refresh or starts a new
-// one without invoking isStale. Across all concurrent ForceRefresh callers
-// coalesced onto the same successful refresh, rotated is true for exactly one
-// caller (enabling single-writer persistence) and false for all others. On
-// error or context cancellation, rotated is always false.
+// window, any stale cached entry is evicted and ForceRefresh coalesces onto any
+// in-flight refresh or starts a new one without invoking isStale. Across all
+// concurrent ForceRefresh callers coalesced onto the same successful refresh
+// that commits to the cache, rotated is true for exactly one caller (enabling
+// single-writer persistence) and false for all others. On error, context
+// cancellation, or concurrent Invalidate/Clear that prevents caching the
+// refresh result, rotated is always false. Calling ForceRefresh on a nil or
+// uninitialized Manager returns ErrNilRefreshFunc.
 func (m *Manager[K, T]) ForceRefresh(ctx context.Context, key K, isStale func(T) bool) (Token[T], bool, error) {
+	if !m.isInitialized() {
+		var zero Token[T]
+		return zero, false, ErrNilRefreshFunc
+	}
+	ctx = normalizeContext(ctx)
 	for {
 		call, callCtx, fresh, retry, err := m.acquireForceRefresh(ctx, key, isStale)
 		if err != nil {
@@ -236,31 +266,28 @@ func (m *Manager[K, T]) acquireForceRefresh(
 	key K,
 	isStale func(T) bool,
 ) (call *inflightCall[T], callCtx context.Context, fresh Token[T], retry bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fresh, false, err
+	}
 	now := m.nowFn()
 
 	m.mu.Lock()
-	if err = ctx.Err(); err != nil {
-		m.mu.Unlock()
-		return nil, nil, fresh, false, err
-	}
 	if elem, ok := m.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry[K, T])
-		if now.Before(entry.refreshAt) {
-			if isStale != nil {
-				m.lru.MoveToFront(elem)
-				tok := entry.token
-				ver := entry.version
-				m.mu.Unlock()
+		if now.Before(entry.refreshAt) && isStale != nil {
+			m.lru.MoveToFront(elem)
+			tok := entry.token
+			ver := entry.version
+			m.mu.Unlock()
 
-				if !isStale(tok.Value) {
-					return nil, nil, tok, false, nil
-				}
-				call, callCtx, retry, err = m.casInvalidateAndRefresh(ctx, key, elem, ver)
-				return call, callCtx, fresh, retry, err
+			if !isStale(tok.Value) {
+				return nil, nil, tok, false, nil
 			}
-			m.lru.Remove(elem)
-			delete(m.entries, key)
+			call, callCtx, retry, err = m.casInvalidateAndRefresh(ctx, key, elem, ver)
+			return call, callCtx, fresh, retry, err
 		}
+		m.lru.Remove(elem)
+		delete(m.entries, key)
 	}
 
 	call, callCtx = m.startOrJoinLocked(ctx, key)
@@ -313,7 +340,7 @@ func (m *Manager[K, T]) waitForForceRefresh(ctx context.Context, key K, call *in
 		var zero Token[T]
 		return zero, false, err
 	}
-	return tok, call.rotatedClaimed.CompareAndSwap(false, true), nil
+	return tok, call.cached && call.rotatedClaimed.CompareAndSwap(false, true), nil
 }
 
 func (m *Manager[K, T]) executeRefresh(callCtx context.Context, key K, call *inflightCall[T]) {
@@ -332,6 +359,7 @@ func (m *Manager[K, T]) executeRefresh(callCtx context.Context, key K, call *inf
 	call.err = err
 	if err == nil && !call.invalidated && m.inflight[key] == call {
 		m.putLocked(key, tok, now)
+		call.cached = true
 	}
 	if m.inflight[key] == call {
 		delete(m.inflight, key)
@@ -405,6 +433,9 @@ func (m *Manager[K, T]) putLocked(key K, tok Token[T], now time.Time) {
 // Invalidate removes any cached token for key and marks any in-flight refresh
 // as stale so it cannot overwrite the cache upon completion.
 func (m *Manager[K, T]) Invalidate(key K) {
+	if !m.isInitialized() {
+		return
+	}
 	m.mu.Lock()
 	m.invalidateLocked(key)
 	m.mu.Unlock()
@@ -417,6 +448,9 @@ func (m *Manager[K, T]) Invalidate(key K) {
 // any in-flight refresh for key is also marked stale. Returns true if an entry
 // was removed.
 func (m *Manager[K, T]) InvalidateIf(key K, pred func(T) bool) bool {
+	if !m.isInitialized() {
+		return false
+	}
 	m.mu.Lock()
 	elem, ok := m.entries[key]
 	if !ok {
@@ -460,6 +494,9 @@ func (m *Manager[K, T]) invalidateLocked(key K) {
 
 // Len returns the number of currently cached keys.
 func (m *Manager[K, T]) Len() int {
+	if !m.isInitialized() {
+		return 0
+	}
 	m.mu.Lock()
 	n := len(m.entries)
 	m.mu.Unlock()
@@ -468,6 +505,9 @@ func (m *Manager[K, T]) Len() int {
 
 // Clear removes all cached tokens and invalidates all in-flight refreshes.
 func (m *Manager[K, T]) Clear() {
+	if !m.isInitialized() {
+		return
+	}
 	m.mu.Lock()
 	for _, call := range m.inflight {
 		call.invalidated = true

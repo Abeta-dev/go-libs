@@ -38,12 +38,29 @@ func (tp TrustedProxies) RealIP(r *http.Request) string {
 // KeyFuncWithRealIPOptions, and HTTP middleware constructors.
 type RealIPOption = Option
 
+type platformHeaderMode uint8
+
+const (
+	platformHeaderNone platformHeaderMode = iota
+	platformHeaderTrusted
+	platformHeaderServerless
+)
+
 type realIPConfig struct {
-	trustedProxies        []*net.IPNet
-	trustedPlatformHeader string
-	ignoreXRealIP         bool
-	strictXFFSuffix       bool
-	ipv6PrefixBits        int
+	trustedProxies  []*net.IPNet
+	platformMode    platformHeaderMode
+	platformHeader  string
+	ignoreXRealIP   bool
+	strictXFFSuffix bool
+	ipv6PrefixBits  int
+}
+
+func canonicalPlatformHeader(header string) string {
+	trimmed := strings.Trim(header, " \t")
+	if !isValidHTTPHeaderName(trimmed) {
+		return ""
+	}
+	return http.CanonicalHeaderKey(trimmed)
 }
 
 // WithTrustedPlatformHeader configures a single edge-overwritten client IP header
@@ -51,17 +68,38 @@ type realIPConfig struct {
 // The header is honoured ONLY when the direct TCP peer (r.RemoteAddr) matches an
 // explicitly configured trusted proxy range (WithTrustedProxies / WithTrustedIPNets).
 // When configured and the peer is trusted, RealIP resolves exclusively from this
-// header and fails closed to RemoteAddr if the header is missing, malformed, or
-// duplicated (never falling back to X-Forwarded-For or X-Real-IP). Blank or invalid
-// HTTP header names are ignored.
+// header and fails closed to RemoteAddr if the header name is blank/invalid or if
+// the header value is missing, malformed, or duplicated (never falling back to
+// X-Forwarded-For or X-Real-IP). Overrides any earlier platform-header option.
 func WithTrustedPlatformHeader(header string) Option {
-	trimmed := strings.Trim(header, " \t")
-	if !isValidHTTPHeaderName(trimmed) {
-		return func(*options) {}
-	}
-	name := http.CanonicalHeaderKey(trimmed)
+	name := canonicalPlatformHeader(header)
 	return func(o *options) {
-		o.realIP.trustedPlatformHeader = name
+		o.realIP.platformMode = platformHeaderTrusted
+		o.realIP.platformHeader = name
+	}
+}
+
+// WithServerlessPlatformHeader configures an ingress-overwritten client IP header
+// for serverless platforms with no static proxy CIDR ranges (for example,
+// "X-Vercel-Forwarded-For", "CF-Connecting-IP", or "Fly-Client-IP").
+//
+// Security warning: ONLY use this option when the hosting platform unconditionally
+// strips and overwrites the named header on every external request and blocks
+// direct internet access to the origin.
+//
+// When no trusted proxies are configured, RealIP resolves exclusively from this
+// header; when trusted proxies are also configured, the direct peer must still
+// match them first. For comma-separated header values, every hop must parse
+// strictly as an IP (or IP:port) without zone identifiers, and the canonical
+// leftmost IP is returned. Blank or invalid header names, missing headers,
+// duplicate header lines, or any malformed hop fail closed to RemoteAddr (never
+// falling back to X-Forwarded-For or X-Real-IP). Overrides any earlier
+// platform-header option.
+func WithServerlessPlatformHeader(header string) Option {
+	name := canonicalPlatformHeader(header)
+	return func(o *options) {
+		o.realIP.platformMode = platformHeaderServerless
+		o.realIP.platformHeader = name
 	}
 }
 
@@ -113,8 +151,9 @@ func WithIPv6PrefixMask(bits int) Option {
 
 // RealIPWithOptions extracts the client IP address from an HTTP request using
 // functional options such as WithTrustedProxies, WithTrustedIPNets,
-// WithDefaultTrustedProxies, WithTrustedPlatformHeader, StrictRealIPOptions,
-// WithIgnoreXRealIP, WithStrictXFFSuffix, and WithIPv6PrefixMask.
+// WithDefaultTrustedProxies, WithTrustedPlatformHeader,
+// WithServerlessPlatformHeader, StrictRealIPOptions, WithIgnoreXRealIP,
+// WithStrictXFFSuffix, and WithIPv6PrefixMask.
 func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 	var cfg options
 	for _, opt := range opts {
@@ -185,6 +224,9 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	}
 	remoteIP := ExtractIP(r.RemoteAddr)
 	if len(cfg.trustedProxies) == 0 {
+		if cfg.platformMode == platformHeaderServerless {
+			return resolvePlatformIP(r, cfg.platformHeader, true, remoteIP)
+		}
 		return remoteIP
 	}
 
@@ -195,11 +237,8 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 
 	// Direct connection is trusted: if an edge-overwritten platform header is
 	// explicitly configured, resolve exclusively from it and fail closed to remoteIP.
-	if cfg.trustedPlatformHeader != "" {
-		if ip := parseSingleIPHeader(r.Header.Values(cfg.trustedPlatformHeader)); ip != "" {
-			return ip
-		}
-		return remoteIP
+	if cfg.platformMode != platformHeaderNone {
+		return resolvePlatformIP(r, cfg.platformHeader, cfg.platformMode == platformHeaderServerless, remoteIP)
 	}
 
 	// Direct connection is trusted: parse X-Forwarded-For right-to-left.
@@ -223,7 +262,24 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	return remoteIP
 }
 
-func parseSingleIPHeader(values []string) string {
+func resolvePlatformIP(r *http.Request, header string, allowCommaList bool, fallback string) string {
+	if header == "" {
+		return fallback
+	}
+	values := r.Header.Values(header)
+	var ip string
+	if allowCommaList {
+		ip = parseLeftmostIPHeader(values)
+	} else {
+		ip = parseSingleIPHeader(values)
+	}
+	if ip != "" {
+		return ip
+	}
+	return fallback
+}
+
+func extractUniqueHeaderValue(values []string) string {
 	var candidate string
 	for _, raw := range values {
 		trimmed := strings.TrimSpace(raw)
@@ -235,10 +291,33 @@ func parseSingleIPHeader(values []string) string {
 		}
 		candidate = trimmed
 	}
+	return candidate
+}
+
+func parseSingleIPHeader(values []string) string {
+	candidate := extractUniqueHeaderValue(values)
 	if candidate == "" {
 		return ""
 	}
 	return parseStrictSingleIP(candidate)
+}
+
+func parseLeftmostIPHeader(values []string) string {
+	candidate := extractUniqueHeaderValue(values)
+	if candidate == "" {
+		return ""
+	}
+	var leftmost string
+	for part := range strings.SplitSeq(candidate, ",") {
+		ip := parseStrictSingleIP(strings.TrimSpace(part))
+		if ip == "" {
+			return ""
+		}
+		if leftmost == "" {
+			leftmost = ip
+		}
+	}
+	return leftmost
 }
 
 func parseStrictSingleIP(raw string) string {

@@ -623,25 +623,29 @@ func TestManager_ForceRefreshStampedeSingleWinner(t *testing.T) {
 		err     error
 	}
 	outcomes := make([]outcome, workers)
-	ready := make(chan struct{})
+	enteredPred := make(chan struct{}, workers)
+	releasePred := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(workers)
 
 	for i := range workers {
 		go func(idx int) {
 			defer wg.Done()
-			<-ready
 			tok, rotated, err := mgr.ForceRefresh(ctx, "acct", func(v string) bool {
+				enteredPred <- struct{}{}
+				<-releasePred
 				return v == "stale-1"
 			})
 			outcomes[idx] = outcome{tok: tok, rotated: rotated, err: err}
 		}(i)
 	}
 
-	close(ready)
+	// Deterministic barrier: wait until all 20 callers have observed "stale-1" before releasing CAS contention.
+	for range workers {
+		<-enteredPred
+	}
+	close(releasePred)
 	<-started
-	// Allow concurrent waiters to coalesce onto the single in-flight refresh.
-	time.Sleep(20 * time.Millisecond)
 	close(release)
 	wg.Wait()
 
@@ -945,6 +949,159 @@ func TestManager_ForceRefreshEdgeCasesCASAndCancellation(t *testing.T) {
 	}
 	if ferr1 != nil || ferr2 != nil || fr1.Value != "shared-tok" || fr2.Value != "shared-tok" || rot1 == rot2 {
 		t.Fatalf("coalesce ForceRefresh = ((%q,%v,%v), (%q,%v,%v)), want exactly one rotated=true", fr1.Value, rot1, ferr1, fr2.Value, rot2, ferr2)
+	}
+}
+
+func TestManager_ForceRefreshInvalidationNilSafetyEvictionAndStress(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	// 1. Mid-flight Invalidate and Clear must suppress rotated=true so invalidated tokens are never persisted.
+	for _, mode := range []string{"invalidate", "clear"} {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		invMgr, err := tokenmgr.New[string, string](func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+			close(started)
+			<-release
+			return tokenmgr.Token[string]{Value: "discarded-" + mode, ExpiresAt: time.Now().Add(time.Hour)}, nil
+		})
+		if err != nil {
+			t.Fatalf("New(%s): %v", mode, err)
+		}
+		done := make(chan struct{})
+		var gotTok tokenmgr.Token[string]
+		var gotRotated bool
+		var gotErr error
+		go func() {
+			defer close(done)
+			gotTok, gotRotated, gotErr = invMgr.ForceRefresh(ctx, "acct", nil)
+		}()
+		<-started
+		if mode == "invalidate" {
+			invMgr.Invalidate("acct")
+		} else {
+			invMgr.Clear()
+		}
+		close(release)
+		<-done
+		if gotErr != nil || gotRotated || gotTok.Value != "discarded-"+mode || invMgr.Len() != 0 {
+			t.Fatalf("%s mid-flight ForceRefresh = (%+v, rotated=%v, err=%v, len=%d), want rotated=false and len=0", mode, gotTok, gotRotated, gotErr, invMgr.Len())
+		}
+	}
+
+	// 2. Nil and zero-value (uninitialized) Managers fail closed without panicking, and nil ctx normalizes safely.
+	var nilMgr *tokenmgr.Manager[string, string]
+	var zeroMgr tokenmgr.Manager[string, string]
+	for name, m := range map[string]*tokenmgr.Manager[string, string]{"nil": nilMgr, "zero": &zeroMgr} {
+		if _, err := m.Get(ctx, "k"); !errors.Is(err, tokenmgr.ErrNilRefreshFunc) {
+			t.Fatalf("%s Get err = %v, want ErrNilRefreshFunc", name, err)
+		}
+		if m.Seed("k", tokenmgr.Token[string]{Value: "v", ExpiresAt: time.Now().Add(time.Hour)}) {
+			t.Fatalf("%s Seed returned true", name)
+		}
+		if tok, rot, err := m.ForceRefresh(ctx, "k", nil); !errors.Is(err, tokenmgr.ErrNilRefreshFunc) || rot || tok.Value != "" {
+			t.Fatalf("%s ForceRefresh = (%+v, %v, %v)", name, tok, rot, err)
+		}
+		m.Invalidate("k")
+		if m.InvalidateIf("k", nil) {
+			t.Fatalf("%s InvalidateIf returned true", name)
+		}
+		if m.Len() != 0 {
+			t.Fatalf("%s Len = %d, want 0", name, m.Len())
+		}
+		m.Clear()
+	}
+
+	var nilCtx context.Context
+	ctxMgr, err := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+		return tokenmgr.Token[string]{Value: "ok-" + key, ExpiresAt: time.Now().Add(time.Hour)}, nil
+	})
+	if err != nil {
+		t.Fatalf("New(ctxMgr): %v", err)
+	}
+	if v, err := ctxMgr.Get(nilCtx, "g"); err != nil || v != "ok-g" {
+		t.Fatalf("Get(nil ctx) = (%q, %v)", v, err)
+	}
+	if tok, rot, err := ctxMgr.ForceRefresh(nilCtx, "f", nil); err != nil || !rot || tok.Value != "ok-f" {
+		t.Fatalf("ForceRefresh(nil ctx) = (%+v, %v, %v)", tok, rot, err)
+	}
+
+	// 3. Failed ForceRefresh on an expired/proactive-window entry evicts the stale entry cleanly (Len == 0).
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	var failRefresh atomic.Bool
+	evictMgr, err := tokenmgr.New[string, string](
+		func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+			if failRefresh.Load() {
+				return tokenmgr.Token[string]{}, errors.New("idp 503")
+			}
+			return tokenmgr.Token[string]{Value: "initial", ExpiresAt: clockFn().Add(10 * time.Minute)}, nil
+		},
+		tokenmgr.WithRefreshBefore(2*time.Minute),
+		tokenmgr.WithClock(clockFn),
+	)
+	if err != nil {
+		t.Fatalf("New(evictMgr): %v", err)
+	}
+	if _, err := evictMgr.Get(ctx, "k"); err != nil {
+		t.Fatalf("initial Get: %v", err)
+	}
+	mu.Lock()
+	now = now.Add(8 * time.Minute) // enter proactive window
+	mu.Unlock()
+	failRefresh.Store(true)
+	if _, rot, err := evictMgr.ForceRefresh(ctx, "k", func(string) bool { return false }); err == nil || rot {
+		t.Fatalf("expected error on ForceRefresh of proactive-window entry, got (rot=%v, err=%v)", rot, err)
+	}
+	if evictMgr.Len() != 0 {
+		t.Fatalf("stale entry lingered after failed ForceRefresh: Len=%d, want 0", evictMgr.Len())
+	}
+
+	// 4. High-contention -race stress interleaving Seed, Get, ForceRefresh, Invalidate, and Clear.
+	var seq atomic.Int64
+	stressMgr, err := tokenmgr.New[string, string](
+		func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+			n := seq.Add(1)
+			return tokenmgr.Token[string]{
+				Value:     fmt.Sprintf("%s-%d", key, n),
+				ExpiresAt: time.Now().Add(time.Hour),
+			}, nil
+		},
+		tokenmgr.WithMaxKeys(4),
+	)
+	if err != nil {
+		t.Fatalf("New(stressMgr): %v", err)
+	}
+	var swg sync.WaitGroup
+	keys := []string{"k1", "k2", "k3", "k4", "k5"}
+	for worker := range 8 {
+		swg.Go(func() {
+			for i := range 30 {
+				k := keys[(worker+i)%len(keys)]
+				switch (worker + i) % 5 {
+				case 0:
+					stressMgr.Seed(k, tokenmgr.Token[string]{Value: "seeded", ExpiresAt: time.Now().Add(2 * time.Hour)})
+				case 1:
+					_, _ = stressMgr.Get(ctx, k)
+				case 2:
+					_, _, _ = stressMgr.ForceRefresh(ctx, k, func(v string) bool { return v == "seeded" })
+				case 3:
+					stressMgr.Invalidate(k)
+				default:
+					stressMgr.Clear()
+				}
+			}
+		})
+	}
+	swg.Wait()
+	if stressMgr.Len() > 4 {
+		t.Fatalf("LRU bound violated under stress: Len=%d > 4", stressMgr.Len())
 	}
 }
 
