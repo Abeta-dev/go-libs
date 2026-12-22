@@ -2088,8 +2088,8 @@ func main() {
         name: "runtimesettings",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source adapters, fail-safe last-known-good fallback, and clamped typed accessors (Int, Float64, Duration, Bool, String).",
-        exports: ["Source", "FuncSource", "MapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String"]
+        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source/WritableSource adapters, fail-safe last-known-good fallback, clamped typed accessors, schema-typed writable Registry with secret redaction, and optional stdlib admin HTTP handler.",
+        exports: ["Source", "FuncSource", "MapSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String", "Kind", "Definition", "Entry", "Registry", "NewRegistry", "NewHTTPHandler", "WithActorFunc", "WithMaxBodyBytes"]
       },
       {
         name: "securityheaders",

@@ -373,12 +373,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "runtimesettings",
 			document:    "README.md",
-			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+			exports:     []string{"Source", "MapSource", "FuncSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "WithClock", "Kind", "Definition", "Entry", "Registry", "NewRegistry", "NewHTTPHandler", "HTTPOption", "WithActorFunc", "WithMaxBodyBytes"},
 		},
 		{
 			packageName: "runtimesettings",
 			document:    "runtimesettings/README.md",
-			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+			exports:     []string{"Source", "MapSource", "FuncSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "WithClock", "Kind", "KindInt", "KindFloat", "KindBool", "KindString", "KindDuration", "KindEnum", "RedactedValue", "Definition", "Entry", "Registry", "NewRegistry", "ErrNilStore", "ErrUnknownKey", "ErrInvalidDefinition", "ErrInvalidValue", "ErrReadOnlySource", "DefaultMaxHTTPBodyBytes", "HTTPOption", "WithActorFunc", "WithMaxBodyBytes", "NewHTTPHandler"},
 		},
 		{
 			packageName: "idgen",
