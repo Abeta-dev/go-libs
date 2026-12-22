@@ -28,7 +28,7 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.19.0`, `Go 1
 2. `async` — Panic-safe goroutines and bounded concurrency orchestration (`Go`, `GoCtx`, `Parallel`, `ParallelLimit`).
 3. `batcher` — Zero-dependency generic bounded async event batcher with O(1) ring buffer, overflow policies, panic isolation, and graceful shutdown drain (`Batcher`, `New`, `FlushFunc`, `OverflowPolicy`, `Block`, `DropNewest`, `DropOldest`, `Enqueue`, `Flush`, `Close`, `Stats`).
 4. `bodylimit` — `net/http` request body byte-limit middleware (`New`, `MB`, `KB`).
-5. `buildinfo` — Zero-dependency process build & VCS metadata extraction with linker-flag override merging and health map adapters (`Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `Map`, `AnyMap`).
+5. `buildinfo` — Zero-dependency process build & VCS metadata extraction with linker-flag override merging, HTTP-safe header formatting, and health map adapters (`Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap`).
 6. `cache` — Generic singleflight stampede-protected multi-policy cache with background TTL sweeping across all 4 policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`), prefix/tag invalidation, and fetch status (`TypedCache[T]`, `NewTypedCache`, `GetOrFetchWithStatus`, `GetOrFetchWithTags`, `DeletePrefix`, `SetWithTags`, `InvalidateTag`, `FetchStatus`).
 7. `circuitbreaker` — Outbound 3-state (`Closed`, `Open`, `HalfOpen`) failure machine (`ConsecutiveBreaker`, `RatioBreaker`, `NewConsecutiveBreaker`, `NewRatioBreaker`).
 8. `clock` — Deterministic mockable time abstraction (`Clock`, `RealClock`, `FakeClock`, `NewReal`, `NewFake`).

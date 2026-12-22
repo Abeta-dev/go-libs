@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `buildinfo`: Added `Info.HeaderValue` returning a sanitized, single-token, length-bounded (max 128 bytes) HTTP response header value suitable for `X-App-Version`, `X-API-Version`, and `X-Build-Version` (restricting tokens to RFC 9110 Section 5.6.2 `tchar` so whitespace, CR/LF/NUL/control bytes, non-ASCII/obs-text/BiDi bytes, and HTTP delimiters `;`, `,`, `"`, `\`, `:` are impossible; truncating on embedded CR/LF/NUL to discard injected lines; combining `<version>+<shortCommit>` when both are non-empty, distinct, and no `+`-delimited metadata segment already matches `shortCommit` or a prefix of `commit`; returning the single populated component when only one is present; and falling back to `"dev"` when both are blank).
 - `configlayer`: Added `Int64Rule`, `ResolveInt64`, and `PolicyPositiveCap` (`"positive_cap"` in `MergePolicy.String`) for zero-allocation 64-bit layered integer resolution and monotonic positive-cap merging (where `0` represents unlimited / no cap, positive values `> 0` establish strict upper caps that downstream layers can tighten but never relax back to `0` or a larger value, equal ties preserve earlier layer provenance, and negative resolved values—including under negative `[Min, Max]` rule bounds—clamp to `0` with `Clamped` set to `true`), unified cleanly across `ResolveInt` and `ResolveInt64` via shared generic helpers.
 
 ## [0.19.0] - 2026-12-22

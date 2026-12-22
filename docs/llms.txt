@@ -149,8 +149,8 @@ npx skills add abeta-dev/go-libs
 
 ### 4. Foundational Type-Safe Utilities & Domain Errors (19 Packages)
 
-- `github.com/abeta-dev/go-libs/buildinfo` (`@v0.19.0`): Zero-dependency process build & VCS metadata extraction from `runtime/debug.ReadBuildInfo`, linker-flag override merging, and flat map adapters for `health` and metrics.
-  - Exports: `buildinfo.Info`, `buildinfo.Current`, `buildinfo.Merge`, `ShortCommit`, `AppVersion`, `Map`, `AnyMap`.
+- `github.com/abeta-dev/go-libs/buildinfo` (`@v0.19.0`): Zero-dependency process build & VCS metadata extraction from `runtime/debug.ReadBuildInfo`, linker-flag override merging, HTTP-safe response header formatting (`HeaderValue`), and flat map adapters for `health` and metrics.
+  - Exports: `buildinfo.Info`, `buildinfo.Current`, `buildinfo.Merge`, `ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap`.
 - `github.com/abeta-dev/go-libs/idgen` (`@v0.19.0`): Zero-dependency cryptographically random prefixed public identifier generator with Base62, Base32, Base64URL, and Hex alphabet strategies.
   - Exports: `idgen.New`, `idgen.MustNew`, `idgen.Validate`, `idgen.Split`, `idgen.Generator`, `idgen.NewGenerator`, `idgen.ErrNilGenerator`, `idgen.Alphabet`, `idgen.AlphabetBase62`, `idgen.AlphabetBase32`, `idgen.AlphabetBase64URL`, `idgen.AlphabetHex`, `idgen.WithEntropyBytes`, `idgen.WithAlphabet`, `idgen.WithSeparator`, `idgen.WithReader`.
 - `github.com/abeta-dev/go-libs/runtimesettings` (`@v0.19.0`): Zero-dependency singleflight TTL-cached runtime settings store with pluggable `Source` adapters, fail-safe last-known-good fallback, failure backoff, load timeouts, and clamped typed accessors (`Int`, `Float64`, `Duration`, `Bool`, `String`).

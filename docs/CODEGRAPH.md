@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1582` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1583` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -22,7 +22,7 @@ This deterministic AST index maps every production package, internal/external de
 | `async` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `batcher` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 29 |
 | `bodylimit` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 4 |
-| `buildinfo` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
+| `buildinfo` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 8 |
 | `cache` | 1 | 0 | `clock`, `metrics` | `golang.org/x/sync/singleflight` | 58 |
 | `circuitbreaker` | 1 | 2 | `clock`, `metrics` | _stdlib only_ | 23 |
 | `clock` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 37 |
@@ -132,10 +132,10 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 - **Functions / Methods**: `New` (`bodylimit/bodylimit.go:20`), `MB` (`bodylimit/bodylimit.go:32`), `KB` (`bodylimit/bodylimit.go:37`), `String` (`bodylimit/bodylimit.go:43`)
 
-### `buildinfo` (7 symbols)
+### `buildinfo` (8 symbols)
 
-- **Types / Interfaces / Structs**: `Info` (`buildinfo/buildinfo.go:21`)
-- **Functions / Methods**: `Current` (`buildinfo/buildinfo.go:35`), `Merge` (`buildinfo/buildinfo.go:68`), `Info.ShortCommit` (`buildinfo/buildinfo.go:99`), `Info.AppVersion` (`buildinfo/buildinfo.go:110`), `Info.Map` (`buildinfo/buildinfo.go:122`), `Info.AnyMap` (`buildinfo/buildinfo.go:154`)
+- **Types / Interfaces / Structs**: `Info` (`buildinfo/buildinfo.go:26`)
+- **Functions / Methods**: `Current` (`buildinfo/buildinfo.go:40`), `Merge` (`buildinfo/buildinfo.go:73`), `Info.ShortCommit` (`buildinfo/buildinfo.go:104`), `Info.AppVersion` (`buildinfo/buildinfo.go:115`), `Info.HeaderValue` (`buildinfo/buildinfo.go:141`), `Info.Map` (`buildinfo/buildinfo.go:173`), `Info.AnyMap` (`buildinfo/buildinfo.go:205`)
 
 ### `cache` (58 symbols)
 
@@ -474,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1582` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1583` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)
