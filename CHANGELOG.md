@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `configlayer`: Added `Int64Rule`, `ResolveInt64`, and `PolicyPositiveCap` (`"positive_cap"` in `MergePolicy.String`) for zero-allocation 64-bit layered integer resolution and monotonic positive-cap merging (where `0` represents unlimited / no cap, positive values `> 0` establish strict upper caps that downstream layers can tighten but never relax back to `0` or a larger value, equal ties preserve earlier layer provenance, and negative resolved values—including under negative `[Min, Max]` rule bounds—clamp to `0` with `Clamped` set to `true`), unified cleanly across `ResolveInt` and `ResolveInt64` via shared generic helpers.
+
 ## [0.19.0] - 2026-12-22
 
 ### Added
