@@ -63,12 +63,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "piimask",
 			document:    "README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "ScrubCategory", "WithPlaceholder", "WithCategoryPlaceholder", "WithRedactContactLinks", "ScrubMap"},
 		},
 		{
 			packageName: "piimask",
 			document:    "piimask/README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "ScrubCategory", "CategoryContactLink", "CategoryEmail", "CategoryNumericID", "CategoryOTPOrSecret", "CategoryPhone", "CategoryTaxID", "WithPlaceholder", "WithCategoryPlaceholder", "WithRedactContactLinks", "ScrubMap"},
 		},
 		{
 			packageName: "hmacauth",
@@ -148,12 +148,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "sse",
 			document:    "README.md",
-			exports:     []string{"Hub", "NewHub", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "SlowConsumerDrop", "SlowConsumerClose", "WithMonotonicEventIDs", "WithMaxForKey", "WithClientID"},
+			exports:     []string{"Hub", "NewHub", "WithMaxSilentPerKey", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "SlowConsumerDrop", "SlowConsumerClose", "WithMonotonicEventIDs", "WithEventIDPrefix", "WithMaxForKey", "WithSilentMaxForKey", "WithClientID"},
 		},
 		{
 			packageName: "sse",
 			document:    "sse/README.md",
-			exports:     []string{"Hub", "NewHub", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithMaxForKey", "WithClientID"},
+			exports:     []string{"Hub", "NewHub", "WithMaxSilentPerKey", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithEventIDPrefix", "WithMaxForKey", "WithSilentMaxForKey", "WithClientID"},
 		},
 		{
 			packageName: "securityheaders",

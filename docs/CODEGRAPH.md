@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.18.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1567` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1579` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -57,7 +57,7 @@ This deterministic AST index maps every production package, internal/external de
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 35 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
-| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 15 |
+| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 63 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `rbaccontext` | 1 | 2 | `rbac` | _stdlib only_ | 5 |
@@ -72,7 +72,7 @@ This deterministic AST index maps every production package, internal/external de
 | `sliceutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `spacedrep` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 17 |
 | `sqlite` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 46 |
-| `sse` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 59 |
+| `sse` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 63 |
 | `stringutil` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 17 |
 | `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 20 |
 | `tenantguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 12 |
@@ -332,10 +332,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:18`), `NewCursorResponse` (`pagination/cursor.go:34`), `NewTypedCursorResponse` (`pagination/cursor.go:52`), `EncodeCursor` (`pagination/cursor.go:62`), `DecodeCursor` (`pagination/cursor.go:67`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
 - **Constants / Vars**: `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
 
-### `piimask` (15 symbols)
+### `piimask` (23 symbols)
 
-- **Types / Interfaces / Structs**: `ScrubOption` (`piimask/scrub_text.go:44`)
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:207`), `WithRedactEmails` (`piimask/scrub_text.go:47`), `WithRedactPhones` (`piimask/scrub_text.go:55`), `WithRedactNumericIDs` (`piimask/scrub_text.go:63`), `WithRedactTaxIDs` (`piimask/scrub_text.go:71`), `WithRedactSecrets` (`piimask/scrub_text.go:79`), `WithRedactContactLinks` (`piimask/scrub_text.go:88`), `WithPlaceholder` (`piimask/scrub_text.go:97`), `ScrubTextWithOptions` (`piimask/scrub_text.go:105`), `ScrubText` (`piimask/scrub_text.go:115`)
+- **Types / Interfaces / Structs**: `ScrubCategory` (`piimask/scrub_text.go:26`), `ScrubOption` (`piimask/scrub_text.go:118`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:207`), `WithRedactEmails` (`piimask/scrub_text.go:121`), `WithRedactPhones` (`piimask/scrub_text.go:129`), `WithRedactNumericIDs` (`piimask/scrub_text.go:137`), `WithRedactTaxIDs` (`piimask/scrub_text.go:145`), `WithRedactSecrets` (`piimask/scrub_text.go:153`), `WithRedactContactLinks` (`piimask/scrub_text.go:163`), `WithPlaceholder` (`piimask/scrub_text.go:173`), `WithCategoryPlaceholder` (`piimask/scrub_text.go:185`), `ScrubTextWithOptions` (`piimask/scrub_text.go:203`), `ScrubText` (`piimask/scrub_text.go:214`)
+- **Constants / Vars**: `CategoryContactLink` (`piimask/scrub_text.go:32`), `CategoryEmail` (`piimask/scrub_text.go:34`), `CategoryNumericID` (`piimask/scrub_text.go:36`), `CategoryOTPOrSecret` (`piimask/scrub_text.go:38`), `CategoryPhone` (`piimask/scrub_text.go:40`), `CategoryTaxID` (`piimask/scrub_text.go:42`)
 
 ### `ratelimit` (63 symbols)
 
@@ -413,16 +414,16 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `WithQuerier` (`sqlite/sqlite.go:77`), `GetQuerier` (`sqlite/sqlite.go:82`), `WithDriver` (`sqlite/sqlite.go:108`), `WithBusyTimeout` (`sqlite/sqlite.go:115`), `WithJournalMode` (`sqlite/sqlite.go:124`), `WithSynchronous` (`sqlite/sqlite.go:131`), `WithForeignKeys` (`sqlite/sqlite.go:138`), `WithTempStoreMemory` (`sqlite/sqlite.go:145`), `WithCacheSizeKB` (`sqlite/sqlite.go:152`), `WithMaxOpenConns` (`sqlite/sqlite.go:162`), `WithReadOnly` (`sqlite/sqlite.go:171`), `WithEnsureDir` (`sqlite/sqlite.go:179`), `Open` (`sqlite/sqlite.go:239`), `Wrap` (`sqlite/sqlite.go:283`), `*DB.SQL` (`sqlite/sqlite.go:345`), `*DB.Close` (`sqlite/sqlite.go:348`), `*DB.Ping` (`sqlite/sqlite.go:351`), `*DB.ExecContext` (`sqlite/sqlite.go:354`), `*DB.QueryContext` (`sqlite/sqlite.go:359`), `*DB.QueryRowContext` (`sqlite/sqlite.go:364`), `*DB.WithImmediateTx` (`sqlite/sqlite.go:372`), `*DB.WithTx` (`sqlite/sqlite.go:410`), `*DB.UserVersion` (`sqlite/sqlite.go:439`), `*DB.Migrate` (`sqlite/sqlite.go:466`), `*DB.Backup` (`sqlite/sqlite.go:540`), `*DB.Checkpoint` (`sqlite/sqlite.go:579`)
 - **Constants / Vars**: `SyncOff` (`sqlite/sqlite.go:25`), `SyncNormal` (`sqlite/sqlite.go:27`), `SyncFull` (`sqlite/sqlite.go:29`), `CheckpointPassive` (`sqlite/sqlite.go:37`), `CheckpointFull` (`sqlite/sqlite.go:39`), `CheckpointRestart` (`sqlite/sqlite.go:41`), `CheckpointTruncate` (`sqlite/sqlite.go:43`), `DefaultBusyTimeout` (`sqlite/sqlite.go:48`), `DefaultJournalMode` (`sqlite/sqlite.go:50`), `ErrNoSQLiteDriver` (`sqlite/sqlite.go:55`), `ErrInvalidConfig` (`sqlite/sqlite.go:57`)
 
-### `sse` (59 symbols)
+### `sse` (63 symbols)
 
-- **Types / Interfaces / Structs**: `SlowConsumerPolicy` (`sse/hub.go:33`), `HubOption` (`sse/hub.go:55`), `SubscribeOption` (`sse/hub.go:133`), `Subscription` (`sse/hub.go:165`), `Hub` (`sse/hub.go:218`), `RelayOption` (`sse/relay.go:24`), `Event` (`sse/sse.go:28`), `Option` (`sse/sse.go:47`), `Stream` (`sse/sse.go:96`)
-- **Functions / Methods**: `WithShardCount` (`sse/hub.go:59`), `WithMaxPerKey` (`sse/hub.go:69`), `WithBufferSize` (`sse/hub.go:79`), `WithEvictOldest` (`sse/hub.go:91`), `WithEvictEvent` (`sse/hub.go:101`), `WithSlowConsumerPolicy` (`sse/hub.go:110`), `WithMonotonicEventIDs` (`sse/hub.go:120`), `WithSilent` (`sse/hub.go:137`), `WithMaxForKey` (`sse/hub.go:145`), `WithClientID` (`sse/hub.go:156`), `*Subscription.ID` (`sse/hub.go:176`), `*Subscription.Key` (`sse/hub.go:181`), `*Subscription.Events` (`sse/hub.go:187`), `*Subscription.Done` (`sse/hub.go:192`), `*Subscription.Silent` (`sse/hub.go:197`), `NewHub` (`sse/hub.go:233`), `*Hub.Subscribe` (`sse/hub.go:272`), `*Hub.Unsubscribe` (`sse/hub.go:386`), `*Hub.Publish` (`sse/hub.go:408`), `*Hub.PublishAll` (`sse/hub.go:429`), `*Hub.PublishJSON` (`sse/hub.go:480`), `*Hub.ActiveCount` (`sse/hub.go:489`), `*Hub.TotalStreams` (`sse/hub.go:505`), `*Hub.CloseKey` (`sse/hub.go:519`), `*Hub.CloseAll` (`sse/hub.go:531`), `WithRelayHeartbeat` (`sse/relay.go:28`), `RelayStream` (`sse/relay.go:45`), `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
-- **Constants / Vars**: `DefaultHubShards` (`sse/hub.go:19`), `DefaultHubBufferSize` (`sse/hub.go:21`), `ErrTooManyStreams` (`sse/hub.go:26`), `ErrHubClosed` (`sse/hub.go:28`), `SlowConsumerDrop` (`sse/hub.go:37`), `SlowConsumerClose` (`sse/hub.go:40`), `ErrNilSource` (`sse/relay.go:15`), `ContentTypeEventStream` (`sse/sse.go:18`), `ErrStreamingUnsupported` (`sse/sse.go:22`), `ErrStreamClosed` (`sse/sse.go:24`)
+- **Types / Interfaces / Structs**: `SlowConsumerPolicy` (`sse/hub.go:36`), `HubOption` (`sse/hub.go:60`), `SubscribeOption` (`sse/hub.go:193`), `Subscription` (`sse/hub.go:238`), `Hub` (`sse/hub.go:293`), `RelayOption` (`sse/relay.go:24`), `Event` (`sse/sse.go:28`), `Option` (`sse/sse.go:47`), `Stream` (`sse/sse.go:96`)
+- **Functions / Methods**: `WithShardCount` (`sse/hub.go:64`), `WithMaxPerKey` (`sse/hub.go:76`), `WithMaxSilentPerKey` (`sse/hub.go:90`), `WithBufferSize` (`sse/hub.go:100`), `WithEvictOldest` (`sse/hub.go:112`), `WithEvictEvent` (`sse/hub.go:122`), `WithSlowConsumerPolicy` (`sse/hub.go:132`), `WithMonotonicEventIDs` (`sse/hub.go:143`), `WithEventIDPrefix` (`sse/hub.go:155`), `WithSilent` (`sse/hub.go:197`), `WithMaxForKey` (`sse/hub.go:205`), `WithSilentMaxForKey` (`sse/hub.go:218`), `WithClientID` (`sse/hub.go:229`), `*Subscription.ID` (`sse/hub.go:250`), `*Subscription.Key` (`sse/hub.go:255`), `*Subscription.Events` (`sse/hub.go:261`), `*Subscription.Done` (`sse/hub.go:266`), `*Subscription.Silent` (`sse/hub.go:271`), `NewHub` (`sse/hub.go:311`), `*Hub.Subscribe` (`sse/hub.go:357`), `*Hub.Unsubscribe` (`sse/hub.go:511`), `*Hub.Publish` (`sse/hub.go:533`), `*Hub.PublishToKeys` (`sse/hub.go:557`), `*Hub.PublishAll` (`sse/hub.go:619`), `*Hub.PublishJSON` (`sse/hub.go:669`), `*Hub.ActiveCount` (`sse/hub.go:678`), `*Hub.TotalStreams` (`sse/hub.go:694`), `*Hub.CloseKey` (`sse/hub.go:708`), `*Hub.CloseAll` (`sse/hub.go:720`), `WithRelayHeartbeat` (`sse/relay.go:28`), `RelayStream` (`sse/relay.go:45`), `WithHeartbeat` (`sse/sse.go:51`), `WithHeartbeatComment` (`sse/sse.go:61`), `WithRetry` (`sse/sse.go:70`), `WithHeaders` (`sse/sse.go:79`), `NewStream` (`sse/sse.go:112`), `*Stream.LastEventID` (`sse/sse.go:197`), `*Stream.Context` (`sse/sse.go:203`), `*Stream.Send` (`sse/sse.go:208`), `*Stream.SendData` (`sse/sse.go:240`), `*Stream.SendJSON` (`sse/sse.go:245`), `*Stream.SendComment` (`sse/sse.go:254`), `*Stream.Close` (`sse/sse.go:286`), `Handler` (`sse/sse.go:310`)
+- **Constants / Vars**: `DefaultHubShards` (`sse/hub.go:20`), `DefaultHubBufferSize` (`sse/hub.go:22`), `ErrTooManyStreams` (`sse/hub.go:29`), `ErrHubClosed` (`sse/hub.go:31`), `SlowConsumerDrop` (`sse/hub.go:40`), `SlowConsumerClose` (`sse/hub.go:43`), `ErrNilSource` (`sse/relay.go:15`), `ContentTypeEventStream` (`sse/sse.go:18`), `ErrStreamingUnsupported` (`sse/sse.go:22`), `ErrStreamClosed` (`sse/sse.go:24`)
 
 ### `stringutil` (17 symbols)
 
-- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `FirstNonEmpty` (`stringutil/stringutil.go:91`), `NullIfBlank` (`stringutil/stringutil.go:102`), `ContainsAny` (`stringutil/stringutil.go:111`), `RandomStringFromReader` (`stringutil/stringutil.go:123`), `RandomStringFromCharset` (`stringutil/stringutil.go:139`), `RandomSecureString` (`stringutil/stringutil.go:145`), `RandomAlphanumeric` (`stringutil/stringutil.go:161`), `PrefixedIDFromReader` (`stringutil/stringutil.go:169`), `PrefixedID` (`stringutil/stringutil.go:188`)
-- **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:154`), `ErrInvalidLength` (`stringutil/stringutil.go:156`)
+- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:21`), `Truncate` (`stringutil/stringutil.go:30`), `MaskEmail` (`stringutil/stringutil.go:50`), `MaskPhone` (`stringutil/stringutil.go:102`), `TrimAndLower` (`stringutil/stringutil.go:144`), `IsBlank` (`stringutil/stringutil.go:149`), `FirstNonEmpty` (`stringutil/stringutil.go:155`), `NullIfBlank` (`stringutil/stringutil.go:166`), `ContainsAny` (`stringutil/stringutil.go:175`), `RandomStringFromReader` (`stringutil/stringutil.go:187`), `RandomStringFromCharset` (`stringutil/stringutil.go:203`), `RandomSecureString` (`stringutil/stringutil.go:209`), `RandomAlphanumeric` (`stringutil/stringutil.go:225`), `PrefixedIDFromReader` (`stringutil/stringutil.go:233`), `PrefixedID` (`stringutil/stringutil.go:252`)
+- **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:218`), `ErrInvalidLength` (`stringutil/stringutil.go:220`)
 
 ### `telemetry` (20 symbols)
 
@@ -473,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1567` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1579` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)

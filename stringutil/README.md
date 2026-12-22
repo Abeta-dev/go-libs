@@ -35,11 +35,19 @@ short := stringutil.Truncate(longDescription, 160)
 
 // PII masking for structured logs
 log.Info("login attempt", "email", stringutil.MaskEmail(req.Email))
-// "john.doe@example.com" → "jo**@example.com"
+// "john.doe@example.com" → "jo******@example.com"
+// "ab@example.com"       → "a*@example.com"
+// "a@example.com"        → "*@example.com"
+// ""                     → ""
+// "invalidemail"         → "**@**"
 
 log.Info("OTP sent", "phone", stringutil.MaskPhone(req.Phone))
-// "+12025550199" → "+*******0199"
-// "9876543210"   → "******3210"
+// "+12025550199"    → "+*******0199"
+// "+91-98765-43210" → "+********3210"
+// "9876543210"      → "******3210"
+// "1234" / "-1234"  → "****"
+// "+1234" / "12-34" → "****"
+// ""                → ""
 
 // Normalise before DB lookup (always lowercase + trim)
 email := stringutil.TrimAndLower(req.Email)

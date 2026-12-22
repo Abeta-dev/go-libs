@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -217,4 +218,257 @@ func TestScrubTextWithOptions_Round2LinearSentinelAndWhatsAppSendQuery(t *testin
 	if gotWA != wantWA || !slices.Equal(catsWA, []string{"contact_link"}) {
 		t.Fatalf("WhatsApp links = (%q, %v), want (%q, [contact_link])", gotWA, catsWA, wantWA)
 	}
+}
+
+func TestScrubTextWithOptions_WhatsAppShortAndInviteLinks(t *testing.T) {
+	t.Parallel()
+
+	// Short links (wa.link/) and group invite links (chat.whatsapp.com/) with optional scheme,
+	// mixed/upper case, query params, wrappers, and trailing sentence punctuation.
+	input := strings.Join([]string{
+		"DM wa.link/abc123,",
+		"open https://wa.link/xyz789?text=hi.",
+		"try http://www.wa.link/Code_42!",
+		"upper WA.LINK/AbC123;",
+		"join https://chat.whatsapp.com/InviteCode123",
+		"or (chat.whatsapp.com/GroupInvite99?mode=ems_copy_t)",
+		"or HTTPS://CHAT.WHATSAPP.COM/MixCase123?!",
+		"or [group](https://Chat.WhatsApp.Com/InviteLink456/)",
+		"code `https://wa.link/codeSpan9` and {https://chat.whatsapp.com/Brace42#sec}",
+		"digits https://wa.link/9876543210 and https://chat.whatsapp.com/123456789012.",
+	}, " ")
+
+	got, cats := piimask.ScrubTextWithOptions(input, piimask.WithRedactContactLinks(true))
+	want := strings.Join([]string{
+		"DM [REDACTED_CONTACT_LINK],",
+		"open [REDACTED_CONTACT_LINK].",
+		"try [REDACTED_CONTACT_LINK]!",
+		"upper [REDACTED_CONTACT_LINK];",
+		"join [REDACTED_CONTACT_LINK]",
+		"or ([REDACTED_CONTACT_LINK])",
+		"or [REDACTED_CONTACT_LINK]?!",
+		"or [group]([REDACTED_CONTACT_LINK])",
+		"code `[REDACTED_CONTACT_LINK]` and {[REDACTED_CONTACT_LINK]}",
+		"digits [REDACTED_CONTACT_LINK] and [REDACTED_CONTACT_LINK].",
+	}, " ")
+	if got != want {
+		t.Fatalf("WhatsApp short/invite links =\n  %q\nwant:\n  %q", got, want)
+	}
+	if !slices.Equal(cats, []string{string(piimask.CategoryContactLink)}) {
+		t.Fatalf("categories = %v, want [contact_link]", cats)
+	}
+
+	// Contact link scrubbing remains opt-in by default for backwards compatibility.
+	defaultInput := "DM wa.link/abc123 or https://chat.whatsapp.com/InviteCode123"
+	gotDefault, catsDefault := piimask.ScrubText(defaultInput)
+	if gotDefault != defaultInput || len(catsDefault) != 0 {
+		t.Fatalf("default ScrubText(links) = (%q, %v), want unchanged", gotDefault, catsDefault)
+	}
+
+	// Innocent prose, empty-path slashes, lookalike hosts, and path-embedded domains are preserved.
+	preserved := []string{
+		"Mentioning wa.link and chat.whatsapp.com without paths is safe.",
+		"Bare trailing slashes wa.link/ and chat.whatsapp.com/ stay intact.",
+		"Punctuation-only paths wa.link/. and https://chat.whatsapp.com/! and wa.link/// stay intact.",
+		"Fragment-only and bare send links https://wa.link/# https://chat.whatsapp.com/# https://api.whatsapp.com/send? https://api.whatsapp.com/send/ stay intact.",
+		"Non-ASCII prefixes caféwa.link/abc123 and 日本語chat.whatsapp.com/Invite123 stay intact.",
+		"Lookalikes https://not-wa.link/abc123 https://sub.wa.link/abc123 https://sub.chat.whatsapp.com/Invite123 https://mywa.link.example.com/abc",
+		"Embedded https://example.com/wa.link/abc123 https://example.com/chat.whatsapp.com/Invite123",
+		"Prefixed https://mywa.link/abc123 https://mychat.whatsapp.com/Invite123 https://www.whatsapp.com/about",
+	}
+	for _, sample := range preserved {
+		gotPreserved, catsPreserved := piimask.ScrubTextWithOptions(sample, piimask.WithRedactContactLinks(true))
+		if gotPreserved != sample || len(catsPreserved) != 0 {
+			t.Fatalf("ScrubTextWithOptions(%q) = (%q, %v), want preserved", sample, gotPreserved, catsPreserved)
+		}
+	}
+
+	// Email address on wa.link domain followed by a path must be scrubbed as email, not split as a contact link.
+	gotEmailPath, catsEmailPath := piimask.ScrubTextWithOptions(
+		"Owner alice@wa.link/profile",
+		piimask.WithRedactContactLinks(true),
+	)
+	if gotEmailPath != "Owner [REDACTED_EMAIL]/profile" || !slices.Equal(catsEmailPath, []string{string(piimask.CategoryEmail)}) {
+		t.Fatalf("email@wa.link/path = (%q, %v)", gotEmailPath, catsEmailPath)
+	}
+
+	// ReDoS / linear-time stress check on large adversarial WhatsApp link input.
+	adversarial := strings.Repeat("https://chat.whatsapp.com/"+strings.Repeat("A", 32)+"! wa.link/"+strings.Repeat("b", 16)+". ", 600)
+	start := time.Now()
+	gotAdv, catsAdv := piimask.ScrubTextWithOptions(adversarial, piimask.WithRedactContactLinks(true))
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("adversarial WhatsApp link scan took %v, expected linear time", elapsed)
+	}
+	if !strings.Contains(gotAdv, "[REDACTED_CONTACT_LINK]") || !slices.Equal(catsAdv, []string{string(piimask.CategoryContactLink)}) {
+		t.Fatalf("adversarial WhatsApp link unexpected result: cats=%v", catsAdv)
+	}
+}
+
+func TestScrubTextWithOptions_CategoryPlaceholders(t *testing.T) {
+	t.Parallel()
+
+	skKey := "sk-" + strings.Repeat("a1b2", 5)
+	bearerTok := "eyJhbGciOiJIUzI1NiJ9." + strings.Repeat("p", 24)
+
+	// 1. Mask contact channels with one UX placeholder while preserving distinct default OTP/token/key/ID/tax placeholders.
+	mixed := "Email alice@example.com, call +1-202-555-0199 or 9876543210, chat wa.link/abc123, id 2345 6789 0123, tax ABCDE1234F, OTP is 482910, key " + skKey + ", Bearer " + bearerTok
+	gotUX, catsUX := piimask.ScrubTextWithOptions(
+		mixed,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[contact hidden]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryPhone, "[contact hidden]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "[contact hidden]"),
+	)
+	wantUX := "Email [contact hidden], call [contact hidden] or [contact hidden], chat [contact hidden], id [REDACTED_ID], tax [REDACTED_TAX_ID], OTP is [REDACTED_OTP], key [REDACTED_KEY], Bearer [REDACTED_TOKEN]"
+	if gotUX != wantUX {
+		t.Fatalf("UX contact placeholders =\n  %q\nwant:\n  %q", gotUX, wantUX)
+	}
+	wantAllCats := []string{
+		string(piimask.CategoryContactLink),
+		string(piimask.CategoryEmail),
+		string(piimask.CategoryNumericID),
+		string(piimask.CategoryOTPOrSecret),
+		string(piimask.CategoryPhone),
+		string(piimask.CategoryTaxID),
+	}
+	if !slices.Equal(catsUX, wantAllCats) {
+		t.Fatalf("UX categories = %v, want %v", catsUX, wantAllCats)
+	}
+
+	// 2. All 6 categories customized independently with distinct placeholders.
+	gotAll, catsAll := piimask.ScrubTextWithOptions(
+		mixed,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "[LINK]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryNumericID, "[ID]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryOTPOrSecret, "[SECRET]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryPhone, "[PHONE]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryTaxID, "[TAX]"),
+	)
+	wantAll := "Email [EMAIL], call [PHONE] or [PHONE], chat [LINK], id [ID], tax [TAX], OTP is [SECRET], key [SECRET], [SECRET]"
+	if gotAll != wantAll || !slices.Equal(catsAll, wantAllCats) {
+		t.Fatalf("all distinct placeholders =\n  %q (%v)\nwant:\n  %q (%v)", gotAll, catsAll, wantAll, wantAllCats)
+	}
+
+	// 3. Precedence: per-category overrides global WithPlaceholder regardless of option ordering.
+	sample := "Email alice@example.com, chat https://chat.whatsapp.com/InviteCode123, OTP is 482910."
+	gotPrec1, _ := piimask.ScrubTextWithOptions(
+		sample,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithPlaceholder("[global]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[email-only]"),
+	)
+	gotPrec2, _ := piimask.ScrubTextWithOptions(
+		sample,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[email-only]"),
+		piimask.WithPlaceholder("[global]"),
+	)
+	wantPrec := "Email [email-only], chat [global], OTP is [global]."
+	if gotPrec1 != wantPrec || gotPrec2 != wantPrec {
+		t.Fatalf("precedence mismatch: order1=%q order2=%q want=%q", gotPrec1, gotPrec2, wantPrec)
+	}
+
+	// 4. Empty placeholder guard clears prior category override (falling back to global or default) and ignores empty category.
+	gotClearToGlobal, _ := piimask.ScrubTextWithOptions(
+		sample,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithPlaceholder("[global]"),
+		piimask.WithCategoryPlaceholder("", "[ignored]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryPhone, ""),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[temp]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, ""),
+	)
+	if gotClearToGlobal != "Email [global], chat [global], OTP is [global]." {
+		t.Fatalf("clear to global = %q", gotClearToGlobal)
+	}
+
+	gotClearToDefault, _ := piimask.ScrubTextWithOptions(
+		"Email alice@example.com",
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[temp]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, ""),
+	)
+	if gotClearToDefault != "Email [REDACTED_EMAIL]" {
+		t.Fatalf("clear to default = %q, want default placeholder", gotClearToDefault)
+	}
+
+	// 5. Category override only on disabled or unrecognized category leaves remaining categories on defaults with zero sentinel overhead.
+	gotDisabled, catsDisabled := piimask.ScrubTextWithOptions(
+		"Email alice@example.com, phone 9876543210",
+		piimask.WithRedactEmails(false),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[unused]"),
+		piimask.WithCategoryPlaceholder(piimask.ScrubCategory("unknown"), "[unused]"),
+	)
+	if gotDisabled != "Email alice@example.com, phone [REDACTED_PHONE]" || !slices.Equal(catsDisabled, []string{string(piimask.CategoryPhone)}) {
+		t.Fatalf("disabled category placeholder = (%q, %v)", gotDisabled, catsDisabled)
+	}
+
+	// 6. Cross-category sentinel isolation: PII-like placeholders, regex-like $1 sequences, and sentinel-like placeholders
+	//    must NOT trigger later passes, fabricate categories, or corrupt each other even on PUA-poisoned input or trailing \uE000.
+	poisonedIn := "\uE000\uE001\uE001\uE001\uE001\uE001\uE001\uE001 DM wa.link/abc123 or email bob@example.com tail \uE000"
+	gotIsolated, catsIsolated := piimask.ScrubTextWithOptions(
+		poisonedIn,
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "alice@invalid.local \uE000\uE002"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "$1 +1-202-555-0199"),
+	)
+	wantIsolated := "\uE000\uE001\uE001\uE001\uE001\uE001\uE001\uE001 DM alice@invalid.local \uE000\uE002 or email $1 +1-202-555-0199 tail \uE000"
+	wantIsoCats := []string{string(piimask.CategoryContactLink), string(piimask.CategoryEmail)}
+	if gotIsolated != wantIsolated || !slices.Equal(catsIsolated, wantIsoCats) {
+		t.Fatalf("sentinel isolation =\n  %q (%v)\nwant:\n  %q (%v)", gotIsolated, catsIsolated, wantIsolated, wantIsoCats)
+	}
+
+	// 7. Simultaneous single-pass restoration on clean (non-PUA) input: placeholder 1 embedding default sentinel 2 is never re-scanned.
+	gotSimul, catsSimul := piimask.ScrubTextWithOptions(
+		"DM wa.link/abc123 or email bob@example.com",
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "keep \uE000\uE002 intact"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+	)
+	wantSimul := "DM keep \uE000\uE002 intact or email [EMAIL]"
+	if gotSimul != wantSimul || !slices.Equal(catsSimul, wantIsoCats) {
+		t.Fatalf("simultaneous restore = (%q, %v), want (%q, %v)", gotSimul, catsSimul, wantSimul, wantIsoCats)
+	}
+
+	// 8. Customized category that did not match skips restore cleanly while non-customized matched category uses default.
+	gotSkipRestore, catsSkipRestore := piimask.ScrubTextWithOptions(
+		"OTP is 482910",
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+	)
+	if gotSkipRestore != "OTP is [REDACTED_OTP]" || !slices.Equal(catsSkipRestore, []string{string(piimask.CategoryOTPOrSecret)}) {
+		t.Fatalf("skip restore = (%q, %v)", gotSkipRestore, catsSkipRestore)
+	}
+
+	// 9. Reusable ScrubOption slice is concurrency-safe under -race with zero shared mutable map state.
+	sharedOpts := []piimask.ScrubOption{
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "[LINK]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryPhone, "[PHONE]"),
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 15 {
+				out, cats := piimask.ScrubTextWithOptions("wa.link/abc123 alice@example.com 9876543210", sharedOpts...)
+				if out != "[LINK] [EMAIL] [PHONE]" || !slices.Equal(cats, []string{"contact_link", "email", "phone"}) {
+					t.Errorf("concurrent scrub = (%q, %v)", out, cats)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func ExampleWithCategoryPlaceholder() {
+	scrubbed, cats := piimask.ScrubTextWithOptions(
+		"Chat wa.link/abc123 or email alice@example.com (OTP is 482910)",
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "[contact hidden]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[contact hidden]"),
+	)
+	fmt.Printf("%s %v\n", scrubbed, cats)
+	// Output:
+	// Chat [contact hidden] or email [contact hidden] (OTP is [REDACTED_OTP]) [contact_link email otp_or_secret]
 }
