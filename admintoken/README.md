@@ -6,13 +6,13 @@ Stateless HMAC-SHA256 bearer token codec for admin and impersonation sessions wi
 
 - **Depth-0 Internal Leaf**: Zero internal `github.com/abeta-dev/go-libs/*` imports and zero heavy framework dependencies (`gin`, `pgx`, `otel`).
 - **Authenticated Token Codec (`Codec`, `NewCodec`)**:
-  - Enforces `>= 32`-byte (`MinSecretLength`) non-whitespace signing secrets for both primary and rotated previous keys (`WithPreviousSecrets`).
-  - Domain-separated HMAC-SHA256 wire format: `<prefix><base64url(JSON)>.<base64url(HMAC-SHA256)>` verified via constant-time `hmac.Equal` before JSON decoding.
-  - Supports `Claims` (`JTI`, `Subject`, `Email`, `Roles`, `ActorID`, `Mode`, `Issuer`, `Audience`, `IssuedAt`, `ExpiresAt`), `WithClock`, `WithMaxClockSkew`, `WithIssuer`, `WithAudience`, `WithPrefix`, `WithDomain`, `WithDefaultTTL`, and `WithRandReader`.
+  - Enforces `>= 32`-byte (`MinSecretLength`) non-blank, non-zero signing secrets for both primary and rotated previous keys (`WithPreviousSecrets`), enforces `MaxTokenLength` on both `Sign` and `Verify`, caps clock skew at `MaxAllowedClockSkew`, and fails closed on zero/pre-epoch clocks.
+  - Domain-separated HMAC-SHA256 wire format: `<prefix><base64url(JSON)>.<base64url(HMAC-SHA256)>` verified via constant-time `hmac.Equal` before JSON decoding, with strict base64url and sanitized errors.
+  - Supports `Claims` (`JTI`, `Subject`, `Email`, `Roles`, `ActorID`, `Mode`, `Issuer`, `Audience`, `IssuedAt`, `NotBefore`, `ExpiresAt`), `WithClock`, `WithMaxClockSkew`, `WithIssuer`, `WithAudience`, `WithPrefix`, `WithDomain`, `WithDefaultTTL`, and `WithRandReader`.
   - Defensive secret cloning and zeroization via `(*Codec).Close()`.
 - **Environment-Safe Password Hashes (`EncodeEnvHash`, `DecodeEnvHash`, `VerifyPassword`, `VerifyBcrypt`, `VerifyCredentialBcrypt`, `VerifySHA256Hex`)**:
   - Decodes both raw hashes (`$2a$12$...`) and `b64:<standard-or-raw-base64>` strings to avoid `$` variable interpolation bugs in Docker Compose, systemd, and Kubernetes manifests.
-  - Constant-time identity + bcrypt verification (`VerifyCredentialBcrypt`) always executes bcrypt even on identity mismatch to mitigate account enumeration timing oracles.
+  - Constant-time identity + bcrypt verification (`VerifyCredentialBcrypt`) validates the stored bcrypt hash upfront and always executes bcrypt against the real hash at its exact configured cost on both matching and non-matching identities (and empty or >72-byte passwords) to eliminate cost-mismatch timing and status-code enumeration oracles.
 
 ## Quick Start
 

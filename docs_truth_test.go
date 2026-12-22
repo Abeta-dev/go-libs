@@ -403,22 +403,22 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "admintoken",
 			document:    "README.md",
-			exports:     []string{"Codec", "NewCodec", "Claims", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "WithDomain", "WithDefaultTTL", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"},
+			exports:     []string{"Codec", "NewCodec", "Claims", "MaxAllowedClockSkew", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "WithDomain", "WithDefaultTTL", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"},
 		},
 		{
 			packageName: "admintoken",
 			document:    "admintoken/README.md",
-			exports:     []string{"Codec", "NewCodec", "Claims", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "WithDomain", "WithDefaultTTL", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"},
+			exports:     []string{"Codec", "NewCodec", "Claims", "MaxAllowedClockSkew", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "WithDomain", "WithDefaultTTL", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"},
 		},
 		{
 			packageName: "forwardauth",
 			document:    "README.md",
-			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "HeaderConfig", "DefaultHeaderConfig", "Session", "RevocationChecker"},
+			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "HeaderConfig", "DefaultHeaderConfig", "Session", "RevocationChecker", "SanitizeReturnURI", "MaxAllowedClockSkew"},
 		},
 		{
 			packageName: "forwardauth",
 			document:    "forwardauth/README.md",
-			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "Session", "RevocationChecker"},
+			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "Session", "RevocationChecker", "SanitizeReturnURI", "MaxAllowedClockSkew"},
 		},
 		{
 			packageName: "telemetry/otlp",

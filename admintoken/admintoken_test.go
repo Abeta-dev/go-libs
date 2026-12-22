@@ -40,14 +40,20 @@ func TestNewCodecValidation(t *testing.T) {
 		{name: "empty secret", secret: nil, wantErr: ErrWeakSecret},
 		{name: "short secret", secret: bytes.Repeat([]byte{'a'}, 31), wantErr: ErrWeakSecret},
 		{name: "whitespace secret", secret: bytes.Repeat([]byte{' '}, 32), wantErr: ErrWeakSecret},
+		{name: "all-zero secret", secret: make([]byte, 32), wantErr: ErrWeakSecret},
 		{name: "weak previous secret", secret: testSecret('a'), opts: []Option{WithPreviousSecrets([]byte("short"))}, wantErr: ErrWeakSecret},
+		{name: "all-zero previous secret", secret: testSecret('a'), opts: []Option{WithPreviousSecrets(make([]byte, 32))}, wantErr: ErrWeakSecret},
 		{name: "negative skew", secret: testSecret('a'), opts: []Option{WithMaxClockSkew(-time.Second)}, wantErr: ErrInvalidOption},
+		{name: "excessive skew", secret: testSecret('a'), opts: []Option{WithMaxClockSkew(MaxAllowedClockSkew + time.Second)}, wantErr: ErrInvalidOption},
 		{name: "non-positive default TTL", secret: testSecret('a'), opts: []Option{WithDefaultTTL(0)}, wantErr: ErrInvalidOption},
 		{name: "empty domain", secret: testSecret('a'), opts: []Option{WithDomain("   ")}, wantErr: ErrInvalidOption},
 		{name: "control char domain", secret: testSecret('a'), opts: []Option{WithDomain("bad\ndomain")}, wantErr: ErrInvalidOption},
+		{name: "bidi char domain", secret: testSecret('a'), opts: []Option{WithDomain("bad\u202edomain")}, wantErr: ErrInvalidOption},
+		{name: "invalid utf8 domain", secret: testSecret('a'), opts: []Option{WithDomain("bad\xffdomain")}, wantErr: ErrInvalidOption},
 		{name: "control char prefix", secret: testSecret('a'), opts: []Option{WithPrefix("adm\r.")}, wantErr: ErrInvalidOption},
 		{name: "control char issuer", secret: testSecret('a'), opts: []Option{WithIssuer("iss\x00")}, wantErr: ErrInvalidOption},
 		{name: "control char audience", secret: testSecret('a'), opts: []Option{WithAudience("aud\x7f")}, wantErr: ErrInvalidOption},
+		{name: "bidi mark audience", secret: testSecret('a'), opts: []Option{WithAudience("aud\u200e")}, wantErr: ErrInvalidOption},
 	}
 
 	for _, tc := range cases {
@@ -274,6 +280,7 @@ func TestCodecSignAndVerifyEdgeCases(t *testing.T) {
 	}{
 		{name: "empty subject", claims: Claims{ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
 		{name: "control char subject", claims: Claims{Subject: "a\nb", ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
+		{name: "bidi char subject", claims: Claims{Subject: "a\u2066b", ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
 		{name: "blank role", claims: Claims{Subject: "u1", Roles: []string{" "}, ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
 		{name: "control char role", claims: Claims{Subject: "u1", Roles: []string{"adm\r"}, ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
 		{name: "issuer mismatch", claims: Claims{Subject: "u1", Issuer: "other", ExpiresAt: now.Add(time.Minute)}, wantErr: ErrIssuerMismatch},
@@ -281,6 +288,9 @@ func TestCodecSignAndVerifyEdgeCases(t *testing.T) {
 		{name: "missing expiry without default TTL", claims: Claims{Subject: "u1"}, wantErr: ErrInvalidClaims},
 		{name: "exp before iat", claims: Claims{Subject: "u1", IssuedAt: now, ExpiresAt: now}, wantErr: ErrInvalidClaims},
 		{name: "non-positive iat", claims: Claims{Subject: "u1", IssuedAt: time.Unix(-10, 0).UTC(), ExpiresAt: now}, wantErr: ErrInvalidClaims},
+		{name: "nbf not before exp", claims: Claims{Subject: "u1", IssuedAt: now, NotBefore: now.Add(time.Minute), ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
+		{name: "non-positive nbf", claims: Claims{Subject: "u1", IssuedAt: now, NotBefore: time.Unix(-10, 0).UTC(), ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
+		{name: "oversized token", claims: Claims{Subject: strings.Repeat("x", MaxTokenLength), ExpiresAt: now.Add(time.Minute)}, wantErr: ErrInvalidClaims},
 	}
 	for _, tc := range badClaims {
 		t.Run(tc.name, func(t *testing.T) {
@@ -333,6 +343,11 @@ func TestCodecSignAndVerifyEdgeCases(t *testing.T) {
 		{name: "bad base64 payload", raw: signRawPayload("!!!invalid-base64!!!")},
 		{name: "bad json payload", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte("{not-json")))},
 		{name: "missing subject", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":"","iat":1000,"exp":2000}`)))},
+		{name: "untrimmed jti", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":" j1 ","sub":"u1","iat":1000,"exp":2000}`)))},
+		{name: "untrimmed subject", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":" u1 ","iat":1000,"exp":2000}`)))},
+		{name: "exp <= iat", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":"u1","iat":2000,"exp":1000}`)))},
+		{name: "invalid nbf >= exp", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":"u1","iat":1000,"nbf":2000,"exp":2000}`)))},
+		{name: "negative nbf", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":"u1","iat":1000,"nbf":-1,"exp":2000}`)))},
 		{name: "control char email", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":"u1","email":"a\nb","iat":1000,"exp":2000}`)))},
 		{name: "bad role", raw: signRawPayload(base64.RawURLEncoding.EncodeToString([]byte(`{"jti":"j1","sub":"u1","roles":[""],"iat":1000,"exp":2000}`)))},
 	}
@@ -342,6 +357,42 @@ func TestCodecSignAndVerifyEdgeCases(t *testing.T) {
 				t.Fatalf("Verify(%s) error = %v, want ErrInvalidToken", fc.name, err)
 			}
 		})
+	}
+
+	// NotBefore (nbf) enforcement and zero-clock fail-closed.
+	curNbfNow := now
+	nbfCodec, err := NewCodec(sec, WithClock(func() time.Time { return curNbfNow }), WithMaxClockSkew(5*time.Second))
+	if err != nil {
+		t.Fatalf("nbf NewCodec error = %v", err)
+	}
+	if nbfCodec.HasPrefix("anything") {
+		t.Fatalf("HasPrefix on prefixless codec must be false")
+	}
+	nbfTok, err := nbfCodec.Sign(Claims{
+		Subject:   "u1",
+		IssuedAt:  now,
+		NotBefore: now.Add(2 * time.Minute),
+		ExpiresAt: now.Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("Sign(nbf) error = %v", err)
+	}
+	if _, err := nbfCodec.Verify(nbfTok); !errors.Is(err, ErrTokenNotYetValid) {
+		t.Fatalf("Verify before nbf error = %v, want ErrTokenNotYetValid", err)
+	}
+	curNbfNow = now.Add(2 * time.Minute)
+	gotNbf, err := nbfCodec.Verify(nbfTok)
+	if err != nil || !gotNbf.NotBefore.Equal(now.Add(2*time.Minute)) {
+		t.Fatalf("Verify at nbf = (%+v, %v)", gotNbf, err)
+	}
+
+	// Zero-time clock fails closed on both Sign and Verify.
+	zeroClockCodec, _ := NewCodec(sec, WithClock(func() time.Time { return time.Time{} }), WithDefaultTTL(time.Minute))
+	if _, err := zeroClockCodec.Sign(Claims{Subject: "u1"}); !errors.Is(err, ErrInvalidClaims) {
+		t.Fatalf("zero clock Sign error = %v, want ErrInvalidClaims", err)
+	}
+	if _, err := zeroClockCodec.Verify(nbfTok); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("zero clock Verify error = %v, want ErrInvalidToken", err)
 	}
 
 	// Verify codec without issuer/audience binding keeps provided issuer/audience.
@@ -461,7 +512,7 @@ func TestDecodeEnvHashAndPasswordVerifiers(t *testing.T) {
 		t.Fatalf("empty password error = %v, want ErrPasswordMismatch", err)
 	}
 
-	// VerifyBcrypt success, mismatch, malformed bcrypt hash.
+	// VerifyBcrypt success, mismatch, >72-byte password, malformed bcrypt hash, corrupt bcrypt payload.
 	if err := VerifyBcrypt(encodedPadded, "correct-horse-battery"); err != nil {
 		t.Fatalf("VerifyBcrypt valid error = %v", err)
 	}
@@ -471,16 +522,30 @@ func TestDecodeEnvHashAndPasswordVerifiers(t *testing.T) {
 	if err := VerifyBcrypt(string(bcryptHash), "wrong-password"); !errors.Is(err, ErrPasswordMismatch) || !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 		t.Fatalf("VerifyBcrypt mismatch error = %v", err)
 	}
+	over72 := strings.Repeat("a", 73)
+	if err := VerifyBcrypt(string(bcryptHash), over72); !errors.Is(err, ErrPasswordMismatch) {
+		t.Fatalf("VerifyBcrypt >72 byte password error = %v, want ErrPasswordMismatch", err)
+	}
 	if err := VerifyBcrypt("not-a-bcrypt-hash", "pw"); !errors.Is(err, ErrInvalidEncodedHash) {
 		t.Fatalf("VerifyBcrypt malformed error = %v, want ErrInvalidEncodedHash", err)
 	}
+	corruptBcrypt := "$2a$04$" + strings.Repeat("!", 53)
+	if err := VerifyBcrypt(corruptBcrypt, "pw"); !errors.Is(err, ErrInvalidEncodedHash) {
+		t.Fatalf("VerifyBcrypt corrupt body error = %v, want ErrInvalidEncodedHash", err)
+	}
 
-	// VerifyCredentialBcrypt success, email mismatch, password mismatch, empty identity, invalid hash.
+	// VerifyCredentialBcrypt success, email mismatch, password mismatch, >72-byte password (no enumeration oracle), empty identity, invalid hash.
 	if err := VerifyCredentialBcrypt("Admin@Example.com", encodedPadded, "  admin@example.com ", "correct-horse-battery"); err != nil {
 		t.Fatalf("VerifyCredentialBcrypt valid error = %v", err)
 	}
 	if err := VerifyCredentialBcrypt("admin@example.com", encodedPadded, "other@example.com", "correct-horse-battery"); !errors.Is(err, ErrPasswordMismatch) {
 		t.Fatalf("VerifyCredentialBcrypt email mismatch error = %v, want ErrPasswordMismatch", err)
+	}
+	if err := VerifyCredentialBcrypt("admin@example.com", encodedPadded, "admin@example.com", over72); !errors.Is(err, ErrPasswordMismatch) {
+		t.Fatalf("VerifyCredentialBcrypt matching email + >72 byte pw error = %v, want ErrPasswordMismatch", err)
+	}
+	if err := VerifyCredentialBcrypt("admin@example.com", encodedPadded, "other@example.com", over72); !errors.Is(err, ErrPasswordMismatch) {
+		t.Fatalf("VerifyCredentialBcrypt wrong email + >72 byte pw error = %v, want ErrPasswordMismatch", err)
 	}
 	if err := VerifyCredentialBcrypt("admin@example.com", encodedPadded, "admin@example.com", ""); !errors.Is(err, ErrPasswordMismatch) {
 		t.Fatalf("VerifyCredentialBcrypt empty pw error = %v, want ErrPasswordMismatch", err)
@@ -491,8 +556,11 @@ func TestDecodeEnvHashAndPasswordVerifiers(t *testing.T) {
 	if err := VerifyCredentialBcrypt("admin@example.com", "b64:!!!", "admin@example.com", "pw"); !errors.Is(err, ErrInvalidEncodedHash) {
 		t.Fatalf("VerifyCredentialBcrypt invalid encoded hash error = %v, want ErrInvalidEncodedHash", err)
 	}
-	if err := VerifyCredentialBcrypt("admin@example.com", "not-bcrypt", "admin@example.com", "pw"); !errors.Is(err, ErrInvalidEncodedHash) {
+	if err := VerifyCredentialBcrypt("admin@example.com", "not-bcrypt", "other@example.com", "pw"); !errors.Is(err, ErrInvalidEncodedHash) {
 		t.Fatalf("VerifyCredentialBcrypt malformed bcrypt hash error = %v, want ErrInvalidEncodedHash", err)
+	}
+	if err := VerifyCredentialBcrypt("admin@example.com", corruptBcrypt, "admin@example.com", "pw"); !errors.Is(err, ErrInvalidEncodedHash) {
+		t.Fatalf("VerifyCredentialBcrypt corrupt bcrypt body error = %v, want ErrInvalidEncodedHash", err)
 	}
 
 	// VerifySHA256Hex success, b64-encoded success, mismatch, wrong length, invalid hex.

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -36,12 +37,12 @@ func (h *Handler) Sign(s Session) (string, error) {
 	if h.closed || len(h.secrets) == 0 {
 		return "", ErrHandlerClosed
 	}
-	val, _, err := h.signSessionLocked(s)
+	val, _, err := h.signSessionLocked(s, h.nowFn().UTC())
 	return val, err
 }
 
 // SetCookie signs s and writes the configured SSO session cookie onto w with
-// Cache-Control: no-store and all enforced CookieConfig attributes.
+// Cache-Control: no-store, X-Content-Type-Options: nosniff, and all enforced CookieConfig attributes.
 func (h *Handler) SetCookie(w http.ResponseWriter, s Session) error {
 	if h == nil {
 		return ErrHandlerClosed
@@ -49,37 +50,52 @@ func (h *Handler) SetCookie(w http.ResponseWriter, s Session) error {
 	if w == nil {
 		return ErrNilResponseWriter
 	}
+	now := h.nowFn().UTC()
+	if now.IsZero() || now.UnixMilli() <= 0 {
+		return ErrInvalidSession
+	}
 	h.mu.RLock()
 	if h.closed || len(h.secrets) == 0 {
 		h.mu.RUnlock()
 		return ErrHandlerClosed
 	}
-	value, exp, err := h.signSessionLocked(s)
+	value, exp, err := h.signSessionLocked(s, now)
 	h.mu.RUnlock()
 	if err != nil {
 		return err
 	}
 
-	now := h.nowFn().UTC()
 	remaining := exp.Sub(now)
 	if remaining <= 0 {
 		return ErrInvalidSession
 	}
-	maxAge := max(1, int(remaining/time.Second))
+	maxAge := clampMaxAgeSeconds(remaining)
 
-	w.Header().Set("Cache-Control", "no-store")
+	setAuthResponseSecurityHeaders(w)
 	http.SetCookie(w, h.buildHTTPCookie(value, exp, maxAge))
 	return nil
 }
 
+func clampMaxAgeSeconds(remaining time.Duration) int {
+	secs := int64(remaining / time.Second)
+	if secs < 1 {
+		return 1
+	}
+	if secs > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(secs)
+}
+
 // ClearCookie expires the configured SSO session cookie on w using the exact
 // Name, Path, Domain, Secure, HttpOnly, and SameSite attributes so browsers
-// reliably delete __Host- cookies, and sets Cache-Control: no-store.
+// reliably delete __Host- cookies, and sets Cache-Control: no-store and
+// X-Content-Type-Options: nosniff.
 func (h *Handler) ClearCookie(w http.ResponseWriter) {
 	if h == nil || w == nil {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	setAuthResponseSecurityHeaders(w)
 	http.SetCookie(w, h.buildHTTPCookie("", time.Unix(0, 0).UTC(), -1))
 }
 
@@ -99,7 +115,7 @@ func (h *Handler) buildHTTPCookie(value string, exp time.Time, maxAge int) *http
 }
 
 // Verify authenticates a cookie value against the primary and rotated secrets,
-// rejects CR/LF or control characters in claims, and validates iat/exp bounds.
+// rejects CR/LF, control, BiDi, or invalid UTF-8 characters in claims, and validates iat/exp bounds.
 func (h *Handler) Verify(cookieValue string) (Session, error) {
 	if h == nil {
 		return Session{}, ErrHandlerClosed
@@ -112,26 +128,23 @@ func (h *Handler) Verify(cookieValue string) (Session, error) {
 
 	var wire wireSession
 	if err := json.Unmarshal(raw, &wire); err != nil {
-		return Session{}, fmt.Errorf("%w: %w", ErrInvalidCookie, err)
+		return Session{}, ErrInvalidCookie
 	}
 	return h.validateWireSession(wire)
 }
 
-func (h *Handler) signSessionLocked(s Session) (string, time.Time, error) {
-	if hasControlChar(s.Subject) || hasControlChar(s.Email) || hasControlChar(s.Role) || hasControlChar(s.JTI) {
+func (h *Handler) signSessionLocked(s Session, now time.Time) (string, time.Time, error) {
+	if hasUnsafeString(s.Subject) || hasUnsafeString(s.Email) || hasUnsafeString(s.Role) || hasUnsafeString(s.JTI) {
 		return "", time.Time{}, ErrInvalidSession
 	}
 	sub := strings.TrimSpace(s.Subject)
-	email := strings.TrimSpace(s.Email)
-	role := strings.TrimSpace(s.Role)
-	jti := strings.TrimSpace(s.JTI)
 	if sub == "" {
 		return "", time.Time{}, ErrInvalidSession
 	}
 
 	iat := s.IssuedAt.UTC()
 	if s.IssuedAt.IsZero() {
-		iat = h.nowFn().UTC()
+		iat = now
 	}
 	exp := s.ExpiresAt.UTC()
 	if s.ExpiresAt.IsZero() {
@@ -139,10 +152,11 @@ func (h *Handler) signSessionLocked(s Session) (string, time.Time, error) {
 	}
 	iatMs := iat.UnixMilli()
 	expMs := exp.UnixMilli()
-	if iatMs <= 0 || expMs <= iatMs {
+	if iat.IsZero() || iatMs <= 0 || expMs <= iatMs {
 		return "", time.Time{}, ErrInvalidSession
 	}
 
+	jti := strings.TrimSpace(s.JTI)
 	if jti == "" {
 		var err error
 		jti, err = newSessionJTI(h.randReader)
@@ -154,8 +168,8 @@ func (h *Handler) signSessionLocked(s Session) (string, time.Time, error) {
 	raw, err := h.marshalFn(wireSession{
 		JTI:     jti,
 		Subject: sub,
-		Email:   email,
-		Role:    role,
+		Email:   strings.TrimSpace(s.Email),
+		Role:    strings.TrimSpace(s.Role),
 		Iat:     iatMs,
 		Exp:     expMs,
 	})
@@ -191,14 +205,14 @@ func (h *Handler) authenticateCookieValue(cookieValue string) ([]byte, error) {
 	}
 	providedTag, err := base64.RawURLEncoding.Strict().DecodeString(tagB64)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidCookie, err)
+		return nil, ErrInvalidCookie
 	}
 	if !h.matchesAnyKeyLocked(body, providedTag) {
 		return nil, ErrInvalidCookie
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(body)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidCookie, err)
+		return nil, ErrInvalidCookie
 	}
 	return raw, nil
 }
@@ -215,13 +229,18 @@ func (h *Handler) matchesAnyKeyLocked(body string, providedTag []byte) bool {
 }
 
 func (h *Handler) validateWireSession(wire wireSession) (Session, error) {
-	if strings.TrimSpace(wire.JTI) == "" || strings.TrimSpace(wire.Subject) == "" || wire.Iat <= 0 || wire.Exp <= wire.Iat {
+	if wire.JTI == "" || strings.TrimSpace(wire.JTI) != wire.JTI ||
+		wire.Subject == "" || strings.TrimSpace(wire.Subject) != wire.Subject ||
+		wire.Iat <= 0 || wire.Exp <= wire.Iat {
 		return Session{}, ErrInvalidCookie
 	}
-	if hasControlChar(wire.JTI) || hasControlChar(wire.Subject) || hasControlChar(wire.Email) || hasControlChar(wire.Role) {
+	if hasUnsafeString(wire.JTI) || hasUnsafeString(wire.Subject) || hasUnsafeString(wire.Email) || hasUnsafeString(wire.Role) {
 		return Session{}, ErrInvalidCookie
 	}
 	now := h.nowFn().UTC()
+	if now.IsZero() || now.UnixMilli() <= 0 {
+		return Session{}, ErrInvalidCookie
+	}
 	iat := time.UnixMilli(wire.Iat).UTC()
 	exp := time.UnixMilli(wire.Exp).UTC()
 	if iat.After(now.Add(h.clockSkew)) {
@@ -289,6 +308,9 @@ func validateNonHostCookie(cfg CookieConfig) (CookieConfig, error) {
 	if cfg.Path == "" {
 		cfg.Path = DefaultCookiePath
 	}
+	if !strings.HasPrefix(cfg.Path, "/") {
+		return CookieConfig{}, fmt.Errorf("%w: cookie Path must start with /", ErrInvalidCookieConfig)
+	}
 	if cfg.SameSite == 0 || cfg.SameSite == http.SameSiteDefaultMode {
 		cfg.SameSite = http.SameSiteLaxMode
 	}
@@ -338,7 +360,7 @@ func newSessionJTI(r io.Reader) (string, error) {
 }
 
 func cloneSecretSet(primary []byte, previous [][]byte) ([][]byte, error) {
-	if len(primary) < MinSecretLength || len(bytes.TrimSpace(primary)) == 0 {
+	if isWeakSecret(primary) {
 		return nil, ErrWeakSecret
 	}
 	out := make([][]byte, 0, 1+len(previous))
@@ -346,7 +368,7 @@ func cloneSecretSet(primary []byte, previous [][]byte) ([][]byte, error) {
 	copy(first, primary)
 	out = append(out, first)
 	for _, k := range previous {
-		if len(k) < MinSecretLength || len(bytes.TrimSpace(k)) == 0 {
+		if isWeakSecret(k) {
 			zeroizeSecretSet(out)
 			return nil, ErrWeakSecret
 		}
@@ -355,6 +377,17 @@ func cloneSecretSet(primary []byte, previous [][]byte) ([][]byte, error) {
 		out = append(out, dup)
 	}
 	return out, nil
+}
+
+func isWeakSecret(b []byte) bool {
+	if len(b) < MinSecretLength || len(bytes.TrimSpace(b)) == 0 {
+		return true
+	}
+	var acc byte
+	for _, v := range b {
+		acc |= v
+	}
+	return acc == 0
 }
 
 func zeroizeSecretSet(keys [][]byte) {

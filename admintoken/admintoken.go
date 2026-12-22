@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -29,27 +30,29 @@ const (
 	MinSecretLength = 32
 	// DefaultDomain is the default HMAC domain-separation tag bound into every signature.
 	DefaultDomain = "admintoken.v1"
-	// MaxTokenLength caps accepted bearer token inputs to defend against memory/CPU exhaustion.
+	// MaxTokenLength caps accepted and emitted bearer tokens to defend against memory/CPU exhaustion.
 	MaxTokenLength = 8192
+	// MaxAllowedClockSkew caps WithMaxClockSkew so misconfiguration cannot effectively disable expiry.
+	MaxAllowedClockSkew = time.Hour
 
 	jtiEntropyBytes = 16
 )
 
 var (
-	// ErrWeakSecret is returned when a primary or rotated signing secret is blank or shorter than MinSecretLength.
-	ErrWeakSecret = errors.New("admintoken: secret must be at least 32 non-whitespace bytes")
+	// ErrWeakSecret is returned when a primary or rotated signing secret is blank, all-zero, or shorter than MinSecretLength.
+	ErrWeakSecret = errors.New("admintoken: secret must be at least 32 non-blank, non-zero bytes")
 	// ErrInvalidOption is returned when NewCodec receives an invalid configuration option.
 	ErrInvalidOption = errors.New("admintoken: invalid codec option")
 	// ErrCodecClosed is returned when Sign or Verify is called on a nil or closed Codec.
 	ErrCodecClosed = errors.New("admintoken: codec is closed")
-	// ErrInvalidClaims is returned when Sign receives incomplete or malformed Claims.
+	// ErrInvalidClaims is returned when Sign receives incomplete, oversized, or malformed Claims.
 	ErrInvalidClaims = errors.New("admintoken: invalid token claims")
 	// ErrInvalidToken is returned when a bearer token is malformed, oversized, or fails HMAC verification.
 	ErrInvalidToken = errors.New("admintoken: invalid or tampered token")
 	// ErrExpiredToken is returned when a verified token has passed its expiration timestamp.
 	ErrExpiredToken = errors.New("admintoken: token expired")
-	// ErrTokenNotYetValid is returned when a verified token's IssuedAt exceeds the allowed future clock skew.
-	ErrTokenNotYetValid = errors.New("admintoken: token issued in the future")
+	// ErrTokenNotYetValid is returned when a verified token's IssuedAt or NotBefore exceeds the allowed future clock skew.
+	ErrTokenNotYetValid = errors.New("admintoken: token not yet valid")
 	// ErrIssuerMismatch is returned when token Issuer does not match the codec's configured issuer.
 	ErrIssuerMismatch = errors.New("admintoken: token issuer mismatch")
 	// ErrAudienceMismatch is returned when token Audience does not match the codec's configured audience.
@@ -68,6 +71,7 @@ type Claims struct {
 	Issuer    string
 	Audience  string
 	IssuedAt  time.Time
+	NotBefore time.Time
 	ExpiresAt time.Time
 }
 
@@ -81,6 +85,7 @@ type wireClaims struct {
 	Issuer   string   `json:"iss,omitempty"`
 	Audience string   `json:"aud,omitempty"`
 	Iat      int64    `json:"iat"`
+	Nbf      int64    `json:"nbf,omitempty"`
 	Exp      int64    `json:"exp"`
 }
 
@@ -117,7 +122,8 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// WithMaxClockSkew configures a non-negative clock skew allowance for exp and iat validation.
+// WithMaxClockSkew configures a non-negative clock skew allowance (up to MaxAllowedClockSkew)
+// for exp, iat, and nbf validation.
 func WithMaxClockSkew(skew time.Duration) Option {
 	return func(c *codecConfig) {
 		c.clockSkew = skew
@@ -222,17 +228,17 @@ func NewCodec(secret []byte, opts ...Option) (*Codec, error) {
 }
 
 func validateCodecConfig(cfg *codecConfig) error {
-	if cfg.clockSkew < 0 {
-		return fmt.Errorf("%w: max clock skew must be non-negative", ErrInvalidOption)
+	if cfg.clockSkew < 0 || cfg.clockSkew > MaxAllowedClockSkew {
+		return fmt.Errorf("%w: max clock skew must be between 0 and %s", ErrInvalidOption, MaxAllowedClockSkew)
 	}
 	if cfg.defaultTTLSet && cfg.defaultTTL <= 0 {
 		return fmt.Errorf("%w: default TTL must be positive", ErrInvalidOption)
 	}
-	if hasControlChar(cfg.domain) || strings.TrimSpace(cfg.domain) == "" {
-		return fmt.Errorf("%w: domain must be non-empty without control characters", ErrInvalidOption)
+	if hasUnsafeString(cfg.domain) || strings.TrimSpace(cfg.domain) == "" {
+		return fmt.Errorf("%w: domain must be non-empty without control or BiDi characters", ErrInvalidOption)
 	}
-	if hasControlChar(cfg.prefix) || hasControlChar(cfg.issuer) || hasControlChar(cfg.audience) {
-		return fmt.Errorf("%w: prefix, issuer, and audience must not contain control characters", ErrInvalidOption)
+	if anyUnsafeString(cfg.prefix, cfg.issuer, cfg.audience) {
+		return fmt.Errorf("%w: prefix, issuer, and audience must not contain control or BiDi characters", ErrInvalidOption)
 	}
 	cfg.domain = strings.TrimSpace(cfg.domain)
 	cfg.issuer = strings.TrimSpace(cfg.issuer)
@@ -259,12 +265,20 @@ func cloneSecrets(primary []byte, previous [][]byte) ([][]byte, error) {
 }
 
 func cloneKey(raw []byte) ([]byte, error) {
-	if len(raw) < MinSecretLength || len(bytes.TrimSpace(raw)) == 0 {
+	if len(raw) < MinSecretLength || len(bytes.TrimSpace(raw)) == 0 || isAllZeroBytes(raw) {
 		return nil, ErrWeakSecret
 	}
 	cp := make([]byte, len(raw))
 	copy(cp, raw)
 	return cp, nil
+}
+
+func isAllZeroBytes(b []byte) bool {
+	var acc byte
+	for _, v := range b {
+		acc |= v
+	}
+	return acc == 0
 }
 
 func zeroizeKeys(keys [][]byte) {
@@ -274,9 +288,9 @@ func zeroizeKeys(keys [][]byte) {
 	}
 }
 
-// HasPrefix reports whether token begins with the codec's configured wire prefix.
+// HasPrefix reports whether token begins with the codec's non-empty configured wire prefix.
 func (c *Codec) HasPrefix(token string) bool {
-	if c == nil || token == "" {
+	if c == nil || token == "" || c.prefix == "" {
 		return false
 	}
 	return strings.HasPrefix(token, c.prefix)
@@ -319,21 +333,18 @@ func (c *Codec) Sign(claims Claims) (string, error) {
 
 	payloadB64 := base64.RawURLEncoding.EncodeToString(raw)
 	sig := computeDomainMAC(c.secrets[0], c.domain, c.prefix, payloadB64)
-	return c.prefix + payloadB64 + "." + base64.RawURLEncoding.EncodeToString(sig[:]), nil
+	encoded := c.prefix + payloadB64 + "." + base64.RawURLEncoding.EncodeToString(sig[:])
+	if len(encoded) > MaxTokenLength {
+		return "", ErrInvalidClaims
+	}
+	return encoded, nil
 }
 
 func (c *Codec) prepareWireClaims(in Claims) (wireClaims, error) {
-	if anyControlChar(in.Subject, in.Email, in.JTI, in.ActorID, in.Mode, in.Issuer, in.Audience) {
+	if anyUnsafeString(in.Subject, in.Email, in.JTI, in.ActorID, in.Mode, in.Issuer, in.Audience) {
 		return wireClaims{}, ErrInvalidClaims
 	}
 	sub := strings.TrimSpace(in.Subject)
-	email := strings.TrimSpace(in.Email)
-	jti := strings.TrimSpace(in.JTI)
-	actorID := strings.TrimSpace(in.ActorID)
-	mode := strings.TrimSpace(in.Mode)
-	iss := strings.TrimSpace(in.Issuer)
-	aud := strings.TrimSpace(in.Audience)
-
 	if sub == "" {
 		return wireClaims{}, ErrInvalidClaims
 	}
@@ -341,17 +352,20 @@ func (c *Codec) prepareWireClaims(in Claims) (wireClaims, error) {
 	if err != nil {
 		return wireClaims{}, err
 	}
-	if iss, err = resolveBoundClaim(c.issuer, iss, ErrIssuerMismatch); err != nil {
-		return wireClaims{}, err
-	}
-	if aud, err = resolveBoundClaim(c.audience, aud, ErrAudienceMismatch); err != nil {
-		return wireClaims{}, err
-	}
-
-	iatMs, expMs, err := c.resolveTimestamps(in.IssuedAt, in.ExpiresAt)
+	iss, err := resolveBoundClaim(c.issuer, strings.TrimSpace(in.Issuer), ErrIssuerMismatch)
 	if err != nil {
 		return wireClaims{}, err
 	}
+	aud, err := resolveBoundClaim(c.audience, strings.TrimSpace(in.Audience), ErrAudienceMismatch)
+	if err != nil {
+		return wireClaims{}, err
+	}
+
+	iatMs, nbfMs, expMs, err := c.resolveTimestamps(in.IssuedAt, in.NotBefore, in.ExpiresAt)
+	if err != nil {
+		return wireClaims{}, err
+	}
+	jti := strings.TrimSpace(in.JTI)
 	if jti == "" {
 		jti, err = generateJTI(c.randReader)
 		if err != nil {
@@ -361,21 +375,25 @@ func (c *Codec) prepareWireClaims(in Claims) (wireClaims, error) {
 	return wireClaims{
 		JTI:      jti,
 		Subject:  sub,
-		Email:    email,
+		Email:    strings.TrimSpace(in.Email),
 		Roles:    roles,
-		ActorID:  actorID,
-		Mode:     mode,
+		ActorID:  strings.TrimSpace(in.ActorID),
+		Mode:     strings.TrimSpace(in.Mode),
 		Issuer:   iss,
 		Audience: aud,
 		Iat:      iatMs,
+		Nbf:      nbfMs,
 		Exp:      expMs,
 	}, nil
 }
 
-func (c *Codec) resolveTimestamps(issuedAt, expiresAt time.Time) (iatMs, expMs int64, err error) {
+func (c *Codec) resolveTimestamps(issuedAt, notBefore, expiresAt time.Time) (iatMs, nbfMs, expMs int64, err error) {
 	iat := issuedAt.UTC()
 	if issuedAt.IsZero() {
 		iat = c.nowFn().UTC()
+	}
+	if iat.IsZero() {
+		return 0, 0, 0, ErrInvalidClaims
 	}
 	var exp time.Time
 	switch {
@@ -384,19 +402,25 @@ func (c *Codec) resolveTimestamps(issuedAt, expiresAt time.Time) (iatMs, expMs i
 	case c.defaultTTL > 0:
 		exp = iat.Add(c.defaultTTL)
 	default:
-		return 0, 0, ErrInvalidClaims
+		return 0, 0, 0, ErrInvalidClaims
 	}
 	iatMs = iat.UnixMilli()
 	expMs = exp.UnixMilli()
 	if iatMs <= 0 || expMs <= iatMs {
-		return 0, 0, ErrInvalidClaims
+		return 0, 0, 0, ErrInvalidClaims
 	}
-	return iatMs, expMs, nil
+	if !notBefore.IsZero() {
+		nbfMs = notBefore.UTC().UnixMilli()
+		if nbfMs <= 0 || nbfMs >= expMs {
+			return 0, 0, 0, ErrInvalidClaims
+		}
+	}
+	return iatMs, nbfMs, expMs, nil
 }
 
 // Verify authenticates token using constant-time HMAC-SHA256 verification across
-// the primary and any previous secrets, validates structural claims, issuer/audience
-// bindings, and enforces strict expiry and future-iat checks.
+// the primary and any previous secrets before JSON parsing, validates structural
+// claims, issuer/audience bindings, and enforces strict expiry and nbf/iat skew bounds.
 func (c *Codec) Verify(token string) (Claims, error) {
 	if c == nil {
 		return Claims{}, ErrCodecClosed
@@ -409,7 +433,7 @@ func (c *Codec) Verify(token string) (Claims, error) {
 
 	var wire wireClaims
 	if err := json.Unmarshal(raw, &wire); err != nil {
-		return Claims{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return Claims{}, ErrInvalidToken
 	}
 	return c.validateVerifiedClaims(wire)
 }
@@ -432,14 +456,14 @@ func (c *Codec) verifyAndDecodePayload(token string) ([]byte, error) {
 	}
 	providedMAC, err := base64.RawURLEncoding.Strict().DecodeString(sigB64)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return nil, ErrInvalidToken
 	}
 	if !c.matchesAnySecretLocked(payloadB64, providedMAC) {
 		return nil, ErrInvalidToken
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(payloadB64)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return nil, ErrInvalidToken
 	}
 	return raw, nil
 }
@@ -456,10 +480,7 @@ func (c *Codec) matchesAnySecretLocked(payloadB64 string, providedMAC []byte) bo
 }
 
 func (c *Codec) validateVerifiedClaims(wire wireClaims) (Claims, error) {
-	if strings.TrimSpace(wire.JTI) == "" || strings.TrimSpace(wire.Subject) == "" || wire.Iat <= 0 || wire.Exp <= wire.Iat {
-		return Claims{}, ErrInvalidToken
-	}
-	if anyControlChar(wire.JTI, wire.Subject, wire.Email, wire.ActorID, wire.Mode, wire.Issuer, wire.Audience) {
+	if !validWireIdentity(wire) || !validWireTimestamps(wire) {
 		return Claims{}, ErrInvalidToken
 	}
 	roles, err := sanitizeRoles(wire.Roles)
@@ -472,17 +493,10 @@ func (c *Codec) validateVerifiedClaims(wire wireClaims) (Claims, error) {
 	if c.audience != "" && subtle.ConstantTimeCompare([]byte(c.audience), []byte(wire.Audience)) != 1 {
 		return Claims{}, ErrAudienceMismatch
 	}
-
-	now := c.nowFn().UTC()
-	iat := time.UnixMilli(wire.Iat).UTC()
-	exp := time.UnixMilli(wire.Exp).UTC()
-	if iat.After(now.Add(c.clockSkew)) {
-		return Claims{}, ErrTokenNotYetValid
+	iat, nbf, exp, err := c.validateTimeWindow(wire)
+	if err != nil {
+		return Claims{}, err
 	}
-	if !exp.After(now.Add(-c.clockSkew)) {
-		return Claims{}, ErrExpiredToken
-	}
-
 	return Claims{
 		JTI:       wire.JTI,
 		Subject:   wire.Subject,
@@ -493,8 +507,52 @@ func (c *Codec) validateVerifiedClaims(wire wireClaims) (Claims, error) {
 		Issuer:    wire.Issuer,
 		Audience:  wire.Audience,
 		IssuedAt:  iat,
+		NotBefore: nbf,
 		ExpiresAt: exp,
 	}, nil
+}
+
+func validWireIdentity(wire wireClaims) bool {
+	if wire.JTI == "" || strings.TrimSpace(wire.JTI) != wire.JTI {
+		return false
+	}
+	if wire.Subject == "" || strings.TrimSpace(wire.Subject) != wire.Subject {
+		return false
+	}
+	return !anyUnsafeString(wire.JTI, wire.Subject, wire.Email, wire.ActorID, wire.Mode, wire.Issuer, wire.Audience)
+}
+
+func validWireTimestamps(wire wireClaims) bool {
+	if wire.Iat <= 0 || wire.Exp <= wire.Iat {
+		return false
+	}
+	if wire.Nbf < 0 || (wire.Nbf > 0 && wire.Nbf >= wire.Exp) {
+		return false
+	}
+	return true
+}
+
+func (c *Codec) validateTimeWindow(wire wireClaims) (iat, nbf, exp time.Time, err error) {
+	now := c.nowFn().UTC()
+	if now.IsZero() || now.UnixMilli() <= 0 {
+		return time.Time{}, time.Time{}, time.Time{}, ErrInvalidToken
+	}
+	iat = time.UnixMilli(wire.Iat).UTC()
+	exp = time.UnixMilli(wire.Exp).UTC()
+	futureLimit := now.Add(c.clockSkew)
+	if iat.After(futureLimit) {
+		return time.Time{}, time.Time{}, time.Time{}, ErrTokenNotYetValid
+	}
+	if wire.Nbf > 0 {
+		nbf = time.UnixMilli(wire.Nbf).UTC()
+		if nbf.After(futureLimit) {
+			return time.Time{}, time.Time{}, time.Time{}, ErrTokenNotYetValid
+		}
+	}
+	if !exp.After(now.Add(-c.clockSkew)) {
+		return time.Time{}, time.Time{}, time.Time{}, ErrExpiredToken
+	}
+	return iat, nbf, exp, nil
 }
 
 func computeDomainMAC(secret []byte, domain, prefix, payloadB64 string) [sha256.Size]byte {
@@ -528,7 +586,7 @@ func sanitizeRoles(in []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(in))
 	for _, r := range in {
-		if hasControlChar(r) {
+		if hasUnsafeString(r) {
 			return nil, ErrInvalidClaims
 		}
 		trimmed := strings.TrimSpace(r)
@@ -553,13 +611,35 @@ func resolveBoundClaim(required, provided string, mismatchErr error) (string, er
 	return provided, nil
 }
 
-func anyControlChar(values ...string) bool {
+func anyUnsafeString(values ...string) bool {
 	for _, v := range values {
-		if hasControlChar(v) {
+		if hasUnsafeString(v) {
 			return true
 		}
 	}
 	return false
+}
+
+func hasUnsafeString(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if isUnsafeRune(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnsafeRune(r rune) bool {
+	if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+		return true
+	}
+	if (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+		return true
+	}
+	return r == 0x061c || r == 0x200e || r == 0x200f || r == 0x2028 || r == 0x2029
 }
 
 func hasControlChar(s string) bool {

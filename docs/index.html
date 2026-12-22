@@ -1754,8 +1754,8 @@ func main() {
         name: "admintoken",
         category: "security",
         coverage: "100.0%",
-        desc: "Stateless HMAC-SHA256 admin/impersonation bearer token codec with key rotation, issuer/audience binding, b64: env-safe password hash decoding, and constant-time credential verification.",
-        exports: ["Codec", "NewCodec", "Claims", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"]
+        desc: "Stateless HMAC-SHA256 admin/impersonation bearer token codec with key rotation, nbf/exp/iat bounds, issuer/audience binding, b64: env-safe password hash decoding, and cost-matched constant-time credential verification.",
+        exports: ["Codec", "NewCodec", "Claims", "MaxAllowedClockSkew", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"]
       },
       {
         name: "apperror",
@@ -1894,8 +1894,8 @@ func main() {
         name: "forwardauth",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency __Host- HMAC-SHA256 SSO cookie issuer/verifier and reverse-proxy forward_auth handler with fail-closed RevocationChecker, spoofed X-WEBAUTH-* stripping, CR/LF rejection, and safe login redirects.",
-        exports: ["Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "HeaderConfig", "DefaultHeaderConfig", "Session", "RevocationChecker", "SetCookie", "ClearCookie", "ServeHTTP"]
+        desc: "Zero-dependency __Host- HMAC-SHA256 SSO cookie issuer/verifier and reverse-proxy forward_auth handler with fail-closed RevocationChecker, TrustedProxies & AllowedHosts, nosniff/no-store, spoofed X-WEBAUTH-* stripping, CR/LF/BiDi rejection, and open-redirect hardened login redirects.",
+        exports: ["Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "HeaderConfig", "DefaultHeaderConfig", "Session", "RevocationChecker", "SanitizeReturnURI", "MaxAllowedClockSkew", "SetCookie", "ClearCookie", "ServeHTTP"]
       },
       {
         name: "fsm",

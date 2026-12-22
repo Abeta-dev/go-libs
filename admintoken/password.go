@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -21,6 +20,8 @@ const (
 	EnvHashBase64Prefix = "b64:"
 	// MaxEnvHashLength bounds accepted encoded password hash inputs.
 	MaxEnvHashLength = 4096
+
+	maxBcryptPasswordBytes = 72
 )
 
 var (
@@ -32,11 +33,7 @@ var (
 	// ErrNilVerifier is returned when VerifyPassword is called with a nil verifier callback.
 	ErrNilVerifier = errors.New("admintoken: password verifier must not be nil")
 
-	timingPadInput  = []byte("admintoken-constant-time-pad")
-	dummyBcryptHash = sync.OnceValue(func() []byte {
-		h, _ := bcrypt.GenerateFromPassword(timingPadInput, bcrypt.DefaultCost)
-		return h
-	})
+	timingPadInput = []byte("admintoken-constant-time-pad")
 )
 
 // EncodeEnvHash encodes raw hash bytes into an environment-safe "b64:<base64>" string
@@ -76,7 +73,7 @@ func decodeBase64EnvHash(payload string) ([]byte, error) {
 	}
 	decoded, err := enc.DecodeString(clean)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidEncodedHash, err)
+		return nil, ErrInvalidEncodedHash
 	}
 	if len(decoded) == 0 || len(decoded) > MaxEnvHashLength || hasControlByte(decoded) {
 		clear(decoded)
@@ -108,12 +105,20 @@ func VerifyPassword(encodedHash, plaintext string, verifier func(hash, password 
 }
 
 // VerifyBcrypt decodes encodedHash (raw bcrypt or "b64:" encoded) and verifies
-// plaintext against it using constant-time bcrypt comparison.
+// plaintext against it using constant-time bcrypt comparison. Candidate passwords
+// exceeding bcrypt's 72-byte limit are rejected as ErrPasswordMismatch (never
+// misclassified as ErrInvalidEncodedHash).
 func VerifyBcrypt(encodedHash, plaintext string) error {
 	return VerifyPassword(encodedHash, plaintext, verifyBcryptBytes)
 }
 
 func verifyBcryptBytes(hash, pw []byte) error {
+	if _, err := bcrypt.Cost(hash); err != nil {
+		return ErrInvalidEncodedHash
+	}
+	if len(pw) > maxBcryptPasswordBytes {
+		return ErrPasswordMismatch
+	}
 	err := bcrypt.CompareHashAndPassword(hash, pw)
 	if err == nil {
 		return nil
@@ -121,39 +126,44 @@ func verifyBcryptBytes(hash, pw []byte) error {
 	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 		return fmt.Errorf("%w: %w", ErrPasswordMismatch, err)
 	}
-	return fmt.Errorf("%w: %w", ErrInvalidEncodedHash, err)
+	return ErrInvalidEncodedHash
 }
 
 // VerifyCredentialBcrypt verifies a case-insensitive identity (such as an admin email)
-// and password in constant time. When candidateIdentity does not match expectedIdentity
-// or plaintext is empty, a dummy bcrypt check still executes to mitigate account
-// enumeration timing side channels.
+// and password in constant time. The stored bcrypt hash is validated upfront and always
+// evaluated at its exact configured cost on both matching and non-matching identities
+// (as well as empty or >72-byte passwords) to eliminate cost-mismatch timing and
+// status-code enumeration oracles.
 func VerifyCredentialBcrypt(expectedIdentity, encodedHash, candidateIdentity, plaintext string) error {
-	want := strings.ToLower(strings.TrimSpace(expectedIdentity))
-	got := strings.ToLower(strings.TrimSpace(candidateIdentity))
 	hash, err := DecodeEnvHash(encodedHash)
 	if err != nil {
 		return err
 	}
 	defer clear(hash)
-	if want == "" {
-		return ErrPasswordMismatch
+
+	if _, err := bcrypt.Cost(hash); err != nil {
+		return ErrInvalidEncodedHash
 	}
 
-	idMatch := subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
-	targetHash := hash
-	if !idMatch || plaintext == "" {
-		targetHash = dummyBcryptHash()
-	}
+	want := strings.ToLower(strings.TrimSpace(expectedIdentity))
+	got := strings.ToLower(strings.TrimSpace(candidateIdentity))
+	idMatch := want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
+
 	pw := []byte(plaintext)
 	defer clear(pw)
 
-	pwErr := verifyBcryptBytes(targetHash, pw)
-	if idMatch && plaintext != "" && pwErr == nil {
-		return nil
+	pwValidLen := len(pw) > 0 && len(pw) <= maxBcryptPasswordBytes
+	candidate := pw
+	if !idMatch || !pwValidLen {
+		candidate = timingPadInput
 	}
-	if idMatch && plaintext != "" && errors.Is(pwErr, ErrInvalidEncodedHash) {
-		return pwErr
+
+	cmpErr := bcrypt.CompareHashAndPassword(hash, candidate)
+	if cmpErr != nil && !errors.Is(cmpErr, bcrypt.ErrMismatchedHashAndPassword) {
+		return ErrInvalidEncodedHash
+	}
+	if idMatch && pwValidLen && cmpErr == nil {
+		return nil
 	}
 	return ErrPasswordMismatch
 }
@@ -171,7 +181,7 @@ func verifySHA256HexBytes(hash, pw []byte) error {
 	}
 	var expected [sha256.Size]byte
 	if _, err := hex.Decode(expected[:], hash); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidEncodedHash, err)
+		return ErrInvalidEncodedHash
 	}
 	actual := sha256.Sum256(pw)
 	if subtle.ConstantTimeCompare(expected[:], actual[:]) != 1 {

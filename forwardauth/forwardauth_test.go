@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +57,17 @@ func TestNewHandlerConfigValidation(t *testing.T) {
 	}{
 		{name: "short secret", cfg: Config{Secret: []byte("short")}, wantErr: ErrWeakSecret},
 		{name: "whitespace secret", cfg: Config{Secret: bytes.Repeat([]byte{' '}, 32)}, wantErr: ErrWeakSecret},
+		{name: "all-zero secret", cfg: Config{Secret: make([]byte, 32)}, wantErr: ErrWeakSecret},
 		{name: "weak previous secret", cfg: Config{Secret: testKey('a'), PreviousSecrets: [][]byte{[]byte("tiny")}}, wantErr: ErrWeakSecret},
+		{name: "all-zero previous secret", cfg: Config{Secret: testKey('a'), PreviousSecrets: [][]byte{make([]byte, 32)}}, wantErr: ErrWeakSecret},
+		{
+			name: "non-host cookie relative path rejected",
+			cfg: Config{
+				Secret: testKey('a'),
+				Cookie: CookieConfig{Name: "dev_sso", Path: "relative", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode},
+			},
+			wantErr: ErrInvalidCookieConfig,
+		},
 		{
 			name: "__Host- without Secure",
 			cfg: Config{
@@ -197,6 +208,61 @@ func TestNewHandlerConfigValidation(t *testing.T) {
 			wantErr: ErrInvalidRedirectURL,
 		},
 		{
+			name:    "hostless port-only https redirect",
+			cfg:     Config{Secret: testKey('a'), LoginRedirectURL: "https://:443/login"},
+			wantErr: ErrInvalidRedirectURL,
+		},
+		{
+			name:    "bidi override redirect",
+			cfg:     Config{Secret: testKey('a'), LoginRedirectURL: "/login\u202eevil"},
+			wantErr: ErrInvalidRedirectURL,
+		},
+		{
+			name:    "percent-encoded crlf redirect",
+			cfg:     Config{Secret: testKey('a'), LoginRedirectURL: "/login%0d%0aSet-Cookie:x=1"},
+			wantErr: ErrInvalidRedirectURL,
+		},
+		{
+			name:    "percent-encoded backslash redirect",
+			cfg:     Config{Secret: testKey('a'), LoginRedirectURL: "/%5cevil.example"},
+			wantErr: ErrInvalidRedirectURL,
+		},
+		{
+			name:    "return url param without login redirect",
+			cfg:     Config{Secret: testKey('a'), ReturnURLParam: "rd"},
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name:    "invalid return url param",
+			cfg:     Config{Secret: testKey('a'), LoginRedirectURL: "/login", ReturnURLParam: "bad param"},
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name:    "invalid trusted proxy prefix",
+			cfg:     Config{Secret: testKey('a'), TrustedProxies: []netip.Prefix{{}}},
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name:    "invalid allowed host",
+			cfg:     Config{Secret: testKey('a'), AllowedHosts: []string{"bad host/path"}},
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name:    "excessive clock skew",
+			cfg:     Config{Secret: testKey('a'), MaxClockSkew: MaxAllowedClockSkew + time.Second},
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name:    "invalid utf8 domain",
+			cfg:     Config{Secret: testKey('a'), Domain: "bad\xffdomain"},
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name:    "bidi mark default role",
+			cfg:     Config{Secret: testKey('a'), DefaultRole: "Admin\u200f"},
+			wantErr: ErrInvalidConfig,
+		},
+		{
 			name:    "blank internal auth secret",
 			cfg:     Config{Secret: testKey('a'), InternalAuthSecret: "   "},
 			wantErr: ErrInvalidConfig,
@@ -289,8 +355,8 @@ func TestHandlerSetClearCookieAndForwardAuthFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetCookie() error = %v", err)
 	}
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("SetCookie security headers missing: %+v", rec.Header())
 	}
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 {
@@ -314,6 +380,11 @@ func TestHandlerSetClearCookieAndForwardAuthFlow(t *testing.T) {
 	if authRec.Code != http.StatusOK {
 		t.Fatalf("ServeHTTP status = %d, want 200", authRec.Code)
 	}
+	if authRec.Header().Get("Cache-Control") != "no-store" ||
+		authRec.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(authRec.Header().Get("Vary"), "Cookie") {
+		t.Fatalf("ServeHTTP security headers missing: %+v", authRec.Header())
+	}
 	if req.Header.Get("X-WEBAUTH-USER") != "" || req.Header.Get("X-WEBAUTH-EMAIL") != "" || req.Header.Get("X-WEBAUTH-ROLE") != "" {
 		t.Fatalf("expected spoofed request headers to be stripped")
 	}
@@ -326,9 +397,12 @@ func TestHandlerSetClearCookieAndForwardAuthFlow(t *testing.T) {
 		t.Fatalf("revocation checker not invoked with expected session: %+v", rev)
 	}
 
-	// ClearCookie expires cookie with exact __Host- attributes.
+	// ClearCookie expires cookie with exact __Host- attributes and security headers.
 	clearRec := httptest.NewRecorder()
 	h.ClearCookie(clearRec)
+	if clearRec.Header().Get("Cache-Control") != "no-store" || clearRec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("ClearCookie security headers missing: %+v", clearRec.Header())
+	}
 	cleared := clearRec.Result().Cookies()
 	if len(cleared) != 1 || cleared[0].MaxAge != -1 || !cleared[0].Secure || !cleared[0].HttpOnly || cleared[0].Path != "/" {
 		t.Fatalf("unexpected ClearCookie output: %+v", cleared)
@@ -665,6 +739,185 @@ func TestHandlerEdgeCasesNilClosedAndConcurrency(t *testing.T) {
 	}
 	if _, err := h.VerifyRequest(httptest.NewRequest(http.MethodGet, "/", nil)); !errors.Is(err, ErrHandlerClosed) {
 		t.Fatalf("closed VerifyRequest error = %v", err)
+	}
+}
+
+func TestHandlerTrustedProxiesAllowedHostsReturnURIAndZeroClock(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 15, 14, 0, 0, 0, time.UTC)
+	sec := testKey('p')
+	h, err := NewHandler(Config{
+		Secret:           sec,
+		TrustedProxies:   []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("10.0.0.0/8")},
+		AllowedHosts:     []string{"Obs.Example.com", "admin.example.com:8443"},
+		LoginRedirectURL: "https://auth.example.com/login?mode=sso",
+		ReturnURLParam:   "rd",
+		Now:              func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewHandler() error = %v", err)
+	}
+	defer h.Close()
+
+	// SanitizeReturnURI edge cases.
+	for _, good := range []string{"/", "/grafana/d/abc?orgId=1#panel", "/obs/logs"} {
+		if got, ok := SanitizeReturnURI(good); !ok || got != good {
+			t.Fatalf("SanitizeReturnURI(%q) = (%q, %v), want valid", good, got, ok)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		strings.Repeat("/a", maxReturnURILength),
+		"//evil.example/steal",
+		`/\evil.example`,
+		"https://evil.example/p",
+		"javascript:alert(1)",
+		"/bad path",
+		"/bad\r\nheader",
+		"/bad\u202epath",
+		"/bad%0d%0a",
+		"/bad%0D%0A",
+		"/bad%00",
+		"/bad%5cevil",
+		"/%2f/evil.example",
+		"/%zz",
+		"relative/path",
+	} {
+		if got, ok := SanitizeReturnURI(bad); ok || got != "" {
+			t.Fatalf("SanitizeReturnURI(%q) = (%q, %v), want rejected", bad, got, ok)
+		}
+	}
+	if _, err := validateRedirectURL("/%zz"); !errors.Is(err, ErrInvalidRedirectURL) {
+		t.Fatalf("validateRedirectURL invalid relative err = %v", err)
+	}
+	if _, ok := normalizeHost(":443"); ok {
+		t.Fatal("normalizeHost(:443) must fail")
+	}
+	if _, ok := normalizeHost("bad@host"); ok {
+		t.Fatal("normalizeHost(bad@host) must fail")
+	}
+	if _, ok := normalizeHost("host:badport"); ok {
+		t.Fatal("normalizeHost(host:badport) must fail")
+	}
+	if _, ok := parseRemoteIP(""); ok {
+		t.Fatal("parseRemoteIP empty must fail")
+	}
+	if _, ok := parseRemoteIP("not-an-ip"); ok {
+		t.Fatal("parseRemoteIP invalid must fail")
+	}
+
+	val, err := h.Sign(Session{Subject: "ops", Role: "Admin"})
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+
+	// Untrusted proxy IP -> 401.
+	reqUntrusted := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqUntrusted.RemoteAddr = "203.0.113.9:4321"
+	reqUntrusted.AddCookie(&http.Cookie{Name: DefaultCookieName, Value: val})
+	if _, err := h.VerifyRequest(reqUntrusted); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("untrusted proxy err = %v, want ErrUnauthorized", err)
+	}
+	if _, err := h.VerifyRequest(nil); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("nil req with trusted proxy err = %v, want ErrUnauthorized", err)
+	}
+	reqBadAddr := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqBadAddr.RemoteAddr = "invalid-addr"
+	if _, err := h.VerifyRequest(reqBadAddr); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("invalid remote addr err = %v, want ErrUnauthorized", err)
+	}
+
+	// Trusted IPv4-mapped IPv6 proxy with poisoned / duplicate / disallowed X-Forwarded-Host -> 401.
+	reqBadHost := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqBadHost.RemoteAddr = "[::ffff:127.0.0.1]:50000"
+	reqBadHost.Header.Set("X-Forwarded-Host", "evil.example.com")
+	reqBadHost.AddCookie(&http.Cookie{Name: DefaultCookieName, Value: val})
+	if _, err := h.VerifyRequest(reqBadHost); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("disallowed X-Forwarded-Host err = %v, want ErrUnauthorized", err)
+	}
+	reqDupHost := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqDupHost.RemoteAddr = "127.0.0.1:50000"
+	reqDupHost.Header.Add("X-Forwarded-Host", "obs.example.com")
+	reqDupHost.Header.Add("X-Forwarded-Host", "evil.example.com")
+	if _, err := h.VerifyRequest(reqDupHost); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("duplicate X-Forwarded-Host err = %v, want ErrUnauthorized", err)
+	}
+	reqMalformedHost := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqMalformedHost.RemoteAddr = "127.0.0.1:50000"
+	reqMalformedHost.Header.Set("X-Forwarded-Host", "obs.example.com, evil.com")
+	if _, err := h.VerifyRequest(reqMalformedHost); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("comma X-Forwarded-Host err = %v, want ErrUnauthorized", err)
+	}
+
+	// Nil request against AllowedHosts-only handler -> ErrUnauthorized.
+	hostOnlyH, err := NewHandler(Config{Secret: sec, AllowedHosts: []string{"obs.example.com"}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("hostOnly NewHandler error = %v", err)
+	}
+	if _, err := hostOnlyH.VerifyRequest(nil); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("nil req with allowed hosts err = %v, want ErrUnauthorized", err)
+	}
+
+	// Trusted proxy + allowed host + valid cookie -> 200 OK.
+	reqValid := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqValid.RemoteAddr = "10.1.2.3:8080"
+	reqValid.Header.Set("X-Forwarded-Host", "OBS.EXAMPLE.COM")
+	reqValid.AddCookie(&http.Cookie{Name: DefaultCookieName, Value: val})
+	recValid := httptest.NewRecorder()
+	h.ServeHTTP(recValid, reqValid)
+	if recValid.Code != http.StatusOK {
+		t.Fatalf("trusted proxy valid status = %d, want 200", recValid.Code)
+	}
+
+	// Missing cookie with safe X-Forwarded-Uri -> 302 with encoded rd=.
+	reqSafeRD := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+	reqSafeRD.RemoteAddr = "127.0.0.1:1234"
+	reqSafeRD.Header.Set("X-Forwarded-Uri", "/grafana/dash?a=1")
+	recSafeRD := httptest.NewRecorder()
+	h.ServeHTTP(recSafeRD, reqSafeRD)
+	if recSafeRD.Code != http.StatusFound || recSafeRD.Header().Get("Location") != "https://auth.example.com/login?mode=sso&rd=%2Fgrafana%2Fdash%3Fa%3D1" {
+		t.Fatalf("safe rd redirect = (%d, %q)", recSafeRD.Code, recSafeRD.Header().Get("Location"))
+	}
+
+	// Hostile / duplicate / missing X-Forwarded-Uri falls back cleanly to bare LoginRedirectURL.
+	for _, xfu := range [][]string{nil, {"//evil.example/p"}, {"/a", "/b"}} {
+		reqHostile := httptest.NewRequest(http.MethodGet, "https://obs.example.com/auth", nil)
+		reqHostile.RemoteAddr = "127.0.0.1:1234"
+		for _, v := range xfu {
+			reqHostile.Header.Add("X-Forwarded-Uri", v)
+		}
+		recHostile := httptest.NewRecorder()
+		h.ServeHTTP(recHostile, reqHostile)
+		if recHostile.Code != http.StatusFound || recHostile.Header().Get("Location") != "https://auth.example.com/login?mode=sso" {
+			t.Fatalf("hostile X-Forwarded-Uri %v redirect = (%d, %q)", xfu, recHostile.Code, recHostile.Header().Get("Location"))
+		}
+	}
+	if got := h.buildRedirectLocation(nil); got != "https://auth.example.com/login?mode=sso" {
+		t.Fatalf("buildRedirectLocation(nil) = %q", got)
+	}
+
+	// Far-future MaxAge clamps to math.MaxInt32 and sub-second clamps to 1.
+	if got := clampMaxAgeSeconds(500 * time.Millisecond); got != 1 {
+		t.Fatalf("clampMaxAgeSeconds(500ms) = %d, want 1", got)
+	}
+	if got := clampMaxAgeSeconds(time.Duration(1 << 62)); got != 2147483647 {
+		t.Fatalf("clampMaxAgeSeconds(huge) = %d, want MaxInt32", got)
+	}
+
+	// Zero-clock fails closed on SetCookie and Verify.
+	zeroH, err := NewHandler(Config{Secret: sec, Now: func() time.Time { return time.Time{} }})
+	if err != nil {
+		t.Fatalf("zeroH NewHandler error = %v", err)
+	}
+	if err := zeroH.SetCookie(httptest.NewRecorder(), Session{Subject: "ops"}); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("zero-clock SetCookie err = %v, want ErrInvalidSession", err)
+	}
+	if _, err := zeroH.Verify(val); !errors.Is(err, ErrInvalidCookie) {
+		t.Fatalf("zero-clock Verify err = %v, want ErrInvalidCookie", err)
+	}
+	if _, err := zeroH.Sign(Session{Subject: "ops"}); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("zero-clock Sign err = %v, want ErrInvalidSession", err)
 	}
 }
 
