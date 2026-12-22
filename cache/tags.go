@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// FetchStatus describes how a GetOrFetchWithStatus or GetOrFetchWithTags call was satisfied.
+// FetchStatus describes how a GetOrFetchWithStatus, GetOrFetchWithTags, or
+// GetOrFetchSWR call was satisfied.
 type FetchStatus string
 
 const (
@@ -19,9 +20,12 @@ const (
 	// FetchStatusCoalesced indicates this caller waited on and shared an in-flight
 	// singleflight fetch initiated by another goroutine.
 	FetchStatusCoalesced FetchStatus = "COALESCED"
+	// FetchStatusStale indicates a stale entry within its stale-while-revalidate
+	// window was returned immediately while a background refresh was ensured.
+	FetchStatusStale FetchStatus = "STALE"
 )
 
-// String returns the canonical string representation of FetchStatus ("HIT", "MISS", or "COALESCED").
+// String returns the canonical string representation of FetchStatus ("HIT", "MISS", "COALESCED", or "STALE").
 func (s FetchStatus) String() string {
 	return string(s)
 }
@@ -152,39 +156,39 @@ func (c *TypedCache[T]) InvalidateTags(tags ...string) int {
 
 func (c *TypedCache[T]) replaceKeyTags(key string, tags []string) {
 	c.tagMu.Lock()
-	defer c.tagMu.Unlock()
-
 	c.removeKeyTagsLocked(key)
-	if len(tags) == 0 {
-		return
-	}
-	if c.tagToKeys == nil {
-		c.tagToKeys = make(map[string]map[string]struct{})
-		c.keyToTags = make(map[string]map[string]struct{})
-	}
-	var keySet map[string]struct{}
-	for _, tag := range tags {
-		if tag == "" {
-			continue
+	if len(tags) > 0 {
+		if c.tagToKeys == nil {
+			c.tagToKeys = make(map[string]map[string]struct{})
+			c.keyToTags = make(map[string]map[string]struct{})
 		}
-		if keySet == nil {
-			keySet = make(map[string]struct{}, len(tags))
-			c.keyToTags[key] = keySet
+		var keySet map[string]struct{}
+		for _, tag := range tags {
+			if tag == "" {
+				continue
+			}
+			if keySet == nil {
+				keySet = make(map[string]struct{}, len(tags))
+				c.keyToTags[key] = keySet
+			}
+			keySet[tag] = struct{}{}
+			ks, ok := c.tagToKeys[tag]
+			if !ok {
+				ks = make(map[string]struct{})
+				c.tagToKeys[tag] = ks
+			}
+			ks[key] = struct{}{}
 		}
-		keySet[tag] = struct{}{}
-		ks, ok := c.tagToKeys[tag]
-		if !ok {
-			ks = make(map[string]struct{})
-			c.tagToKeys[tag] = ks
-		}
-		ks[key] = struct{}{}
 	}
+	c.tagMu.Unlock()
+	c.clearSWRFresh(key)
 }
 
 func (c *TypedCache[T]) removeKeyTags(key string) {
 	c.tagMu.Lock()
 	c.removeKeyTagsLocked(key)
 	c.tagMu.Unlock()
+	c.clearSWRFresh(key)
 }
 
 func (c *TypedCache[T]) removeKeyTagsLocked(key string) {

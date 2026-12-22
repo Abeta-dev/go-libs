@@ -52,7 +52,8 @@ type Cache[T any] interface {
 - **Strictly Zero Allocations**: All eviction data structures (doubly linked list nodes, frequency buckets) achieve zero allocations on steady-state reads and cache hits.
 - **Optional Per-Item TTL & Proactive Background Sweeping**: `SampledLRU`, `LRU`, `LFU`, and `FIFO` all support per-item TTL expiration and proactive background expired-entry eviction via `WithEvictionInterval` (including `LFU` `minFreq` reconciliation and tag-index cleanup).
 - **Prefix & Tag Invalidation (`DeletePrefix`, `SetWithTags`, `InvalidateTag`, `InvalidateTags`)**: Supports BFF write-through mutation invalidation across all 4 eviction policies with automatic tag index cleanup on eviction/expiration.
-- **Fetch Status Reporting (`GetOrFetchWithStatus`, `GetOrFetchWithTags`)**: Returns `FetchStatus` (`FetchStatusHit` / `"HIT"`, `FetchStatusMiss` / `"MISS"`, `FetchStatusCoalesced` / `"COALESCED"`) for `X-BFF-Cache` observability headers.
+- **Fetch Status Reporting (`GetOrFetchWithStatus`, `GetOrFetchWithTags`, `GetOrFetchSWR`)**: Returns `FetchStatus` (`FetchStatusHit` / `"HIT"`, `FetchStatusMiss` / `"MISS"`, `FetchStatusCoalesced` / `"COALESCED"`, `FetchStatusStale` / `"STALE"`) for `X-BFF-Cache` observability headers.
+- **Stale-While-Revalidate (`GetOrFetchSWR`)**: Serves cached entries within `freshTTL` as `FetchStatusHit`, immediately serves entries in the `staleTTL` grace window as `FetchStatusStale` while spawning at most one panic-isolated background singleflight refresh goroutine (cleanly canceled and awaited on `Close()`), and blocks on singleflight `fetchFn` once fully expired.
 - **Thread-Safe**: Fully protected against data races under high-concurrency multi-threaded workloads.
 
 ---
@@ -119,6 +120,23 @@ func GetPlatformConfig(ctx context.Context, key string) (string, error) {
     }
     return val.(string), nil
 }
+```
+
+### 5. Stale-While-Revalidate (`GetOrFetchSWR`)
+```go
+c := cache.NewTypedCache[DashboardSnapshot](
+    cache.WithCapacity[DashboardSnapshot](1024),
+    cache.WithEvictionPolicy[DashboardSnapshot](cache.EvictionLRU),
+)
+defer c.Close() // cancels and drains any active background SWR refreshes
+
+snap, status, err := c.GetOrFetchSWR(
+    ctx,
+    "dashboard:summary",
+    30*time.Second, // fresh window -> FetchStatusHit
+    5*time.Minute,  // stale window -> FetchStatusStale + 1 background singleflight refresh
+    loadDashboardSummary,
+)
 ```
 
 ---

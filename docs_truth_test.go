@@ -188,12 +188,42 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "httpclient",
 			document:    "README.md",
-			exports:     []string{"WithIdempotentRetryOnly", "AttemptInfo", "WithOnAttempt"},
+			exports:     []string{"WithIdempotentRetryOnly", "AttemptInfo", "WithOnAttempt", "ErrBatchThrottled", "BatchThrottleGuard", "NewBatchThrottleGuard", "WithBatchThrottleGuard", "BatchThrottleGuardFromContext"},
 		},
 		{
 			packageName: "httpclient",
 			document:    "httpclient/README.md",
-			exports:     []string{"WithIdempotentRetryOnly", "AttemptInfo", "WithOnAttempt"},
+			exports:     []string{"WithIdempotentRetryOnly", "AttemptInfo", "WithOnAttempt", "ErrBatchThrottled", "BatchThrottleGuard", "NewBatchThrottleGuard", "WithBatchThrottleGuard", "BatchThrottleGuardFromContext"},
+		},
+		{
+			packageName: "budgetguard",
+			document:    "README.md",
+			exports:     []string{"MicrosPerUnit", "ErrBudgetExceeded", "ErrInvalidAmount", "Option", "WithClock", "Snapshot", "Guard", "New", "USDToMicros"},
+		},
+		{
+			packageName: "budgetguard",
+			document:    "budgetguard/README.md",
+			exports:     []string{"MicrosPerUnit", "ErrBudgetExceeded", "ErrInvalidAmount", "Option", "WithClock", "Snapshot", "Guard", "New", "USDToMicros"},
+		},
+		{
+			packageName: "pagination",
+			document:    "README.md",
+			exports:     []string{"TimeIDCursor", "EncodeTimeIDCursor", "DecodeTimeIDCursor", "ErrInvalidCursor"},
+		},
+		{
+			packageName: "pagination",
+			document:    "pagination/README.md",
+			exports:     []string{"TimeIDCursor", "EncodeTimeIDCursor", "DecodeTimeIDCursor", "ErrInvalidCursor"},
+		},
+		{
+			packageName: "cache",
+			document:    "README.md",
+			exports:     []string{"FetchStatusStale"},
+		},
+		{
+			packageName: "cache",
+			document:    "cache/README.md",
+			exports:     []string{"FetchStatusStale"},
 		},
 		{
 			packageName: "fieldcrypto",

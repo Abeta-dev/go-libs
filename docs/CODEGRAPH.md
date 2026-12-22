@@ -9,8 +9,8 @@ This deterministic AST index maps every production package, internal/external de
 | Metric | Measured Value |
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
-| **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1579` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Indexed Go Packages** | `65` (`52` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1608` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -22,8 +22,9 @@ This deterministic AST index maps every production package, internal/external de
 | `async` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `batcher` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 29 |
 | `bodylimit` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 4 |
+| `budgetguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `buildinfo` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
-| `cache` | 1 | 0 | `clock`, `metrics` | `golang.org/x/sync/singleflight` | 58 |
+| `cache` | 1 | 0 | `clock`, `metrics` | `golang.org/x/sync/singleflight` | 60 |
 | `circuitbreaker` | 1 | 2 | `clock`, `metrics` | _stdlib only_ | 23 |
 | `clock` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 37 |
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 25 |
@@ -42,7 +43,7 @@ This deterministic AST index maps every production package, internal/external de
 | `ginmw` | 3 | 0 | `compress`, `etag`, `httpmw`, `httputil`, `idempotency`, `impersonation`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 111 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 18 |
 | `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
-| `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 26 |
+| `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 35 |
 | `httpmw` | 2 | 1 | `bodylimit`, `compress`, `etag`, `httputil`, `impersonation`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | _stdlib only_ | 127 |
 | `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 37 |
 | `idempotency` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 36 |
@@ -56,7 +57,7 @@ This deterministic AST index maps every production package, internal/external de
 | `markdownutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 35 |
-| `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
+| `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 63 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
@@ -132,16 +133,22 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 - **Functions / Methods**: `New` (`bodylimit/bodylimit.go:20`), `MB` (`bodylimit/bodylimit.go:32`), `KB` (`bodylimit/bodylimit.go:37`), `String` (`bodylimit/bodylimit.go:43`)
 
+### `budgetguard` (14 symbols)
+
+- **Types / Interfaces / Structs**: `Option` (`budgetguard/budgetguard.go:34`), `Snapshot` (`budgetguard/budgetguard.go:47`), `Guard` (`budgetguard/budgetguard.go:58`)
+- **Functions / Methods**: `WithClock` (`budgetguard/budgetguard.go:38`), `New` (`budgetguard/budgetguard.go:69`), `USDToMicros` (`budgetguard/budgetguard.go:87`), `*Guard.Allow` (`budgetguard/budgetguard.go:100`), `*Guard.TrySpend` (`budgetguard/budgetguard.go:108`), `*Guard.ReserveUSD` (`budgetguard/budgetguard.go:130`), `*Guard.Refund` (`budgetguard/budgetguard.go:141`), `*Guard.Snapshot` (`budgetguard/budgetguard.go:159`)
+- **Constants / Vars**: `MicrosPerUnit` (`budgetguard/budgetguard.go:16`), `ErrBudgetExceeded` (`budgetguard/budgetguard.go:23`), `ErrInvalidAmount` (`budgetguard/budgetguard.go:26`)
+
 ### `buildinfo` (7 symbols)
 
 - **Types / Interfaces / Structs**: `Info` (`buildinfo/buildinfo.go:21`)
 - **Functions / Methods**: `Current` (`buildinfo/buildinfo.go:35`), `Merge` (`buildinfo/buildinfo.go:68`), `Info.ShortCommit` (`buildinfo/buildinfo.go:99`), `Info.AppVersion` (`buildinfo/buildinfo.go:110`), `Info.Map` (`buildinfo/buildinfo.go:122`), `Info.AnyMap` (`buildinfo/buildinfo.go:154`)
 
-### `cache` (58 symbols)
+### `cache` (60 symbols)
 
-- **Types / Interfaces / Structs**: `Item` (`cache/cache.go:36`), `Metrics` (`cache/cache.go:43`), `EvictionPolicy` (`cache/cache.go:50`), `Option` (`cache/cache.go:72`), `Cache` (`cache/cache.go:109`), `TypedCache` (`cache/cache.go:123`), `MemoryCache` (`cache/cache.go:417`), `FetchStatus` (`cache/tags.go:12`), `InvalidatingCache` (`cache/tags.go:30`)
-- **Functions / Methods**: `WithEvictionPolicy` (`cache/cache.go:65`), `WithClock` (`cache/cache.go:76`), `WithMetrics` (`cache/cache.go:85`), `WithEvictionInterval` (`cache/cache.go:93`), `WithCapacity` (`cache/cache.go:102`), `NewTypedCache` (`cache/cache.go:190`), `*TypedCache.Close` (`cache/cache.go:408`), `NewMemoryCache` (`cache/cache.go:420`), `*TypedCache.GetOrFetch` (`cache/cache.go:538`), `*TypedCache.Get` (`cache/cache.go:544`), `*TypedCache.Set` (`cache/cache.go:586`), `*TypedCache.Len` (`cache/cache.go:619`), `*TypedCache.Delete` (`cache/cache.go:638`), `*fifoBackend.Get` (`cache/fifo.go:63`), `*fifoBackend.Set` (`cache/fifo.go:73`), `*fifoBackend.GetOrFetch` (`cache/fifo.go:108`), `*fifoBackend.GetOrFetchWithStatus` (`cache/fifo.go:115`), `*fifoBackend.Delete` (`cache/fifo.go:120`), `*fifoBackend.DeletePrefix` (`cache/fifo.go:133`), `*fifoBackend.Len` (`cache/fifo.go:138`), `*lfuBackend.Get` (`cache/lfu.go:112`), `*lfuBackend.Set` (`cache/lfu.go:122`), `*lfuBackend.GetOrFetch` (`cache/lfu.go:160`), `*lfuBackend.GetOrFetchWithStatus` (`cache/lfu.go:167`), `*lfuBackend.Delete` (`cache/lfu.go:172`), `*lfuBackend.DeletePrefix` (`cache/lfu.go:185`), `*lfuBackend.Len` (`cache/lfu.go:190`), `*lruBackend.Get` (`cache/lru.go:62`), `*lruBackend.Set` (`cache/lru.go:72`), `*lruBackend.GetOrFetch` (`cache/lru.go:108`), `*lruBackend.GetOrFetchWithStatus` (`cache/lru.go:115`), `*lruBackend.Delete` (`cache/lru.go:120`), `*lruBackend.DeletePrefix` (`cache/lru.go:133`), `*lruBackend.Len` (`cache/lru.go:138`), `FetchStatus.String` (`cache/tags.go:25`), `*TypedCache.GetOrFetchWithStatus` (`cache/tags.go:54`), `*TypedCache.GetOrFetchWithTags` (`cache/tags.go:60`), `*TypedCache.SetWithTags` (`cache/tags.go:79`), `*TypedCache.DeletePrefix` (`cache/tags.go:90`), `*TypedCache.InvalidateTag` (`cache/tags.go:135`), `*TypedCache.InvalidateTags` (`cache/tags.go:141`)
-- **Constants / Vars**: `DefaultCapacity` (`cache/cache.go:19`), `EvictionSampledLRU` (`cache/cache.go:54`), `EvictionLRU` (`cache/cache.go:56`), `EvictionLFU` (`cache/cache.go:58`), `EvictionFIFO` (`cache/cache.go:60`), `FetchStatusHit` (`cache/tags.go:16`), `FetchStatusMiss` (`cache/tags.go:18`), `FetchStatusCoalesced` (`cache/tags.go:21`)
+- **Types / Interfaces / Structs**: `Item` (`cache/cache.go:36`), `Metrics` (`cache/cache.go:43`), `EvictionPolicy` (`cache/cache.go:50`), `Option` (`cache/cache.go:72`), `Cache` (`cache/cache.go:109`), `TypedCache` (`cache/cache.go:123`), `MemoryCache` (`cache/cache.go:427`), `FetchStatus` (`cache/tags.go:13`), `InvalidatingCache` (`cache/tags.go:34`)
+- **Functions / Methods**: `WithEvictionPolicy` (`cache/cache.go:65`), `WithClock` (`cache/cache.go:76`), `WithMetrics` (`cache/cache.go:85`), `WithEvictionInterval` (`cache/cache.go:93`), `WithCapacity` (`cache/cache.go:102`), `NewTypedCache` (`cache/cache.go:198`), `*TypedCache.Close` (`cache/cache.go:417`), `NewMemoryCache` (`cache/cache.go:430`), `*TypedCache.GetOrFetch` (`cache/cache.go:499`), `*TypedCache.Get` (`cache/cache.go:505`), `*TypedCache.Set` (`cache/cache.go:547`), `*TypedCache.Len` (`cache/cache.go:580`), `*TypedCache.Delete` (`cache/cache.go:599`), `*fifoBackend.Get` (`cache/fifo.go:63`), `*fifoBackend.Set` (`cache/fifo.go:73`), `*fifoBackend.GetOrFetch` (`cache/fifo.go:108`), `*fifoBackend.GetOrFetchWithStatus` (`cache/fifo.go:115`), `*fifoBackend.Delete` (`cache/fifo.go:120`), `*fifoBackend.DeletePrefix` (`cache/fifo.go:133`), `*fifoBackend.Len` (`cache/fifo.go:138`), `*lfuBackend.Get` (`cache/lfu.go:112`), `*lfuBackend.Set` (`cache/lfu.go:122`), `*lfuBackend.GetOrFetch` (`cache/lfu.go:160`), `*lfuBackend.GetOrFetchWithStatus` (`cache/lfu.go:167`), `*lfuBackend.Delete` (`cache/lfu.go:172`), `*lfuBackend.DeletePrefix` (`cache/lfu.go:185`), `*lfuBackend.Len` (`cache/lfu.go:190`), `*lruBackend.Get` (`cache/lru.go:62`), `*lruBackend.Set` (`cache/lru.go:72`), `*lruBackend.GetOrFetch` (`cache/lru.go:108`), `*lruBackend.GetOrFetchWithStatus` (`cache/lru.go:115`), `*lruBackend.Delete` (`cache/lru.go:120`), `*lruBackend.DeletePrefix` (`cache/lru.go:133`), `*lruBackend.Len` (`cache/lru.go:138`), `*TypedCache.GetOrFetchSWR` (`cache/swr.go:24`), `FetchStatus.String` (`cache/tags.go:29`), `*TypedCache.GetOrFetchWithStatus` (`cache/tags.go:58`), `*TypedCache.GetOrFetchWithTags` (`cache/tags.go:64`), `*TypedCache.SetWithTags` (`cache/tags.go:83`), `*TypedCache.DeletePrefix` (`cache/tags.go:94`), `*TypedCache.InvalidateTag` (`cache/tags.go:139`), `*TypedCache.InvalidateTags` (`cache/tags.go:145`)
+- **Constants / Vars**: `DefaultCapacity` (`cache/cache.go:19`), `EvictionSampledLRU` (`cache/cache.go:54`), `EvictionLRU` (`cache/cache.go:56`), `EvictionLFU` (`cache/cache.go:58`), `EvictionFIFO` (`cache/cache.go:60`), `FetchStatusHit` (`cache/tags.go:17`), `FetchStatusMiss` (`cache/tags.go:19`), `FetchStatusCoalesced` (`cache/tags.go:22`), `FetchStatusStale` (`cache/tags.go:25`)
 
 ### `circuitbreaker` (23 symbols)
 
@@ -246,11 +253,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:50`), `VerifySignature` (`hmacauth/hmacauth.go:70`), `NewNonceStore` (`hmacauth/hmacauth.go:102`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:120`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:163`), `NewMiddleware` (`hmacauth/hmacauth.go:203`)
 - **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:26`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:28`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:30`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:32`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:34`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:36`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:38`), `ErrMissingSecret` (`hmacauth/hmacauth.go:42`)
 
-### `httpclient` (26 symbols)
+### `httpclient` (35 symbols)
 
-- **Types / Interfaces / Structs**: `RateLimiter` (`httpclient/options.go:17`), `Metrics` (`httpclient/options.go:22`), `AttemptInfo` (`httpclient/options.go:30`), `Option` (`httpclient/options.go:56`)
-- **Functions / Methods**: `DefaultTransport` (`httpclient/client.go:19`), `New` (`httpclient/client.go:43`), `NewInstrumented` (`httpclient/client.go:53`), `NewRoundTripper` (`httpclient/client.go:67`), `WithTransport` (`httpclient/options.go:59`), `WithCircuitBreaker` (`httpclient/options.go:68`), `WithRetry` (`httpclient/options.go:75`), `WithIdempotentRetryOnly` (`httpclient/options.go:85`), `WithOnAttempt` (`httpclient/options.go:94`), `WithRateLimiter` (`httpclient/options.go:101`), `WithRateLimiterKey` (`httpclient/options.go:111`), `WithRateLimiterFunc` (`httpclient/options.go:119`), `WithPerAttemptTimeout` (`httpclient/options.go:126`), `WithTotalTimeout` (`httpclient/options.go:133`), `WithMetrics` (`httpclient/options.go:140`), `WithTelemetry` (`httpclient/options.go:147`), `WithClock` (`httpclient/options.go:154`), `*cancelOnCloseReadCloser.Close` (`httpclient/roundtripper.go:41`), `*resilientTransport.RoundTrip` (`httpclient/roundtripper.go:65`)
-- **Constants / Vars**: `ErrRateLimited` (`httpclient/errors.go:9`), `ErrAttemptTimeout` (`httpclient/errors.go:12`), `DefaultMaxRetryBodySize` (`httpclient/roundtripper.go:26`)
+- **Types / Interfaces / Structs**: `RateLimiter` (`httpclient/options.go:17`), `Metrics` (`httpclient/options.go:22`), `AttemptInfo` (`httpclient/options.go:30`), `Option` (`httpclient/options.go:56`), `BatchThrottleGuard` (`httpclient/throttle.go:17`)
+- **Functions / Methods**: `DefaultTransport` (`httpclient/client.go:19`), `New` (`httpclient/client.go:43`), `NewInstrumented` (`httpclient/client.go:53`), `NewRoundTripper` (`httpclient/client.go:67`), `WithTransport` (`httpclient/options.go:59`), `WithCircuitBreaker` (`httpclient/options.go:68`), `WithRetry` (`httpclient/options.go:75`), `WithIdempotentRetryOnly` (`httpclient/options.go:85`), `WithOnAttempt` (`httpclient/options.go:94`), `WithRateLimiter` (`httpclient/options.go:101`), `WithRateLimiterKey` (`httpclient/options.go:111`), `WithRateLimiterFunc` (`httpclient/options.go:119`), `WithPerAttemptTimeout` (`httpclient/options.go:126`), `WithTotalTimeout` (`httpclient/options.go:133`), `WithMetrics` (`httpclient/options.go:140`), `WithTelemetry` (`httpclient/options.go:147`), `WithClock` (`httpclient/options.go:154`), `*cancelOnCloseReadCloser.Close` (`httpclient/roundtripper.go:41`), `*resilientTransport.RoundTrip` (`httpclient/roundtripper.go:65`), `NewBatchThrottleGuard` (`httpclient/throttle.go:23`), `WithBatchThrottleGuard` (`httpclient/throttle.go:30`), `BatchThrottleGuardFromContext` (`httpclient/throttle.go:42`), `*BatchThrottleGuard.Trip` (`httpclient/throttle.go:52`), `*BatchThrottleGuard.Tripped` (`httpclient/throttle.go:64`), `*BatchThrottleGuard.Reason` (`httpclient/throttle.go:69`), `*BatchThrottleGuard.Reset` (`httpclient/throttle.go:80`)
+- **Constants / Vars**: `ErrRateLimited` (`httpclient/errors.go:9`), `ErrAttemptTimeout` (`httpclient/errors.go:12`), `ErrBatchThrottled` (`httpclient/errors.go:16`), `DefaultMaxRetryBodySize` (`httpclient/roundtripper.go:26`)
 
 ### `httpmw` (127 symbols)
 
@@ -326,11 +333,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `GeneratePKCE` (`oauthstate/oauthstate.go:71`), `GeneratePKCEFromReader` (`oauthstate/oauthstate.go:77`), `ComputePKCEChallenge` (`oauthstate/oauthstate.go:94`), `VerifyPKCE` (`oauthstate/oauthstate.go:101`), `GenerateState` (`oauthstate/oauthstate.go:127`), `GenerateStateFromReader` (`oauthstate/oauthstate.go:133`), `WithTTL` (`oauthstate/oauthstate.go:160`), `WithNowFunc` (`oauthstate/oauthstate.go:167`), `WithRandReader` (`oauthstate/oauthstate.go:176`), `WithMaxClockSkew` (`oauthstate/oauthstate.go:186`), `NewSealer` (`oauthstate/oauthstate.go:217`), `*Sealer.Seal` (`oauthstate/oauthstate.go:257`), `*Sealer.SealWithTTL` (`oauthstate/oauthstate.go:265`), `*Sealer.Open` (`oauthstate/oauthstate.go:299`), `ClassifyOAuthError` (`oauthstate/oauthstate.go:390`), `IsPermanentOAuthError` (`oauthstate/oauthstate.go:411`)
 - **Constants / Vars**: `KeySize` (`oauthstate/oauthstate.go:26`), `PKCEMethodS256` (`oauthstate/oauthstate.go:28`), `DefaultPKCEVerifierBytes` (`oauthstate/oauthstate.go:30`), `DefaultStateBytes` (`oauthstate/oauthstate.go:32`), `MinStateBytes` (`oauthstate/oauthstate.go:34`), `MaxStateBytes` (`oauthstate/oauthstate.go:36`), `DefaultTTL` (`oauthstate/oauthstate.go:38`), `ErrInvalidKey` (`oauthstate/oauthstate.go:46`), `ErrInvalidToken` (`oauthstate/oauthstate.go:48`), `ErrExpiredToken` (`oauthstate/oauthstate.go:50`), `ErrInvalidTTL` (`oauthstate/oauthstate.go:52`), `ErrInvalidStateSize` (`oauthstate/oauthstate.go:54`), `ErrorClassPermanent` (`oauthstate/oauthstate.go:357`), `ErrorClassTransient` (`oauthstate/oauthstate.go:359`), `ErrorClassUnknown` (`oauthstate/oauthstate.go:361`)
 
-### `pagination` (21 symbols)
+### `pagination` (25 symbols)
 
-- **Types / Interfaces / Structs**: `CursorParams` (`pagination/cursor.go:11`), `CursorResponse` (`pagination/cursor.go:26`), `TypedCursorResponse` (`pagination/cursor.go:44`), `Params` (`pagination/pagination.go:20`), `Response` (`pagination/pagination.go:52`), `TypedResponse` (`pagination/pagination.go:72`), `PageMeta` (`pagination/slice.go:6`)
-- **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:18`), `NewCursorResponse` (`pagination/cursor.go:34`), `NewTypedCursorResponse` (`pagination/cursor.go:52`), `EncodeCursor` (`pagination/cursor.go:62`), `DecodeCursor` (`pagination/cursor.go:67`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
-- **Constants / Vars**: `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
+- **Types / Interfaces / Structs**: `TimeIDCursor` (`pagination/cursor.go:21`), `CursorParams` (`pagination/cursor.go:27`), `CursorResponse` (`pagination/cursor.go:42`), `TypedCursorResponse` (`pagination/cursor.go:60`), `Params` (`pagination/pagination.go:20`), `Response` (`pagination/pagination.go:52`), `TypedResponse` (`pagination/pagination.go:72`), `PageMeta` (`pagination/slice.go:6`)
+- **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:34`), `NewCursorResponse` (`pagination/cursor.go:50`), `NewTypedCursorResponse` (`pagination/cursor.go:68`), `EncodeCursor` (`pagination/cursor.go:78`), `DecodeCursor` (`pagination/cursor.go:83`), `EncodeTimeIDCursor` (`pagination/cursor.go:93`), `DecodeTimeIDCursor` (`pagination/cursor.go:101`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
+- **Constants / Vars**: `ErrInvalidCursor` (`pagination/cursor.go:16`), `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
 
 ### `piimask` (23 symbols)
 
@@ -474,7 +481,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1579` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 65-package module (`1608` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)

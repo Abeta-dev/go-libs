@@ -63,6 +63,12 @@ type resilientTransport struct {
 }
 
 func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Layer 0 (Pre-flight): Batch Throttle Abort Guard
+	// Abort immediately before spending rate limit tokens, buffering bodies, or dialing.
+	if err := checkBatchThrottle(req.Context()); err != nil {
+		return nil, err
+	}
+
 	// Layer 1 (Outermost): Rate Limiting
 	// Drop excess requests immediately before buffering bodies or spending circuit breaker/retry budget.
 	if err := rt.checkRateLimit(req); err != nil {
@@ -210,9 +216,13 @@ func (rt *resilientTransport) executeRetries(ctx context.Context, req *http.Requ
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if err := checkBatchThrottle(ctx); err != nil {
+			return nil, err
+		}
 
 		resp, retryable, duration, err := rt.performAttempt(ctx, req, attempt)
 		willRetry := retryable && attempt < attempts-1 &&
+			!BatchThrottleGuardFromContext(ctx).Tripped() &&
 			(rt.opts.retryCfg.ShouldRetry == nil || rt.opts.retryCfg.ShouldRetry(err))
 
 		if rt.opts.onAttempt != nil {
@@ -313,6 +323,9 @@ func (rt *resilientTransport) performAttempt(ctx context.Context, req *http.Requ
 	case resp.StatusCode == http.StatusTooManyRequests:
 		attachCancelToResponse(resp, cancel)
 		rt.opts.metrics.Failures.Inc()
+		if g := BatchThrottleGuardFromContext(ctx); g != nil {
+			g.Trip("HTTP 429 Too Many Requests")
+		}
 		return resp, true, duration, fmt.Errorf("httpclient: rate limited HTTP %d", resp.StatusCode)
 	case resp.StatusCode >= 500:
 		attachCancelToResponse(resp, cancel)

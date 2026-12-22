@@ -70,3 +70,31 @@ func FuzzTotalPages(f *testing.F) {
 		}
 	})
 }
+
+func FuzzDecodeTimeIDCursor(f *testing.F) {
+	f.Add("")
+	f.Add("invalid!!!")
+	f.Add(pagination.EncodeCursor("2026-12-22T10:00:00Z|abc"))
+	f.Add(pagination.EncodeCursor("2026-12-22T10:00:00.123456789Z|id|pipe"))
+	f.Add(pagination.EncodeCursor("bad-time|abc"))
+	f.Add(pagination.EncodeCursor("2026-12-22T10:00:00Z|   "))
+	f.Add(pagination.EncodeCursor("no-delimiter"))
+
+	f.Fuzz(func(t *testing.T, raw string) {
+		cur, err := pagination.DecodeTimeIDCursor(raw)
+		if err != nil {
+			return
+		}
+		if cur.ID == "" {
+			t.Fatalf("decoded empty ID from %q", raw)
+		}
+		reencoded := pagination.EncodeTimeIDCursor(cur.Time, cur.ID)
+		roundTrip, err := pagination.DecodeTimeIDCursor(reencoded)
+		if err != nil {
+			t.Fatalf("re-encoded cursor failed decode: %v", err)
+		}
+		if !roundTrip.Time.Equal(cur.Time) || roundTrip.ID != cur.ID {
+			t.Fatalf("round-trip mismatch: got %+v, want %+v", roundTrip, cur)
+		}
+	})
+}

@@ -1,6 +1,6 @@
 # go-libs · latest published v0.19.0
 
-Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 64 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
+Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 65 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/abeta-dev/go-libs.svg)](https://pkg.go.dev/github.com/abeta-dev/go-libs)
 [![Docs Portal](https://img.shields.io/badge/docs-abeta--dev.github.io%2Fgo--libs-00ADD8?logo=read-the-docs&logoColor=white)](https://abeta-dev.github.io/go-libs/)
@@ -21,14 +21,14 @@ Shared, zero-business-logic Go libraries and middleware for cloud-native microse
 > - ⚡ **[Performance Benchmarks](BENCHMARKS.md)**  
 > - 📝 **[Decisions & Architecture Records](docs/adr/0001-domain-decoupling-and-audit-sink.md)**  
 
-Each package is independently importable, fully tested with verified statement coverage across critical paths, and has **no dependency on any external business domain layer**. All 64 root packages live under the root `go.mod` BOM to guarantee version lock-step across every service that imports them, while heavy optional SDK integrations (`telemetry/otlp` in `telemetry/otlp/go.mod`) live in opt-in standalone submodules so their dependency graphs never leak into root module consumers.
+Each package is independently importable, fully tested with verified statement coverage across critical paths, and has **no dependency on any external business domain layer**. All 65 root packages live under the root `go.mod` BOM to guarantee version lock-step across every service that imports them, while heavy optional SDK integrations (`telemetry/otlp` in `telemetry/otlp/go.mod`) live in opt-in standalone submodules so their dependency graphs never leak into root module consumers.
 
 ### Multi-Package Root "BOM" + Opt-In Standalone Submodules
 
-This repository uses a **Single-Module Root BOM** (`go.mod` at the root of `go-libs`) covering all 64 core packages, paired with opt-in standalone submodules (currently [`telemetry/otlp`](telemetry/otlp/README.md) with its own `telemetry/otlp/go.mod` and synchronized `telemetry/otlp/v0.19.0` release tag) for heavy SDK integrations.
+This repository uses a **Single-Module Root BOM** (`go.mod` at the root of `go-libs`) covering all 65 core packages, paired with opt-in standalone submodules (currently [`telemetry/otlp`](telemetry/otlp/README.md) with its own `telemetry/otlp/go.mod` and synchronized `telemetry/otlp/v0.19.0` release tag) for heavy SDK integrations.
 
 **Why is this the best "BOM" (Bill of Materials) way?**
-By keeping all 64 core packages under `github.com/abeta-dev/go-libs@v0.19.0` while isolating heavy optional SDK exporters in standalone submodules (`github.com/abeta-dev/go-libs/telemetry/otlp@v0.19.0`), you guarantee version lock-step across interconnected middleware packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) without forcing OpenTelemetry SDK/exporter dependencies into root consumers.
+By keeping all 65 core packages under `github.com/abeta-dev/go-libs@v0.19.0` while isolating heavy optional SDK exporters in standalone submodules (`github.com/abeta-dev/go-libs/telemetry/otlp@v0.19.0`), you guarantee version lock-step across interconnected middleware packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) without forcing OpenTelemetry SDK/exporter dependencies into root consumers.
 
 ### Minimal-Footprint Imports
 
@@ -65,7 +65,7 @@ go mod tidy
 grep -E 'gin-gonic|jackc/pgx|opentelemetry' go.sum || echo "VERIFIED: Zero heavy dependencies in go.sum"
 ```
 
-> 🛡️ **Continuous CI Regression Guard**: Every pull request runs [`scripts/check_leaf_imports.sh`](scripts/check_leaf_imports.sh) in an isolated sandbox across 58 minimal-footprint leaf packages (and verifies 51 Depth-0 pure internal leaves) to ensure no heavy framework can ever quietly leak into lightweight primitives.
+> 🛡️ **Continuous CI Regression Guard**: Every pull request runs [`scripts/check_leaf_imports.sh`](scripts/check_leaf_imports.sh) in an isolated sandbox across 59 minimal-footprint leaf packages (and verifies 52 Depth-0 pure internal leaves) to ensure no heavy framework can ever quietly leak into lightweight primitives.
 
 ---
 
@@ -257,10 +257,11 @@ helm upgrade --install microservice ./deploy/helm/microservice
 | `circuitbreaker` | `/circuitbreaker` | `NewConsecutiveBreaker(maxFailures, timeout, opts...)`, `NewRatioBreaker(...)` — outbound 3-state machine |
 | `clock` | `/clock` | `Clock`, `RealClock`, `FakeClock` — deterministic mockable time abstraction for sleep-free tests |
 | `workerpool` | `/workerpool` | `New(workers, queueSize, opts...)`, `Submit(task) error`, `SubmitContext(ctx, task) error`, `WithMetrics`, `WithPanicHandler` |
-| `cache` | `/cache` | `NewTypedCache[T](opts...)`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag`, `FetchStatus` — generic singleflight stampede-protected cache with background TTL sweeping across all 4 policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) |
+| `cache` | `/cache` | `NewTypedCache[T](opts...)`, `GetOrFetchWithStatus`, `GetOrFetchSWR`, `FetchStatusStale`, `DeletePrefix`, `SetWithTags`, `InvalidateTag`, `FetchStatus` — generic singleflight stampede-protected cache with stale-while-revalidate refresh and background TTL sweeping across all 4 policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) |
 | `shutdown` | `/shutdown` | `New(timeout)`, `.Register(name, fn)`, `.Execute(ctx)`, `.Wait()` — concurrent graceful teardown manager |
 | `async` | `/async` | `Go`, `GoCtx`, `Parallel`, `ParallelLimit` — panic-safe goroutines and bounded concurrency orchestration |
 | `batcher` | `/batcher` | `Batcher`, `New`, `FlushFunc`, `OverflowPolicy`, `DropOldest`, `DropNewest`, `Block`, `WithFlushSize`, `WithFlushInterval`, `WithMaxBuffer`, `WithOverflowPolicy`, `WithOnError`, `WithClock`, `Enqueue`, `Flush`, `Close` — generic bounded async event batcher with O(1) ring buffer and graceful drain |
+| `budgetguard` | `/budgetguard` | `MicrosPerUnit`, `ErrBudgetExceeded`, `ErrInvalidAmount`, `Option`, `WithClock`, `Snapshot`, `Guard`, `New`, `USDToMicros`, `Allow`, `TrySpend`, `ReserveUSD`, `Refund` — zero-dependency concurrency-safe UTC daily spend circuit breaker in exact `int64` micro-units with automatic midnight rollover |
 | `fsm` | `/fsm` | `NewMachine`, `ValidateTransition`, `CanTransition` — declarative in-memory finite state machine with O(1) transitions |
 | `tokenmgr` | `/tokenmgr` | `Manager`, `New`, `Token`, `RefreshFunc`, `WithRefreshBefore`, `WithMaxKeys`, `WithClock`, `Get`, `Seed`, `ForceRefresh`, `Invalidate`, `InvalidateIf` — generic per-key anti-stampede CAS proactive token refresh manager with cold-boot seeding, atomic forced rotation & LRU bounds |
 
@@ -300,7 +301,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 
 | Package | Import suffix | Key exports & Description |
 |---|---|---|
-| `httpclient` | `/httpclient` | `DefaultTransport`, `NewInstrumented`, `New(opts...)`, `NewRoundTripper`, `WithRetry`, `WithIdempotentRetryOnly`, `AttemptInfo`, `WithOnAttempt`, `WithCircuitBreaker`, `WithRateLimiter` — resilient composed HTTP transport client with lazy retry buffering and `429`/`Retry-After` handling |
+| `httpclient` | `/httpclient` | `DefaultTransport`, `NewInstrumented`, `New(opts...)`, `NewRoundTripper`, `WithRetry`, `WithIdempotentRetryOnly`, `AttemptInfo`, `WithOnAttempt`, `ErrBatchThrottled`, `BatchThrottleGuard`, `NewBatchThrottleGuard`, `WithBatchThrottleGuard`, `BatchThrottleGuardFromContext`, `WithCircuitBreaker`, `WithRateLimiter` — resilient composed HTTP transport client with lazy retry buffering, context-scoped batch throttle abort guard, and `429`/`Retry-After` handling |
 | `ratelimit` | `/ratelimit` | `New(cap, window, opts...)`, `NewWithLimiterOptions`, `MaxKeysSetter`, `RealIPStrict`, `StrictRealIPOptions`, `RealIPWithOptions`, `WithTrustedPlatformHeader`, `WithServerlessPlatformHeader`, `WithStrictXFFSuffix`, `WithIgnoreXRealIP`, `WithIPv6PrefixMask`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `AllowRemaining`, `WithMetrics`, `WithTrustedProxies` — bounded in-memory rate limiting keyed by canonical direct peer by default (IPv4-mapped IPv6 unmapped, forwarded headers honoured only for explicitly trusted proxies or explicit serverless platform headers; `RealIPStrict` fails closed ignoring `X-Real-IP`) with dynamic `Retry-After` and RFC/`X-RateLimit-*` headers |
 | `securityheaders` | `/securityheaders` | `New(opts...)`, `WithDisableHSTS()`, `WithHSTSOnlyOverHTTPS(bool)`, `WithFrameOptionsResolver(...)`, `WithDisableFrameOptions()`, `WithCOOP(...)`, `WithDisableXSSProtection()`, `WithCacheControl(...)`, `WithCSPResolver(...)` — OWASP defensive security headers (static/dynamic per-request CSP, HSTS, X-Frame, COOP, SDUI cache control) |
 | `bodylimit` | `/bodylimit` | `New(maxBytes)`, `MB(n)`, `KB(n)`, `String(bytes)` — HTTP request body size limiter preventing payload inflation attacks |
@@ -315,7 +316,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | `requestid` | `/requestid` | `Middleware`, `FromContext(ctx)`, `Header` constant — W3C correlation ID propagation |
 | `recovery` | `/recovery` | `Middleware(opts...)`, `WithLogger`, `WithPanicHook`, `WithErrorWriter`, `WithDisableDefaultLog` — `http.ErrAbortHandler`-compliant, header-guarded JSON panic recovery with structured `slog` output and custom error/panic hooks |
 | `httputil` | `/httputil` | `OK`, `Created`, `NoContent`, `Error`, `ErrorFromDomain`, `ValidationError`, `DecodeJSON`, `DecodeOptionalJSON`, `DecodeJSONOptions`, `DefaultMaxJSONBodyBytes`, `ErrEmptyBody`, `ErrBodyTooLarge`, `ErrUnknownField`, `ErrNullBody`, `ErrTrailingData`, `ErrInvalidJSON`, `CORS`, `CORSConfig` (`MaxAge`), `NewCORSApplier`, `MergeVaryHeaders`, `HTTPSPreviewOriginPattern`, `MatchCORSOrigin`, `ValidateSafeURL`, `IsSafeHTTPURL`, `IsSafeHTTPSURL`, `SanitizeFilename`, `FormatContentDisposition` — standardized JSON envelopes, bounded single-value JSON request decoders, strict real-preflight CORS with `Vary` merging, safe URLs, and RFC 6266 headers |
-| `pagination` | `/pagination` | `Parse(r)`, `NewResponse`, `NewTypedResponse[T]`, `PaginateSlice[T]` — query parsing, response formatting, and generic slice pagination |
+| `pagination` | `/pagination` | `Parse(r)`, `NewResponse`, `NewTypedResponse[T]`, `PaginateSlice[T]`, `TimeIDCursor`, `EncodeTimeIDCursor`, `DecodeTimeIDCursor`, `ErrInvalidCursor` — offset & composite `(time.Time, ID)` keyset cursor pagination, response formatting, and generic slice pagination |
 | `health` | `/health` | `New(checks...)`, `BuildInfo`, `WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors`, `LivenessHandler`, `ReadinessHandler`, `.Handler` — parallel HTTP probe service with zero-body `HEAD`, error redaction, and lock-free `runtime/metrics` |
 | `idempotency` | `/idempotency` | `NewMemoryStore()`, `Middleware`, `WithKeyScope`, `WithMaxResponseBytes`, `Store` (PostgreSQL via `idempotency/pgstore`; root `PGStore` helpers removed in `v0.16.0`) — two-phase tenant-scoped request deduplication with bounded response capture |
 | `idempotency/pgstore` | `/idempotency/pgstore` | `New(db, opts...)`, `Store`, `DBTX`, `Option`, `WithLockTTL`, `WithResponseTTL`, `WithTableName`, `WithNowFunc`, `SchemaDDL` — decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` |
@@ -391,7 +392,7 @@ All Gin-specific middleware wrappers live in `ginmw` for uniform imports.
 
 ## 📊 Verified Statement Coverage Status
 
-Coverage across all 64 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
+Coverage across all 65 packages in `go-libs` is measured using Go's official statement-level coverage tool (`go test -short -coverprofile=coverage.out ./...`):
 
 > **Overall Repository Statement Coverage: 100.0%** (Zero data races across `-race`)
 > **Core Middleware Gate (`ginmw`): 100.0%**
@@ -403,6 +404,7 @@ Coverage across all 64 packages in `go-libs` is measured using Go's official sta
 | `async` | Panic-safe goroutines and bounded concurrency orchestration | **100.0%** |
 | `batcher` | Generic bounded asynchronous event batcher with O(1) ring buffer, overflow policies & graceful drain | **100.0%** |
 | `bodylimit` | HTTP middleware to cap request body sizes | **100.0%** |
+| `budgetguard` | Zero-dependency concurrency-safe UTC daily spend circuit breaker in exact `int64` micro-units | **100.0%** |
 | `buildinfo` | Process build & VCS metadata extraction (`Current`, `Merge`, `Map`, `AnyMap`) | **100.0%** |
 | `cache` | Generic singleflight stampede-protected multi-policy cache with prefix/tag invalidation and `FetchStatus` | **100.0%** |
 | `circuitbreaker` | Outbound resilience 3-state machine (Consecutive & Failure Ratio algorithms) | **100.0%** |
@@ -493,8 +495,8 @@ docker compose -f deploy/docker-compose.observability.yml up --build
 
 | Skill | Path | Covered Packages |
 | :--- | :--- | :--- |
-| **`go-libs` (Umbrella)** | [`skills/go-libs/SKILL.md`](skills/go-libs/SKILL.md) | Full 64-package catalog router, architectural invariants, and truth gates |
-| **`go-libs-resilience`** | [`skills/go-libs-resilience/SKILL.md`](skills/go-libs-resilience/SKILL.md) | `retry`, `batcher`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics`, `tokenmgr` |
+| **`go-libs` (Umbrella)** | [`skills/go-libs/SKILL.md`](skills/go-libs/SKILL.md) | Full 65-package catalog router, architectural invariants, and truth gates |
+| **`go-libs-resilience`** | [`skills/go-libs-resilience/SKILL.md`](skills/go-libs-resilience/SKILL.md) | `retry`, `batcher`, `budgetguard`, `circuitbreaker`, `ratelimit`, `workerpool`, `cache`, `async`, `shutdown`, `fsm`, `clock`, `metrics`, `tokenmgr` |
 | **`go-libs-http-gin`** | [`skills/go-libs-http-gin/SKILL.md`](skills/go-libs-http-gin/SKILL.md) | `ginmw`, `httpmw`, `compress`, `etag`, `loopbackguard`, `reverseproxy`, `sse`, `httpclient`, `httputil`, `pagination`, `idempotency`, `idempotency/pgstore`, `health`, `requestid`, `recovery`, `securityheaders`, `bodylimit`, `tenantguard`, `urlguard`, `validation` |
 | **`go-libs-data-security`** | [`skills/go-libs-data-security/SKILL.md`](skills/go-libs-data-security/SKILL.md) | `db`, `sqlite`, `rbac`, `rbaccontext`, `hmacauth`, `jwks`, `cryptoutil`, `fieldcrypto`, `fileguard`, `oauthstate`, `revocation`, `telemetry`, `logger` |
 | **`go-libs-foundation`** | [`skills/go-libs-foundation/SKILL.md`](skills/go-libs-foundation/SKILL.md) | `apperror`, `buildinfo`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `idgen`, `impersonation`, `markdownutil`, `piimask`, `runtimesettings`, `sliceutil`, `spacedrep`, `maputil`, `stringutil`, `timeutil`, `uuidutil` |

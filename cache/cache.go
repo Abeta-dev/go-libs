@@ -142,6 +142,14 @@ type TypedCache[T any] struct {
 	tagMu     sync.Mutex
 	tagToKeys map[string]map[string]struct{}
 	keyToTags map[string]map[string]struct{}
+
+	swrMu       sync.Mutex
+	swrFresh    map[string]int64
+	swrInFlight map[string]uint64
+	swrCtx      context.Context
+	swrCancel   context.CancelFunc
+	swrClosed   bool
+	swrWG       sync.WaitGroup
 }
 
 func (c *TypedCache[T]) ensureInit() {
@@ -404,12 +412,14 @@ func (c *TypedCache[T]) evictIfNeeded(newKey string) []string {
 	return evicted
 }
 
-// Close stops any background eviction goroutine and releases resources.
+// Close stops any background eviction and stale-while-revalidate refresh
+// goroutines and waits for them to exit cleanly.
 func (c *TypedCache[T]) Close() {
 	c.closeOnce.Do(func() {
 		if c.stopEvict != nil {
 			close(c.stopEvict)
 		}
+		c.closeSWR()
 	})
 }
 
@@ -459,55 +469,6 @@ func (c *TypedCache[T]) storeSampledItem(key string, newValue T, ttl time.Durati
 	}
 	c.putSampledItem(key, item)
 	c.replaceKeyTags(key, tags)
-}
-
-type singleflightPanic struct {
-	value any
-}
-
-func doSingleflight[T any](
-	ctx context.Context,
-	sf *singleflight.Group,
-	key string,
-	fetchFn func(context.Context) (T, error),
-	storeFn func(T),
-) (T, FetchStatus, error) {
-	var executed atomic.Bool
-	ch := sf.DoChan(key, func() (val any, err error) {
-		executed.Store(true)
-		defer func() {
-			if r := recover(); r != nil {
-				val = singleflightPanic{value: r}
-				err = nil
-			}
-		}()
-		bgCtx := context.WithoutCancel(ctx)
-		newValue, fetchErr := fetchFn(bgCtx)
-		if fetchErr != nil {
-			var zero T
-			return zero, fetchErr
-		}
-		storeFn(newValue)
-		return newValue, nil
-	})
-
-	select {
-	case <-ctx.Done():
-		var zero T
-		return zero, "", ctx.Err()
-	case res := <-ch:
-		if sp, ok := res.Val.(singleflightPanic); ok {
-			panic(sp.value)
-		}
-		if res.Err != nil {
-			var zero T
-			return zero, "", res.Err
-		}
-		if executed.Load() {
-			return res.Val.(T), FetchStatusMiss, nil
-		}
-		return res.Val.(T), FetchStatusCoalesced, nil
-	}
 }
 
 func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, ttl time.Duration, tags []string, fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {

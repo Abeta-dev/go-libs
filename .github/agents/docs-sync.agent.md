@@ -24,7 +24,7 @@ Read `AGENTS.md`, `CHANGELOG.md`, `llms.txt`, `scripts/check_docs_guardrails.sh`
 ## Invariants
 
 - Do **not** bump the `vX.Y.Z` release version for docs-only or workflow-only PRs; keep all version tags locked to the current release in `CHANGELOG.md` and `README.md`.
-- Keep the live **64-package** inventory (**51** Depth-0 pure internal leaf packages, **58** minimal-footprint leaf packages, **1579** exported AST symbols) synchronized across all counted files and `docs/CODEGRAPH.md`.
+- Keep the live **65-package** inventory (**52** Depth-0 pure internal leaf packages, **59** minimal-footprint leaf packages, **1608** exported AST symbols) synchronized across all counted files and `docs/CODEGRAPH.md`.
 - Keep `SECURITY.md` marking the active minor series (`0.19.x`, currently `v0.19.0`) as `Active / Current`.
 - Keep companion repository versions (`go-fintech-india`, `go-app-kit`, `cloud-native-observability`) consistent across `docs/index.html`, `README.md`, `AGENTS.md`, `llms.txt`, and `docs/llms.txt`.
 - Never introduce machine-specific workstation paths, secrets, stale Go toolchain versions below `Go 1.26.0`, or removed utility API names.

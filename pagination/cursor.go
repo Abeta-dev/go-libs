@@ -4,8 +4,24 @@ package pagination
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
+	"strings"
+	"time"
 )
+
+// ErrInvalidCursor is returned when an encoded composite cursor is empty,
+// oversized, malformed base64url, missing its delimiter, has a blank ID, or
+// contains an unparseable timestamp.
+var ErrInvalidCursor = errors.New("pagination: invalid cursor")
+
+const maxTimeIDCursorLen = 4096
+
+// TimeIDCursor represents a composite (timestamp, ID) keyset pagination cursor.
+type TimeIDCursor struct {
+	Time time.Time
+	ID   string
+}
 
 // CursorParams holds parsed cursor-based pagination parameters.
 type CursorParams struct {
@@ -70,4 +86,36 @@ func DecodeCursor(cursor string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// EncodeTimeIDCursor encodes a composite (timestamp, id) keyset cursor using
+// unpadded URL-safe Base64 over the canonical RFC3339Nano UTC timestamp + "|" + id.
+func EncodeTimeIDCursor(t time.Time, id string) string {
+	return EncodeCursor(t.UTC().Format(time.RFC3339Nano) + "|" + id)
+}
+
+// DecodeTimeIDCursor strictly decodes a cursor produced by EncodeTimeIDCursor.
+// It returns ErrInvalidCursor if raw is empty, oversized, invalid unpadded
+// base64url, missing the "|" delimiter, has a blank ID, or has an unparseable
+// RFC3339Nano timestamp. The returned Time is normalized to UTC.
+func DecodeTimeIDCursor(raw string) (TimeIDCursor, error) {
+	if raw == "" || len(raw) > maxTimeIDCursorLen {
+		return TimeIDCursor{}, ErrInvalidCursor
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(raw)
+	if err != nil {
+		return TimeIDCursor{}, ErrInvalidCursor
+	}
+	tsStr, id, ok := strings.Cut(string(b), "|")
+	if !ok || strings.TrimSpace(id) == "" {
+		return TimeIDCursor{}, ErrInvalidCursor
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, tsStr)
+	if err != nil {
+		return TimeIDCursor{}, ErrInvalidCursor
+	}
+	return TimeIDCursor{
+		Time: parsed.UTC(),
+		ID:   id,
+	}, nil
 }

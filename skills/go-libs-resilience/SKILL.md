@@ -1,6 +1,6 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, bounded async batching (batcher), per-key CAS proactive token refresh (tokenmgr), caching (background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPStrict, StrictRealIPOptions, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.19.0 (retry, batcher, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, token refresh managers, caches, rate limiters, or state machines.
+description: Resilience, concurrency, bounded async batching (batcher), UTC daily spend circuit breaker (budgetguard), per-key CAS proactive token refresh (tokenmgr), caching (stale-while-revalidate GetOrFetchSWR, background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPStrict, StrictRealIPOptions, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.19.0 (retry, batcher, budgetguard, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, daily spend caps, token refresh managers, caches, rate limiters, or state machines.
 ---
 
 # `go-libs-resilience` Subskill (`@v0.19.0` · `100.0%` coverage)
@@ -8,6 +8,7 @@ description: Resilience, concurrency, bounded async batching (batcher), per-key 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`
 - `github.com/abeta-dev/go-libs/batcher`
+- `github.com/abeta-dev/go-libs/budgetguard`
 - `github.com/abeta-dev/go-libs/circuitbreaker`
 - `github.com/abeta-dev/go-libs/ratelimit`
 - `github.com/abeta-dev/go-libs/workerpool`
@@ -40,7 +41,7 @@ err := retry.Do(ctx, retry.Config{
 
 ## 2. Stampede-Safe Caching with Tag/Prefix Invalidation & `FetchStatus` (`cache`)
 
-Use `cache.NewTypedCache[T]` with `GetOrFetchWithStatus` / `GetOrFetchWithTags` to coalesce concurrent cache misses via singleflight, return `FetchStatus` (`HIT` / `MISS` / `COALESCED`) for `X-BFF-Cache` headers, sweep expired entries proactively in the background across ALL eviction policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) via `WithEvictionInterval`, and invalidate on write-through mutations via `DeletePrefix(prefix)`, `SetWithTags(...)`, and `InvalidateTag("screen:people")`:
+Use `cache.NewTypedCache[T]` with `GetOrFetchWithStatus` / `GetOrFetchWithTags` / `GetOrFetchSWR` to coalesce concurrent cache misses via singleflight, serve stale-while-revalidate hits (`FetchStatusStale`) while running at most one panic-isolated background refresh goroutine drained by `Close()`, return `FetchStatus` (`HIT` / `MISS` / `COALESCED` / `STALE`) for `X-BFF-Cache` headers, sweep expired entries proactively in the background across ALL eviction policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) via `WithEvictionInterval`, and invalidate on write-through mutations via `DeletePrefix(prefix)`, `SetWithTags(...)`, and `InvalidateTag("screen:people")`:
 
 ```go
 memCache := cache.NewTypedCache[TenantConfig](
@@ -77,7 +78,8 @@ memCache.DeletePrefix("screen:people:")
 - Extract client IPs safely behind reverse proxies with `ratelimit.RealIPStrict(r, trusted...)` or `ratelimit.RealIPWithOptions(r, append(ratelimit.StrictRealIPOptions(trusted...), ratelimit.WithIPv6PrefixMask(64))...)` (stops fail-closed at malformed XFF hops, always ignores `X-Real-IP`, and mitigates IPv6 `/64` host-bit rotation; prefer over backward-compatible `RealIP`), combine with `ratelimit.WithTrustedPlatformHeader("CF-Connecting-IP")` behind edge proxies with static CIDRs, or use `ratelimit.WithServerlessPlatformHeader("X-Vercel-Forwarded-For")` on serverless platforms without static proxy CIDRs (both fail closed to `RemoteAddr` on blank/invalid header names or missing/malformed/duplicate headers).
 - Bound memory under distributed IP floods with `ratelimit.WithMaxKeys(100_000)` on `New`, `NewTokenBucket`, `NewSlidingWindow`, and `NewWithLimiterOptions` (which applies `WithMaxKeys` via `MaxKeysSetter.SetMaxKeys` on pre-constructed limiters), evaluate atomically without TOCTOU races via `AllowRemaining(key)`, and customize keys, 429 envelopes, headers, and observer hooks via `NewWithLimiterOptions` (`WithKeyFunc`, `WithOnLimitHandler`, `WithLimitHeaders`, `WithMetrics(Metrics{OnAllow, OnLimit})`).
 
-## 6. Bounded Async Event Batching & Anti-Stampede Token Refresh (`batcher`, `tokenmgr`)
+## 6. Bounded Async Event Batching, Daily Spend Caps & Anti-Stampede Token Refresh (`batcher`, `budgetguard`, `tokenmgr`)
 
 - Buffer high-frequency events or writes using `batcher.New[T](flushFn, batcher.WithFlushSize(100), batcher.WithFlushInterval(time.Second), batcher.WithMaxBuffer(1000), batcher.WithOverflowPolicy(batcher.DropOldest), batcher.WithOnError(errFn))` and register `b.Close(ctx)` with `shutdown.Manager` for guaranteed zero-leak drain.
+- Cap daily UTC paid external API or LLM spend with exact `int64` micro-unit accounting using `budgetguard.New(dailyLimitMicros, budgetguard.WithClock(fn))` (`Allow`, `TrySpend`, `ReserveUSD`, `Refund`, `Snapshot`, `USDToMicros`) with automatic UTC midnight rollover and zero floating-point drift.
 - Deduplicate OAuth/service-token refreshes per key via `tokenmgr.New[K, T](refreshFn, tokenmgr.WithRefreshBefore(2*time.Minute), tokenmgr.WithMaxKeys(4096), tokenmgr.WithClock(fn))` with cold-boot `Seed(key, tok)`, atomic singleflight `ForceRefresh(ctx, key, isStale)` (single-winner `rotated` indicator for single-writer persistence), context-cancelable singleflight waits, and CAS `Invalidate` / `InvalidateIf` protection against stale cache writes.

@@ -5,11 +5,11 @@ set -euo pipefail
 # Leaf Package Import Isolation & Minimal Footprint Gate
 #
 # Guarantees that:
-#   1. Gate 1 (Depth-0 Pure Internal Leaf DAG Isolation): All 51 pure leaf
+#   1. Gate 1 (Depth-0 Pure Internal Leaf DAG Isolation): All 52 pure leaf
 #      packages have zero internal github.com/abeta-dev/go-libs/* production
 #      imports, preventing circular or accidental intra-repo coupling.
 #   2. Gate 2 (Minimal-Footprint Isolated go.mod Sandbox Gate): Importing any
-#      of the 58 lightweight minimal-footprint packages in isolation does NOT
+#      of the 59 lightweight minimal-footprint packages in isolation does NOT
 #      drag heavy third-party dependencies (gin, pgx, opentelemetry) into a
 #      consumer's go.sum or compiled binary.
 # ==============================================================================
@@ -23,6 +23,7 @@ PURE_LEAF_PACKAGES=(
   "async"
   "batcher"
   "bodylimit"
+  "budgetguard"
   "buildinfo"
   "clock"
   "compress"
@@ -77,6 +78,7 @@ LEAF_PACKAGES=(
   "async"
   "batcher"
   "bodylimit"
+  "budgetguard"
   "buildinfo"
   "cache"
   "circuitbreaker"
