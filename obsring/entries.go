@@ -5,6 +5,7 @@ package obsring
 import (
 	"maps"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -14,6 +15,16 @@ const (
 	DefaultLogCapacity = 256
 	// DefaultSpanCapacity is the default bounded capacity for Hub.Spans.
 	DefaultSpanCapacity = 256
+
+	redactedPlaceholder = "[REDACTED]"
+)
+
+var (
+	diagURLUserInfoRedact = regexp.MustCompile(`(?i)(https?://)[^/\s@"'<>?#]+@`)
+	diagKVSecretRedact    = regexp.MustCompile(
+		`(?i)(^|[?&#,\s;({\["'|<])(password|passwd|secret|client_secret|access_token|refresh_token|id_token|api_key|apikey|token|authorization)\s*([:=])\s*(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:bearer|basic|dpop|token)\s+)?[^\s&"',;}\])#<>]+)`,
+	)
+	diagSchemeTokenRedact = regexp.MustCompile(`(?i)\b(bearer|basic|dpop)\s+(?:\[REDACTED\]|[^\s"',;&}\])<>]+)`)
 )
 
 // LogEntry represents one structured diagnostic log record buffered in a Ring.
@@ -51,10 +62,11 @@ type HubSnapshot struct {
 }
 
 type hubConfig struct {
-	logCapacity  int
-	spanCapacity int
-	nowFn        func() time.Time
-	recorderOpts []Option
+	logCapacity   int
+	spanCapacity  int
+	nowFn         func() time.Time
+	valueRedactor func(string) string
+	recorderOpts  []Option
 }
 
 // HubOption configures a Hub created by NewHub.
@@ -98,13 +110,26 @@ func WithHubClock(fn func() time.Time) HubOption {
 	}
 }
 
+// WithValueRedactor registers an additional string scrubber applied after
+// built-in credential redaction to LogEntry.Message, non-sensitive LogEntry.Attrs
+// values, and SpanEntry.Name (for example, piimask.ScrubText). Nil functions are ignored.
+func WithValueRedactor(fn func(string) string) HubOption {
+	return func(c *hubConfig) {
+		if fn != nil {
+			c.valueRedactor = fn
+		}
+	}
+}
+
 // Hub combines bounded Logs and Spans ring buffers with a RED Recorder into a
-// single in-process diagnostics store with defensive map cloning on writes and reads.
+// single in-process diagnostics store with fail-closed credential redaction and
+// defensive map cloning on writes and reads.
 type Hub struct {
-	Logs  *Ring[LogEntry]
-	Spans *Ring[SpanEntry]
-	RED   *Recorder
-	nowFn func() time.Time
+	Logs          *Ring[LogEntry]
+	Spans         *Ring[SpanEntry]
+	RED           *Recorder
+	nowFn         func() time.Time
+	valueRedactor func(string) string
 }
 
 // NewHub creates a Hub initialized with bounded Logs, Spans, and RED components.
@@ -123,16 +148,18 @@ func NewHub(opts ...HubOption) *Hub {
 	recOpts = append(recOpts, WithClock(cfg.nowFn))
 	recOpts = append(recOpts, cfg.recorderOpts...)
 	return &Hub{
-		Logs:  NewRing[LogEntry](cfg.logCapacity),
-		Spans: NewRing[SpanEntry](cfg.spanCapacity),
-		RED:   NewRecorder(recOpts...),
-		nowFn: cfg.nowFn,
+		Logs:          NewRing[LogEntry](cfg.logCapacity),
+		Spans:         NewRing[SpanEntry](cfg.spanCapacity),
+		RED:           NewRecorder(recOpts...),
+		nowFn:         cfg.nowFn,
+		valueRedactor: cfg.valueRedactor,
 	}
 }
 
-// RecordLog stores a defensively cloned LogEntry into Hub.Logs.
-// If entry.Timestamp is zero, it is populated with the hub clock in UTC.
-// Blank levels default to "INFO".
+// RecordLog stores a defensively cloned, credential-redacted LogEntry into Hub.Logs.
+// Sensitive attribute keys are replaced with "[REDACTED]", inline credentials in
+// Message and attribute values are scrubbed, zero timestamps default to UTC now,
+// and blank levels default to "INFO".
 func (h *Hub) RecordLog(entry LogEntry) {
 	if h == nil || h.Logs == nil {
 		return
@@ -141,15 +168,19 @@ func (h *Hub) RecordLog(entry LogEntry) {
 	if cloned.Timestamp.IsZero() {
 		cloned.Timestamp = h.now().UTC()
 	}
-	if level := strings.TrimSpace(cloned.Level); level == "" {
-		cloned.Level = "INFO"
-	} else {
-		cloned.Level = strings.ToUpper(level)
+	cloned.Level = normalizeLogLevel(cloned.Level)
+	cloned.Message = h.redactText(cloned.Message)
+	for k, v := range cloned.Attrs {
+		if isSensitiveAttrKey(k) {
+			cloned.Attrs[k] = redactedPlaceholder
+		} else {
+			cloned.Attrs[k] = h.redactText(v)
+		}
 	}
 	h.Logs.Push(cloned)
 }
 
-// RecordSpan stores a SpanEntry into Hub.Spans.
+// RecordSpan stores a credential-redacted SpanEntry into Hub.Spans.
 // If entry.Timestamp is zero, it is populated with the hub clock in UTC.
 // Negative, NaN, or infinite DurationMs values are clamped to 0.
 func (h *Hub) RecordSpan(entry SpanEntry) {
@@ -162,6 +193,7 @@ func (h *Hub) RecordSpan(entry SpanEntry) {
 	if math.IsNaN(entry.DurationMs) || math.IsInf(entry.DurationMs, 0) || entry.DurationMs < 0 {
 		entry.DurationMs = 0
 	}
+	entry.Name = h.redactText(entry.Name)
 	h.Spans.Push(entry)
 }
 
@@ -239,4 +271,73 @@ func cloneLogEntries(entries []LogEntry) []LogEntry {
 		entries[i] = entries[i].Clone()
 	}
 	return entries
+}
+
+func normalizeLogLevel(raw string) string {
+	switch raw {
+	case "INFO", "WARN", "ERROR", "DEBUG":
+		return raw
+	}
+	if level := strings.TrimSpace(raw); level != "" {
+		return strings.ToUpper(level)
+	}
+	return "INFO"
+}
+
+func (h *Hub) redactText(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	clean := redactDiagnosticText(raw)
+	if h.valueRedactor != nil {
+		clean = h.valueRedactor(clean)
+	}
+	return clean
+}
+
+func redactDiagnosticText(raw string) string {
+	clean := diagURLUserInfoRedact.ReplaceAllString(raw, "${1}"+redactedPlaceholder+"@")
+	clean = diagKVSecretRedact.ReplaceAllString(clean, "${1}${2}${3}"+redactedPlaceholder)
+	clean = diagSchemeTokenRedact.ReplaceAllString(clean, "${1} "+redactedPlaceholder)
+	return clean
+}
+
+var sensitiveKeySubstrings = [...]string{
+	"password",
+	"passwd",
+	"secret",
+	"token",
+	"authorization",
+	"cookie",
+	"apikey",
+	"api_key",
+	"api-key",
+	"credential",
+	"private_key",
+	"private-key",
+	"privatekey",
+	"access_key",
+	"access-key",
+	"accesskey",
+	"session_id",
+	"session-id",
+	"sessionid",
+}
+
+func isSensitiveAttrKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	for _, sub := range sensitiveKeySubstrings {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	for part := range strings.FieldsFuncSeq(lower, func(r rune) bool {
+		return r == '_' || r == '-' || r == '.' || r == ' '
+	}) {
+		switch part {
+		case "otp", "ssn", "cvv", "pin", "auth", "bearer":
+			return true
+		}
+	}
+	return false
 }

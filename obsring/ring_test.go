@@ -174,3 +174,11 @@ func TestRingConcurrentStress(t *testing.T) {
 		t.Fatalf("Len (%d) exceeded Cap (%d)", r.Len(), r.Cap())
 	}
 }
+
+func BenchmarkRingPush(b *testing.B) {
+	r := NewRing[float64](256)
+	b.ReportAllocs()
+	for b.Loop() {
+		r.Push(12.5)
+	}
+}

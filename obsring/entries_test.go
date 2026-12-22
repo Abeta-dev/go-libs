@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -220,6 +221,76 @@ func TestHubConcurrentStress(t *testing.T) {
 	for _, entry := range snap.RecentLogs {
 		if _, leaked := entry.Attrs["mutated"]; leaked {
 			t.Fatalf("defensive Attrs clone failed under concurrency")
+		}
+	}
+}
+
+func TestHubCredentialRedactionAndCustomValueRedactor(t *testing.T) {
+	t.Parallel()
+
+	hub := NewHub(
+		WithValueRedactor(nil),
+		WithValueRedactor(func(s string) string {
+			return strings.ReplaceAll(s, "alice@example.com", "[EMAIL]")
+		}),
+	)
+
+	hub.RecordLog(LogEntry{
+		Level:   "ERROR",
+		Message: "upstream https://svc:top_secret@api.example.com/v1?api_key=ak_live_99 failed Authorization: Bearer jwt_secret_1 for alice@example.com",
+		Attrs: map[string]string{
+			"Authorization": "Bearer hdr_secret_2",
+			"x-api-key":     "ak_hdr_3",
+			"user_otp":      "482910",
+			"password":      "hunter2",
+			"route":         "POST /login",
+			"detail":        "DPoP dpop_proof_4 contact alice@example.com",
+			"empty":         "",
+		},
+	})
+	hub.RecordSpan(SpanEntry{
+		TraceID:    "t1",
+		SpanID:     "s1",
+		Name:       "GET https://u:pw_span@idp.example.com/tok?token=span_tok_5 alice@example.com",
+		Status:     "ERROR",
+		DurationMs: 12,
+	})
+
+	logs := hub.RecentLogs(1)
+	if len(logs) != 1 {
+		t.Fatalf("len(RecentLogs) = %d, want 1", len(logs))
+	}
+	gotLog := logs[0]
+	for _, secret := range []string{"top_secret", "ak_live_99", "jwt_secret_1", "hdr_secret_2", "ak_hdr_3", "482910", "hunter2", "dpop_proof_4", "alice@example.com"} {
+		if strings.Contains(gotLog.Message, secret) {
+			t.Fatalf("LogEntry.Message leaked %q: %q", secret, gotLog.Message)
+		}
+		for k, v := range gotLog.Attrs {
+			if strings.Contains(v, secret) {
+				t.Fatalf("LogEntry.Attrs[%q] leaked %q: %q", k, secret, v)
+			}
+		}
+	}
+	if gotLog.Attrs["Authorization"] != redactedPlaceholder ||
+		gotLog.Attrs["x-api-key"] != redactedPlaceholder ||
+		gotLog.Attrs["user_otp"] != redactedPlaceholder ||
+		gotLog.Attrs["password"] != redactedPlaceholder {
+		t.Fatalf("sensitive attr keys not redacted: %+v", gotLog.Attrs)
+	}
+	if gotLog.Attrs["route"] != "POST /login" || gotLog.Attrs["empty"] != "" {
+		t.Fatalf("non-sensitive attrs modified unexpectedly: %+v", gotLog.Attrs)
+	}
+	if !strings.Contains(gotLog.Message, "[EMAIL]") || !strings.Contains(gotLog.Attrs["detail"], "[EMAIL]") {
+		t.Fatalf("custom value redactor did not run: msg=%q detail=%q", gotLog.Message, gotLog.Attrs["detail"])
+	}
+
+	spans := hub.RecentSpans(1)
+	if len(spans) != 1 {
+		t.Fatalf("len(RecentSpans) = %d, want 1", len(spans))
+	}
+	for _, secret := range []string{"pw_span", "span_tok_5", "alice@example.com"} {
+		if strings.Contains(spans[0].Name, secret) {
+			t.Fatalf("SpanEntry.Name leaked %q: %q", secret, spans[0].Name)
 		}
 	}
 }

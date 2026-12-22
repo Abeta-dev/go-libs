@@ -4,6 +4,7 @@ package obsring
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"runtime/metrics"
@@ -90,9 +91,15 @@ func TestRecorderPercentilesAndWindowEviction(t *testing.T) {
 		t.Fatalf("expected 500ms spike evicted from 4-sample ring, got %+v", rsFast)
 	}
 
-	// Cover zero-sample percentile and zero-request bucket helpers directly.
+	// Cover zero-sample, NaN, Inf, and negative percentile filtering directly.
 	if p50, p95, p99, maxMs := computePercentiles(nil); p50 != 0 || p95 != 0 || p99 != 0 || maxMs != 0 {
 		t.Fatalf("expected zeros for empty samples, got %.2f/%.2f/%.2f/%.2f", p50, p95, p99, maxMs)
+	}
+	if p50, p95, p99, maxMs := computePercentiles([]float64{math.NaN(), math.Inf(1), math.Inf(-1), -2.5}); p50 != 0 || p95 != 0 || p99 != 0 || maxMs != 0 {
+		t.Fatalf("expected zeros for all-invalid samples, got %.2f/%.2f/%.2f/%.2f", p50, p95, p99, maxMs)
+	}
+	if p50, p95, p99, maxMs := computePercentiles([]float64{math.NaN(), -1, 10, math.Inf(1), 20}); p50 != 10 || p95 != 20 || p99 != 20 || maxMs != 20 {
+		t.Fatalf("invalid samples poisoned percentiles: p50=%.2f p95=%.2f p99=%.2f max=%.2f", p50, p95, p99, maxMs)
 	}
 	recSmall.routes.items["/empty"] = &routeBucket{samples: NewRing[float64](4)}
 	foundEmpty := false
@@ -120,12 +127,13 @@ func TestRecorderCardinalityCapsRoutesAndEvents(t *testing.T) {
 	rec.RecordRequest("GET /d", http.StatusNotFound, 4*time.Millisecond)
 	rec.RecordRequest("   ", http.StatusOK, 5*time.Millisecond)
 
-	// Hit existing-key branch under write lock deterministically.
+	// Hit existing-key and double-checked overflow branches under write lock deterministically.
 	rec.routes.mu.Lock()
 	existing := rec.routes.getOrInsertLocked("GET /a")
+	overflowExisting := rec.routes.getOrInsertLocked("GET /overflow-race")
 	rec.routes.mu.Unlock()
-	if existing == nil {
-		t.Fatalf("expected existing bucket for GET /a")
+	if existing == nil || overflowExisting == nil {
+		t.Fatalf("expected existing and overflow buckets for GET /a and GET /overflow-race")
 	}
 
 	rec.IncrementEvent("auth.denied")
@@ -172,9 +180,14 @@ func TestRecorderInFlightAndReset(t *testing.T) {
 	}
 	rec.DecInFlight()
 	rec.DecInFlight()
-	rec.DecInFlight() // Extra dec should clamp to 0 in Snapshot.
+	rec.DecInFlight() // Extra dec must floor at 0 without underflowing below 0.
 	if got := rec.Snapshot().InFlight; got != 0 {
 		t.Fatalf("InFlight after extra dec = %d, want 0", got)
+	}
+	// Verify subsequent IncInFlight immediately reads 1 (no negative drift).
+	rec.IncInFlight()
+	if got := rec.Snapshot().InFlight; got != 1 {
+		t.Fatalf("InFlight after extra dec + inc = %d, want 1", got)
 	}
 
 	rec.RecordRequest("/ping", http.StatusOK, time.Millisecond)
@@ -185,6 +198,10 @@ func TestRecorderInFlightAndReset(t *testing.T) {
 	if snap.TotalRequests != 0 || snap.TotalErrors != 0 || len(snap.Routes) != 0 || len(snap.Events) != 0 {
 		t.Fatalf("expected clean state after Reset, got %+v", snap)
 	}
+	if snap.InFlight != 1 {
+		t.Fatalf("Reset must preserve live InFlight gauge: got %d, want 1", snap.InFlight)
+	}
+	rec.DecInFlight()
 }
 
 type nonFlusherWriter struct {
@@ -373,7 +390,13 @@ func TestRecorderNilAndZeroValueSafety(t *testing.T) {
 		if !called {
 			t.Fatalf("nil/zero recorder middleware failed to invoke next handler")
 		}
+		// Nil next handler must be safe no-op.
+		mw(nil).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	}
+
+	// Active recorder with nil next handler must also be a safe no-op.
+	active := NewRecorder()
+	active.HTTPMiddleware(nil)(nil).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }
 
 func TestRecorderConcurrentStressAndCardinalityBound(t *testing.T) {
@@ -411,6 +434,17 @@ func TestRecorderConcurrentStressAndCardinalityBound(t *testing.T) {
 			defer wg.Done()
 			for range 150 {
 				snap := rec.Snapshot()
+				if snap.TotalErrors != snap.ClientErrors+snap.ServerErrors {
+					t.Errorf("torn totals: TotalErrors=%d != 4xx(%d)+5xx(%d)", snap.TotalErrors, snap.ClientErrors, snap.ServerErrors)
+				}
+				if snap.TotalErrors > snap.TotalRequests {
+					t.Errorf("torn totals: TotalErrors(%d) > TotalRequests(%d)", snap.TotalErrors, snap.TotalRequests)
+				}
+				for _, rs := range snap.Routes {
+					if rs.Errors > rs.Requests || rs.ErrorRate > 1.0 || rs.ErrorRate < 0 {
+						t.Errorf("torn route stats for %s: %+v", rs.Route, rs)
+					}
+				}
 				if len(snap.Routes) > maxRoutes+1 {
 					t.Errorf("routes cardinality exceeded bound: %d > %d", len(snap.Routes), maxRoutes+1)
 				}
@@ -431,5 +465,25 @@ func TestRecorderConcurrentStressAndCardinalityBound(t *testing.T) {
 	}
 	if len(snap.Events) != maxEvents+1 {
 		t.Fatalf("len(Events) = %d, want %d", len(snap.Events), maxEvents+1)
+	}
+}
+
+func BenchmarkRecorderRecordRequest(b *testing.B) {
+	rec := NewRecorder(WithMaxRoutes(64), WithRouteWindowSize(256))
+	rec.RecordRequest("GET /items", http.StatusOK, 5*time.Millisecond)
+	b.ReportAllocs()
+	for b.Loop() {
+		rec.RecordRequest("GET /items", http.StatusOK, 5*time.Millisecond)
+	}
+}
+
+func BenchmarkRecorderRecordRequestOverflow(b *testing.B) {
+	rec := NewRecorder(WithMaxRoutes(2), WithRouteWindowSize(256))
+	rec.RecordRequest("GET /a", http.StatusOK, time.Millisecond)
+	rec.RecordRequest("GET /b", http.StatusOK, time.Millisecond)
+	rec.RecordRequest("GET /overflow-seed", http.StatusOK, time.Millisecond)
+	b.ReportAllocs()
+	for b.Loop() {
+		rec.RecordRequest("GET /random-404-scan", http.StatusNotFound, time.Millisecond)
 	}
 }

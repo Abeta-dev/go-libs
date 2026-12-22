@@ -160,6 +160,12 @@ func (b *boundedRegistry[V]) getOrCreate(raw string) V {
 		b.mu.RUnlock()
 		return val
 	}
+	if key != b.overflow && b.tracked >= b.maxKeys {
+		if val, ok := b.items[b.overflow]; ok {
+			b.mu.RUnlock()
+			return val
+		}
+	}
 	b.mu.RUnlock()
 
 	b.mu.Lock()
@@ -210,7 +216,6 @@ type Recorder struct {
 	nowFn func() time.Time
 
 	totalRequests atomic.Uint64
-	totalErrors   atomic.Uint64
 	status4xx     atomic.Uint64
 	status5xx     atomic.Uint64
 	inFlight      atomic.Int64
@@ -252,12 +257,20 @@ func (r *Recorder) IncInFlight() {
 	r.inFlight.Add(1)
 }
 
-// DecInFlight decrements the in-flight request gauge.
+// DecInFlight decrements the in-flight request gauge without ever underflowing below 0.
 func (r *Recorder) DecInFlight() {
 	if r == nil {
 		return
 	}
-	r.inFlight.Add(-1)
+	for {
+		cur := r.inFlight.Load()
+		if cur <= 0 {
+			return
+		}
+		if r.inFlight.CompareAndSwap(cur, cur-1) {
+			return
+		}
+	}
 }
 
 // RecordRequest records one completed request's route, HTTP status code, and
@@ -276,11 +289,9 @@ func (r *Recorder) RecordRequest(route string, statusCode int, duration time.Dur
 	switch {
 	case statusCode >= http.StatusInternalServerError:
 		r.status5xx.Add(1)
-		r.totalErrors.Add(1)
 		isErr = true
 	case statusCode >= http.StatusBadRequest:
 		r.status4xx.Add(1)
-		r.totalErrors.Add(1)
 		isErr = true
 	}
 
@@ -316,17 +327,23 @@ func (r *Recorder) AddEvent(name string, delta uint64) {
 func (r *Recorder) HTTPMiddleware(routeResolver func(*http.Request) string) func(http.Handler) http.Handler {
 	if r == nil || r.routes == nil {
 		return func(next http.Handler) http.Handler {
+			if next == nil {
+				return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+			}
 			return next
 		}
 	}
 	return func(next http.Handler) http.Handler {
+		if next == nil {
+			return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			start := r.nowFn()
-			r.inFlight.Add(1)
+			r.IncInFlight()
 			sr := &statusRecorder{w: w, statusCode: http.StatusOK}
 			panicked := true
 			defer func() {
-				r.inFlight.Add(-1)
+				r.DecInFlight()
 				status := sr.statusCode
 				if panicked && !sr.headerWritten {
 					status = http.StatusInternalServerError
@@ -351,12 +368,19 @@ func (r *Recorder) Snapshot() DiagnosticsSnapshot {
 			Runtime:    readRuntimeStats(),
 		}
 	}
+	// Load error counters BEFORE totalRequests to match RecordRequest's atomic
+	// write order (totalRequests before status4xx/status5xx), guaranteeing
+	// TotalErrors == ClientErrors + ServerErrors and TotalErrors <= TotalRequests.
+	clientErrs := r.status4xx.Load()
+	serverErrs := r.status5xx.Load()
+	totalErrs := clientErrs + serverErrs
+	totalReqs := max(r.totalRequests.Load(), totalErrs)
 	return DiagnosticsSnapshot{
 		CapturedAt:    r.nowFn().UTC(),
-		TotalRequests: r.totalRequests.Load(),
-		TotalErrors:   r.totalErrors.Load(),
-		ClientErrors:  r.status4xx.Load(),
-		ServerErrors:  r.status5xx.Load(),
+		TotalRequests: totalReqs,
+		TotalErrors:   totalErrs,
+		ClientErrors:  clientErrs,
+		ServerErrors:  serverErrs,
 		InFlight:      max(int64(0), r.inFlight.Load()),
 		Routes:        r.snapshotRoutes(),
 		Events:        r.snapshotEvents(),
@@ -364,16 +388,15 @@ func (r *Recorder) Snapshot() DiagnosticsSnapshot {
 	}
 }
 
-// Reset clears all counters, per-route latency windows, and event counters.
+// Reset clears cumulative request/error counters, per-route latency windows,
+// and event counters without clobbering the live InFlight gauge of active requests.
 func (r *Recorder) Reset() {
 	if r == nil || r.routes == nil || r.events == nil {
 		return
 	}
 	r.totalRequests.Store(0)
-	r.totalErrors.Store(0)
 	r.status4xx.Store(0)
 	r.status5xx.Store(0)
-	r.inFlight.Store(0)
 	r.routes.reset()
 	r.events.reset()
 }
@@ -386,8 +409,10 @@ func (r *Recorder) snapshotRoutes() []RouteStats {
 
 	out := make([]RouteStats, 0, len(entries))
 	for _, entry := range entries {
-		reqs := entry.val.requests.Load()
+		// Load errors BEFORE requests to match RecordRequest write order,
+		// ensuring Errors <= Requests and ErrorRate in [0, 1].
 		errs := entry.val.errors.Load()
+		reqs := max(entry.val.requests.Load(), errs)
 		var errRate float64
 		if reqs > 0 {
 			errRate = float64(errs) / float64(reqs)
@@ -417,14 +442,20 @@ func (r *Recorder) snapshotEvents() map[string]uint64 {
 }
 
 func computePercentiles(samples []float64) (p50, p95, p99, maxMs float64) {
-	if len(samples) == 0 {
+	valid := samples[:0]
+	for _, v := range samples {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+			valid = append(valid, v)
+		}
+	}
+	if len(valid) == 0 {
 		return 0, 0, 0, 0
 	}
-	slices.Sort(samples)
-	return nearestRank(samples, 0.50),
-		nearestRank(samples, 0.95),
-		nearestRank(samples, 0.99),
-		samples[len(samples)-1]
+	slices.Sort(valid)
+	return nearestRank(valid, 0.50),
+		nearestRank(valid, 0.95),
+		nearestRank(valid, 0.99),
+		valid[len(valid)-1]
 }
 
 func nearestRank(sorted []float64, q float64) float64 {
