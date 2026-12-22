@@ -68,11 +68,11 @@ Explicit functional options always win over environment variables (except `OTEL_
 | `OTEL_SDK_DISABLED` | `true` (case-insensitive) unconditionally returns a pure no-op `Provider` before parsing other `OTEL_*` variables. |
 | `OTEL_SERVICE_NAME` | Sets `service.name` (overridden by `WithServiceName`). |
 | `OTEL_RESOURCE_ATTRIBUTES` | W3C baggage-style `k1=v1,k2=v2` resource attributes (percent-decoded). |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base collector URL; `/v1/traces` and `/v1/metrics` are appended. Userinfo, empty hostnames, fragments, and control chars are rejected fail-closed without echoing secrets. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base collector URL; `/v1/traces` and `/v1/metrics` are appended. Userinfo, empty hostnames, fragments, control chars, and explicit non-loopback `http://` URLs without `WithInsecure()` / `OTEL_EXPORTER_OTLP[_<SIGNAL>]_INSECURE=true` are rejected fail-closed without echoing secrets. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full traces URL used as-is (no path appended). |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Full metrics URL used as-is (no path appended). |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Percent-decoded `k=v` headers (signal-specific `TRACES_HEADERS` / `METRICS_HEADERS` override; keys canonicalized via `http.CanonicalHeaderKey`; errors never leak raw values). |
-| `OTEL_EXPORTER_OTLP_INSECURE` | `true` uses `http://` for scheme-less endpoints (default: `https://`; signal-specific `TRACES_INSECURE` / `METRICS_INSECURE` supported). |
+| `OTEL_EXPORTER_OTLP_INSECURE` | `true` uses `http://` for scheme-less endpoints and permits explicit non-loopback `http://` URLs (default: `https://`; loopback `localhost`/`127.0.0.0/8`/`::1` `http://` remains allowed; signal-specific `TRACES_INSECURE` / `METRICS_INSECURE` supported). |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | Only `http/protobuf` (or empty) is accepted; other values fail fast with `ErrInvalidConfig` citing the exact env var name. |
 | `OTEL_EXPORTER_OTLP_COMPRESSION` | `gzip` or `none` (signal-specific overrides supported; overridden by `WithCompression(bool)` / `WithGzip()`). |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` | Positive integer milliseconds per export, bounded against `int64` duration overflow (default `10s`; signal-specific overrides supported). |
@@ -87,8 +87,8 @@ Explicit functional options always win over environment variables (except `OTEL_
 
 ## Shutdown, Rollback & Error Semantics
 
-- `Shutdown(ctx)` is idempotent (`sync.Once`), nil-receiver safe, safe for concurrent calls, flushes both trace and metric pipelines bounded by `ctx`, and returns `errors.Join` across any pipeline shutdown errors.
-- `ForceFlush(ctx)` flushes pending spans and metrics without stopping pipelines, is nil-receiver safe, and joins any flush errors.
+- `Shutdown(ctx)` is idempotent (`sync.Once`), nil-receiver safe, safe for concurrent calls, flushes/shuts down trace and metric pipelines **concurrently** bounded by `ctx` (preventing a stalled trace exporter from starving metrics), and returns `errors.Join` across any pipeline shutdown errors.
+- `ForceFlush(ctx)` flushes pending spans and metrics **concurrently** without stopping pipelines, is nil-receiver safe, and joins any flush errors.
 - Unconfigured or `nil` `*Provider` receivers return real OpenTelemetry no-op providers (`tracenoop.NewTracerProvider()`, `metricnoop.NewMeterProvider()`, no-op propagator), so callers never need nil checks.
 - Invalid configuration fails fast with a wrapped `otlp.ErrInvalidConfig` without ever echoing raw header values or URL userinfo credentials; if metrics initialization fails after traces are built, traces are shut down using a detached 5-second timeout (`context.WithoutCancel(ctx)`) before returning the joined error.
 - `Init` leaves global providers and propagators untouched when initialization fails or when no signal is enabled.

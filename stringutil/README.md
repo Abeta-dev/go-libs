@@ -42,11 +42,12 @@ log.Info("login attempt", "email", stringutil.MaskEmail(req.Email))
 // "invalidemail"         → "**@**"
 
 log.Info("OTP sent", "phone", stringutil.MaskPhone(req.Phone))
-// "+12025550199" → "+*******0199"
-// "9876543210"   → "******3210"
-// "1234"         → "****"
-// "+1234"        → "****"
-// ""             → ""
+// "+12025550199"    → "+*******0199"
+// "+91-98765-43210" → "+********3210"
+// "9876543210"      → "******3210"
+// "1234" / "-1234"  → "****"
+// "+1234" / "12-34" → "****"
+// ""                → ""
 
 // Normalise before DB lookup (always lowercase + trim)
 email := stringutil.TrimAndLower(req.Email)

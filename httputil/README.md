@@ -84,6 +84,6 @@ present, err := httputil.DecodeOptionalJSON(w, r, &req)
 ---
 
 ## 🛡️ Edge Cases Handled
-- **Chunked / HTTP/2 Empty & Whitespace Bodies**: `DecodeOptionalJSON` and `DecodeJSON` read through `http.MaxBytesReader` instead of trusting `r.ContentLength`, safely handling `r == nil`, `r.Body == nil`, `http.NoBody`, and `r.ContentLength == -1` streams containing zero bytes or RFC 8259 JSON whitespace while rejecting non-JSON control characters, trailing tokens, and oversized whitespace floods.
+- **Chunked / HTTP/2 Empty, Null & Trailing-Token Bodies**: `DecodeOptionalJSON` and `DecodeJSON` read through `http.MaxBytesReader` instead of trusting `r.ContentLength`, safely handling `r == nil`, `r.Body == nil`, `http.NoBody`, and `r.ContentLength == -1` streams containing zero bytes or RFC 8259 JSON whitespace while rejecting non-JSON control characters, trailing tokens (`ErrTrailingData` even when `RejectNull: true` receives `null {}` or `null garbage`), and oversized whitespace floods.
 - **HTML Injection Defense**: Disables HTML escaping (`SetEscapeHTML(false)`) where raw strings are intended, while enforcing `X-Content-Type-Options: nosniff` to prevent browser content sniffing.
 - **Unrecognized Error Protection**: If an unexpected raw error (e.g. database connection failure) reaches `ErrorFromDomain`, it automatically obfuscates internal details and returns a safe HTTP 500 response without leaking internal database topology.

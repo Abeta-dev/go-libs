@@ -77,10 +77,15 @@ func AuthRateLimitWithOptions(opts ...ratelimit.Option) gin.HandlerFunc {
 
 // RateLimitWithLimiterOptions applies rate limiting using any ratelimit.Limiter configured
 // with ratelimit options (RealIPOption is an alias for Option), including
-// WithTrustedProxies, WithTrustedIPNets, WithDefaultTrustedProxies, WithIgnoreXRealIP,
-// WithStrictXFFSuffix, WithIPv6PrefixMask, WithKeyFunc, WithOnLimitHandler,
-// WithLimitHeaders, WithMetrics, and WithClock. Forwarding headers are only honoured when
-// the direct peer is inside an explicitly configured trusted proxy range.
+// WithTrustedProxies, WithTrustedIPNets, WithDefaultTrustedProxies,
+// WithTrustedPlatformHeader, WithServerlessPlatformHeader, WithIgnoreXRealIP,
+// WithStrictXFFSuffix, WithIPv6PrefixMask, WithMaxKeys, WithKeyFunc,
+// WithOnLimitHandler, WithLimitHeaders, WithMetrics, and WithClock. Forwarding
+// headers are only honoured when the direct peer is inside an explicitly configured
+// trusted proxy range (or when WithServerlessPlatformHeader is explicitly set).
+// When WithMaxKeys is provided and limiter implements ratelimit.MaxKeysSetter
+// (including *ratelimit.TokenBucketLimiter and *ratelimit.SlidingWindowLimiter),
+// SetMaxKeys is applied automatically.
 func RateLimitWithLimiterOptions(limiter ratelimit.Limiter, opts ...ratelimit.RealIPOption) gin.HandlerFunc {
 	return wrapRateLimitMiddleware(ratelimit.NewWithLimiterOptions(limiter, opts...))
 }

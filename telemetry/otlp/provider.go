@@ -69,40 +69,51 @@ func (p *Provider) MetricsEnabled() bool { return p != nil && p.mp != nil }
 // Enabled reports whether any signal is active. When false the Provider is a pure no-op.
 func (p *Provider) Enabled() bool { return p != nil && (p.tp != nil || p.mp != nil) }
 
-// ForceFlush flushes pending spans and metrics without stopping the pipelines.
+// ForceFlush flushes pending spans and metrics concurrently without stopping the pipelines,
+// so a stalled trace exporter never starves metrics (or vice versa).
 // Safe to call on a nil or unconfigured Provider and concurrently from multiple goroutines.
 func (p *Provider) ForceFlush(ctx context.Context) error {
 	if p == nil {
 		return nil
 	}
-	var errs []error
-	if p.tp != nil {
-		errs = append(errs, p.tp.ForceFlush(ctx))
-	}
-	if p.mp != nil {
-		errs = append(errs, p.mp.ForceFlush(ctx))
-	}
-	return errors.Join(errs...)
+	return p.runSignals(ctx, (*sdktrace.TracerProvider).ForceFlush, (*sdkmetric.MeterProvider).ForceFlush)
 }
 
-// Shutdown flushes and stops both pipelines. It is safe to call on a nil Provider, more than once,
-// and from multiple goroutines; every call returns the result of the first. Pass a context with a
-// deadline to bound the final flush.
+// Shutdown flushes and stops both pipelines concurrently. It is safe to call on a nil Provider,
+// more than once, and from multiple goroutines; every call returns the result of the first.
+// Pass a context with a deadline to bound the final flush.
 func (p *Provider) Shutdown(ctx context.Context) error {
 	if p == nil {
 		return nil
 	}
 	p.once.Do(func() {
-		var errs []error
-		if p.tp != nil {
-			errs = append(errs, p.tp.Shutdown(ctx))
-		}
-		if p.mp != nil {
-			errs = append(errs, p.mp.Shutdown(ctx))
-		}
-		p.err = errors.Join(errs...)
+		p.err = p.runSignals(ctx, (*sdktrace.TracerProvider).Shutdown, (*sdkmetric.MeterProvider).Shutdown)
 	})
 	return p.err
+}
+
+func (p *Provider) runSignals(
+	ctx context.Context,
+	traceOp func(*sdktrace.TracerProvider, context.Context) error,
+	metricOp func(*sdkmetric.MeterProvider, context.Context) error,
+) error {
+	var (
+		traceErr  error
+		metricErr error
+		wg        sync.WaitGroup
+	)
+	if p.tp != nil {
+		wg.Go(func() {
+			traceErr = traceOp(p.tp, ctx)
+		})
+	}
+	if p.mp != nil {
+		wg.Go(func() {
+			metricErr = metricOp(p.mp, ctx)
+		})
+	}
+	wg.Wait()
+	return errors.Join(traceErr, metricErr)
 }
 
 // New builds an instance-scoped Provider from options and OpenTelemetry environment variables

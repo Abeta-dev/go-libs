@@ -210,6 +210,21 @@ func (l *TokenBucketLimiter) Limit() int {
 	return capVal
 }
 
+// SetMaxKeys updates the bounded LRU key capacity of the limiter at runtime,
+// immediately evicting the oldest entries if the current bucket count exceeds n.
+// Non-positive values are ignored.
+func (l *TokenBucketLimiter) SetMaxKeys(n int) {
+	if l == nil || n <= 0 {
+		return
+	}
+	l.mu.Lock()
+	l.maxKeys = n
+	for len(l.buckets) > l.maxKeys {
+		l.evictOldest()
+	}
+	l.mu.Unlock()
+}
+
 // Allow reports whether 1 event may occur now.
 func (l *TokenBucketLimiter) Allow(key string) bool {
 	return l.AllowN(key, 1)
