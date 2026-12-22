@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `fileguard`: Hardened `Verify` archive inspection to track normalized, case-insensitive entry names across the ZIP central directory and fail closed with `ErrUnsafeContent` on exact, case-variant, or path-normalized duplicate archive entries, preventing parser-differential archive smuggling.
+
 ## [0.18.0] - 2026-12-21
 
 ### Security

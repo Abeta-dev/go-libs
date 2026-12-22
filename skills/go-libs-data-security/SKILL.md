@@ -57,7 +57,7 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 
 ## 3b. Upload Verification, OAuth2 State/PKCE & Token Revocation (`fileguard`, `oauthstate`, `revocation`)
 
-- **`fileguard`**: Verify untrusted uploads against magic bytes, SVG/HTML/XML masquerades, ZIP/OOXML zip-bomb limits (`WithMaxZipEntries`, `WithMaxUncompressedBytes`, `WithMaxCompressionRatio`), ZipSlip path traversal, and VBA/ActiveX/OLE/executable macros via `fileguard.New(...)` / `fileguard.Verify(data, declaredMIME, opts...)`.
+- **`fileguard`**: Verify untrusted uploads against magic bytes, SVG/HTML/XML masquerades, ZIP/OOXML zip-bomb limits (`WithMaxZipEntries`, `WithMaxUncompressedBytes`, `WithMaxCompressionRatio`), ZipSlip path traversal, case-insensitive duplicate archive entries, and VBA/ActiveX/OLE/executable macros via `fileguard.New(...)` / `fileguard.Verify(data, declaredMIME, opts...)`.
 - **`oauthstate`**: Generate RFC 7636 S256 PKCE pairs (`GeneratePKCE`, `VerifyPKCE`), CSRF state tokens (`GenerateState`), AES-256-GCM AAD-bound expiring selection tokens (`NewSealer`, `Seal`, `Open`), and classify permanent vs. transient OAuth errors (`ClassifyOAuthError`, `IsPermanentOAuthError`).
 - **`revocation`**: Enforce fail-closed JTI (`IsTokenRevoked`) and subject-cutoff (`IsSubjectRevokedBefore`) revocation checks backed by a pluggable `Backend` (`MemoryBackend` reference implementation) with bounded positive/negative LRU caching (`NewChecker`, `WithPositiveTTL`, `WithNegativeTTL`, `WithTokenNegativeTTL`, `WithMaxEntries`, `WithFailOpen(false)`).
 
