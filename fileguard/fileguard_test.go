@@ -901,6 +901,215 @@ func TestVerify_ExternalOOXMLHyperlinksOLE2LegacyCSVAndTightMarkup(t *testing.T)
 	})
 }
 
+func TestVerify_XMPMetadataAndPolyglotHardening(t *testing.T) {
+	t.Parallel()
+
+	xmpWithXMLDecl := []byte(
+		"<?xpacket begin=\"\xef\xbb\xbf\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+			"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+			"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"XMP Core 6.0\">\n" +
+			"  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:online=\"https://example.com/ns\">\n" +
+			"    <rdf:Description rdf:about=\"\" dc:title=\"Quarterly Report > v1\" online:flag=\"1\"/>\n" +
+			"  </rdf:RDF>\n" +
+			"</x:xmpmeta>\n" +
+			"                    \n" +
+			"<?xpacket end=\"w\"?>",
+	)
+	xmpWithoutXMLDecl := []byte(
+		"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>\n" +
+			"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF/></x:xmpmeta>\n" +
+			"<?xpacket end='r'?>",
+	)
+	xmpWithBOMBeforeXML := []byte(
+		"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+			"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"></x:xmpmeta><?xpacket end=\"w\"?>",
+	)
+
+	jpegHeader := []byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10}
+	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00}
+	pdfHeader := []byte("%PDF-1.7\n1 0 obj\n<< /Type /Metadata /Subtype /XML >>\nstream\n")
+	webpHeader := []byte("RIFF\x24\x00\x00\x00WEBP")
+	gifHeader := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00")
+
+	// 1. Legitimate XMP-bearing JPEG, PNG, PDF, WebP, and GIF payloads MUST be allowed.
+	validCases := []struct {
+		name     string
+		data     []byte
+		declared string
+		wantMIME string
+	}{
+		{"jpeg_xmp_with_xml_decl", append(bytes.Clone(jpegHeader), xmpWithXMLDecl...), "image/jpeg", "image/jpeg"},
+		{"png_xmp_with_bom_xml_decl", append(bytes.Clone(pngHeader), xmpWithBOMBeforeXML...), "image/png", "image/png"},
+		{"pdf_two_xmp_packets", append(append(bytes.Clone(pdfHeader), xmpWithoutXMLDecl...), append([]byte("\nendstream\n"), xmpWithXMLDecl...)...), "application/pdf", "application/pdf"},
+		{"webp_xmp_after_binary_angle_bracket", append(append(bytes.Clone(webpHeader), []byte("<a\x00\x01")...), xmpWithXMLDecl...), "image/webp", "image/webp"},
+		{"gif_xmp_without_xml_decl", append(append(bytes.Clone(gifHeader), []byte("<note>ok</note>")...), xmpWithoutXMLDecl...), "image/gif", "image/gif"},
+	}
+	for _, tc := range validCases {
+		res, err := fileguard.Verify(tc.data, tc.declared)
+		if err != nil || res.DetectedMIME != tc.wantMIME {
+			t.Fatalf("valid %s = (%+v, %v), want %s", tc.name, res, err, tc.wantMIME)
+		}
+	}
+
+	// 2. XXE, active markup, inline event handlers, bare <?xml, and malformed/unclosed XMP MUST be rejected.
+	maliciousCases := []struct {
+		name     string
+		data     []byte
+		declared string
+	}{
+		{
+			"xxe_entity_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><!ENTITY xxe SYSTEM "file:///etc/passwd"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"xxe_param_entity_outside_xmp",
+			append(bytes.Clone(pngHeader), []byte(`<!ENTITY%pe SYSTEM "file:///etc/passwd">`)...),
+			"image/png",
+		},
+		{
+			"doctype_inside_xmp",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><!DOCTYPE rdf [<!ENTITY x "1">]></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"script_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><script>alert(1)</script></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"svg_inside_xmp",
+			append(bytes.Clone(pngHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><svg onload=alert(1)/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/png",
+		},
+		{
+			"iframe_inside_xmp",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><iframe src="https://evil.example"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"javascript_scheme_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description rdf:about="javascript:alert(1)"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"vbscript_scheme_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description rdf:about="vbscript:msgbox(1)"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"event_handler_inside_xmp_quoted_gt",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description title="a>b" onclick="alert(1)"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"event_handler_outside_xmp",
+			append(bytes.Clone(pngHeader), []byte(`<div title="a>b" onload="alert(1)">x</div>`)...),
+			"image/png",
+		},
+		{
+			"event_handler_in_xml_prolog",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0" onload="alert(1)"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"event_handler_in_xpacket_begin_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" onload="alert(1)"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"bare_xml_polyglot_outside_xmp_jpeg",
+			append(bytes.Clone(jpegHeader), []byte(`<?xml version="1.0" encoding="UTF-8"?><root/>`)...),
+			"image/jpeg",
+		},
+		{
+			"bare_xml_polyglot_outside_xmp_pdf",
+			append(bytes.Clone(pdfHeader), []byte(`<?xml version="1.0"?><evil/>`)...),
+			"application/pdf",
+		},
+		{
+			"second_xml_decl_after_xmpmeta",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><?xml version="1.0"?></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"unclosed_xpacket_with_xml",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>`)...),
+			"image/jpeg",
+		},
+		{
+			"unclosed_xpacket_without_xml",
+			append(bytes.Clone(pngHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>`)...),
+			"image/png",
+		},
+		{
+			"unclosed_xpacket_header_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_begin_attr",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_malformed_close_not_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket_bad?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_nested_begin_instead_of_end",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket begin=""?><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_xmpmeta",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><other xmlns="adobe:ns:meta/"></other><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_spoofed_xmpmeta_tag_and_eof",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta_fake/><x:xmpmeta<?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_closing_xmpmeta",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_adobe_namespace",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="https://other.example/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_non_xml_prolog",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?>junk<x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_extra_tag_in_xml_prolog",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><!DOCTYPE x?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_exceeds_max_packet_bytes",
+			append(append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/">`+strings.Repeat(" ", 260<<10)+`</x:xmpmeta><?xpacket end="w"?>`)...), []byte("\n")...),
+			"application/pdf",
+		},
+		{
+			"xpacket_short_body_triggers_index_bounds",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?>x<?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+	}
+	for _, tc := range maliciousCases {
+		if _, err := fileguard.Verify(tc.data, tc.declared); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("malicious %s err = %v, want ErrUnsafeContent", tc.name, err)
+		}
+	}
+}
+
 func ExampleVerify() {
 	pdf := []byte("%PDF-1.7\n%sample")
 	res, err := fileguard.Verify(pdf, "application/pdf", fileguard.WithAllowedMIMEs("application/pdf"))
