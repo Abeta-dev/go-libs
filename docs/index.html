@@ -1815,8 +1815,8 @@ func main() {
         name: "configlayer",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency generic layered configuration resolver supporting last-wins and most-restrictive merge policies, string allowlists, and hard bounds clamping.",
-        exports: ["MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"]
+        desc: "Zero-dependency generic layered configuration resolver supporting last-wins, most-restrictive, and monotonic positive-cap merge policies, 64-bit integer rules, string allowlists, and hard bounds clamping.",
+        exports: ["MergePolicy", "PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"]
       },
       {
         name: "cryptoutil",
