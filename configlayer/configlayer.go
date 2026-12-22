@@ -22,6 +22,13 @@ const (
 	PolicyMostRestrictiveAND
 	// PolicyMostRestrictiveOR selects true if any non-nil layer specifies true.
 	PolicyMostRestrictiveOR
+	// PolicyPositiveCap selects the tightest positive upper cap across non-nil
+	// numeric layers. Zero (or non-positive) values represent unlimited / no cap:
+	// a non-positive candidate never relaxes an active positive cap, a positive
+	// candidate replaces an unlimited state, and when both values are positive the
+	// strictly smaller cap wins (ties preserve earlier layer provenance). Negative
+	// resolved values are clamped to zero (Clamped = true).
+	PolicyPositiveCap
 )
 
 // String returns a human-readable identifier for p.
@@ -37,6 +44,8 @@ func (p MergePolicy) String() string {
 		return "most_restrictive_and"
 	case PolicyMostRestrictiveOR:
 		return "most_restrictive_or"
+	case PolicyPositiveCap:
+		return "positive_cap"
 	default:
 		return "unknown"
 	}
@@ -49,6 +58,16 @@ type IntRule struct {
 	Default int
 	Min     int
 	Max     int
+	Policy  MergePolicy
+}
+
+// Int64Rule defines resolution defaults, clamping bounds, and merge semantics for
+// a 64-bit integer configuration key. When both Min and Max are zero, clamping is disabled.
+type Int64Rule struct {
+	Key     string
+	Default int64
+	Min     int64
+	Max     int64
 	Policy  MergePolicy
 }
 
@@ -86,10 +105,24 @@ type Resolution[T any] struct {
 	Clamped      bool
 }
 
+type signedInt interface {
+	~int | ~int64
+}
+
 // ResolveInt evaluates layers against rule using rule.Policy and applies hard
 // [Min, Max] clamping when bounds are configured.
 func ResolveInt(rule IntRule, layers ...Layer[int]) Resolution[int] {
-	val := rule.Default
+	return resolveOrdered(rule.Default, rule.Min, rule.Max, rule.Policy, layers)
+}
+
+// ResolveInt64 evaluates layers against rule using rule.Policy and applies hard
+// [Min, Max] clamping when bounds are configured.
+func ResolveInt64(rule Int64Rule, layers ...Layer[int64]) Resolution[int64] {
+	return resolveOrdered(rule.Default, rule.Min, rule.Max, rule.Policy, layers)
+}
+
+func resolveOrdered[T signedInt](def, minVal, maxVal T, policy MergePolicy, layers []Layer[T]) Resolution[T] {
+	val := def
 	winner := DefaultLayerName
 	hasValue := false
 
@@ -104,17 +137,23 @@ func ResolveInt(rule IntRule, layers ...Layer[int]) Resolution[int] {
 			hasValue = true
 			continue
 		}
-		if shouldAdoptInt(rule.Policy, val, candidate) {
+		if shouldAdoptOrdered(policy, val, candidate) {
 			val = candidate
 			winner = layer.Name
 		}
 	}
 
 	clamped := false
-	if rule.Min != 0 || rule.Max != 0 {
-		val, clamped = clampInt(val, rule.Min, rule.Max)
+	if policy == PolicyPositiveCap && val < 0 {
+		val = 0
+		clamped = true
 	}
-	return Resolution[int]{
+	if minVal != 0 || maxVal != 0 {
+		var boundClamped bool
+		val, boundClamped = clampOrdered(val, minVal, maxVal)
+		clamped = clamped || boundClamped
+	}
+	return Resolution[T]{
 		Value:        val,
 		WinningLayer: winner,
 		Clamped:      clamped,
@@ -191,18 +230,26 @@ func ResolveString(rule StringRule, layers ...Layer[string]) Resolution[string] 
 	}
 }
 
-func shouldAdoptInt(policy MergePolicy, current, candidate int) bool {
+func shouldAdoptOrdered[T signedInt](policy MergePolicy, current, candidate T) bool {
 	switch policy {
 	case PolicyMostRestrictiveMin:
 		return candidate < current
 	case PolicyMostRestrictiveMax:
 		return candidate > current
+	case PolicyPositiveCap:
+		if candidate <= 0 {
+			return false
+		}
+		if current <= 0 {
+			return true
+		}
+		return candidate < current
 	default:
 		return true
 	}
 }
 
-func clampInt(val, minVal, maxVal int) (int, bool) {
+func clampOrdered[T signedInt](val, minVal, maxVal T) (T, bool) {
 	clamped := false
 	if maxVal >= minVal {
 		if val < minVal {
