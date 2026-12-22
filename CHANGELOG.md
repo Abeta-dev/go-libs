@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `stringutil`: Fixed zero-masking PII leaks in `MaskEmail` and `MaskPhone` for short inputs — `MaskEmail` now masks 1-rune local parts as `"*@domain"` and 2-rune local parts as `"<r1>*@domain"` (preserving `"<r1><r2>***@domain"` for 3+ runes), rejects missing domains (such as `"user@"`) as `"**@**"`, trims surrounding/adjacent whitespace, and returns `""` for empty or whitespace-only inputs; `MaskPhone` now masks inputs with 4 or fewer runes (including `<= 4` runes after a leading `'+'`, such as `"1234"`, `"+1234"`, and `"+ 1234"`) as `"****"` instead of returning them unmasked, and returns `""` for empty or whitespace-only inputs.
+
+### Changed
+- **Behaviour (`stringutil.MaskEmail`, `stringutil.MaskPhone`)**: Empty and whitespace-only inputs now return `""` instead of `"**@**"` / `"****"`, 1- and 2-rune email local parts (`"a@example.com"`, `"ab@example.com"`) now return `"*@example.com"` / `"a*@example.com"` instead of passing through unmasked, and 4-character phone numbers (`"1234"`, `"+1234"`) now return `"****"` instead of passing through unmasked.
+
 ## [0.18.0] - 2026-12-21
 
 ### Security

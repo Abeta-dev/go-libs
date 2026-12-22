@@ -41,42 +41,79 @@ func TestTruncate(t *testing.T) {
 
 func TestMaskEmail(t *testing.T) {
 	tests := []struct {
+		name  string
 		email string
 		want  string
 	}{
-		{"john.doe@example.com", "jo******@example.com"},
-		{"a@example.com", "a@example.com"},
-		{"ab@example.com", "ab@example.com"},
-		{"invalidemail", "**@**"},
-		{"", "**@**"},
+		{name: "standard_long_local", email: "john.doe@example.com", want: "jo******@example.com"},
+		{name: "three_char_local", email: "abc@example.com", want: "ab*@example.com"},
+		{name: "two_char_local", email: "ab@example.com", want: "a*@example.com"},
+		{name: "one_char_local", email: "a@example.com", want: "*@example.com"},
+		{name: "short_domain_one_char_local", email: "a@b.com", want: "*@b.com"},
+		{name: "short_domain_two_char_local", email: "ab@b.com", want: "a*@b.com"},
+		{name: "utf8_one_rune_local", email: "李@example.com", want: "*@example.com"},
+		{name: "utf8_two_rune_local", email: "李雷@example.com", want: "李*@example.com"},
+		{name: "utf8_three_rune_local", email: "日本語@example.com", want: "日本*@example.com"},
+		{name: "utf8_accented_local", email: "josé.silva@empresa.com.br", want: "jo********@empresa.com.br"},
+		{name: "surrounding_whitespace", email: "  a@example.com  ", want: "*@example.com"},
+		{name: "whitespace_before_at", email: "a @example.com", want: "*@example.com"},
+		{name: "whitespace_after_at", email: "ab@ example.com", want: "a*@example.com"},
+		{name: "multiple_at_uses_last", email: "a@b@example.com", want: "a@*@example.com"},
+		{name: "missing_at", email: "invalidemail", want: "**@**"},
+		{name: "missing_local", email: "@example.com", want: "**@**"},
+		{name: "missing_domain", email: "user@", want: "**@**"},
+		{name: "only_at", email: "@", want: "**@**"},
+		{name: "repeated_at_missing_domain", email: "@@@", want: "**@**"},
+		{name: "empty", email: "", want: ""},
+		{name: "whitespace_only", email: "   \t\n  ", want: ""},
 	}
 
 	for _, tt := range tests {
-		got := stringutil.MaskEmail(tt.email)
-		assert.Equal(t, tt.want, got, "MaskEmail(%q)", tt.email)
+		t.Run(tt.name, func(t *testing.T) {
+			got := stringutil.MaskEmail(tt.email)
+			assert.Equal(t, tt.want, got, "MaskEmail(%q)", tt.email)
+		})
 	}
 }
 
 func TestMaskPhone(t *testing.T) {
 	tests := []struct {
+		name  string
 		input string
 		want  string
 	}{
-		{"+919876543210", "+********3210"},
-		{"+14155552671", "+*******2671"},
-		{"+447911123456", "+********3456"},
-		{"+1234", "+1234"},
-		{"+123", "****"},
-		{"123", "****"},
-		{"1234", "1234"},
-		{"1234567", "***4567"},
-		{"9876543210", "******3210"},
-		{"", "****"},
+		{name: "empty", input: "", want: ""},
+		{name: "whitespace_only", input: "   \t\r\n  ", want: ""},
+		{name: "plus_only", input: "+", want: "****"},
+		{name: "one_digit", input: "1", want: "****"},
+		{name: "three_digits", input: "123", want: "****"},
+		{name: "four_digits", input: "1234", want: "****"},
+		{name: "four_digits_whitespace", input: "  1234  ", want: "****"},
+		{name: "plus_three_digits", input: "+123", want: "****"},
+		{name: "plus_four_digits", input: "+1234", want: "****"},
+		{name: "plus_space_four_digits", input: "+ 1234", want: "****"},
+		{name: "five_digits", input: "12345", want: "*2345"},
+		{name: "plus_five_digits", input: "+12345", want: "+*2345"},
+		{name: "plus_space_five_digits", input: "+ 12345", want: "+*2345"},
+		{name: "seven_digits", input: "1234567", want: "***4567"},
+		{name: "ten_digits", input: "9876543210", want: "******3210"},
+		{name: "e164_in", input: "+919876543210", want: "+********3210"},
+		{name: "e164_us", input: "+14155552671", want: "+*******2671"},
+		{name: "e164_uk", input: "+447911123456", want: "+********3456"},
+		{name: "e164_trimmed", input: "  +919876543210  ", want: "+********3210"},
+		{name: "utf8_four_runes", input: "１２３４", want: "****"},
+		{name: "utf8_plus_four_runes", input: "+１２３４", want: "****"},
+		{name: "utf8_five_runes", input: "１２３４５", want: "*２３４５"},
+		{name: "utf8_plus_five_runes", input: "+１２３４５", want: "+*２３４５"},
+		{name: "utf8_emoji_short", input: "📞123", want: "****"},
+		{name: "utf8_emoji_long", input: "📞12345", want: "**2345"},
 	}
 
 	for _, tt := range tests {
-		got := stringutil.MaskPhone(tt.input)
-		assert.Equal(t, tt.want, got, "MaskPhone(%q)", tt.input)
+		t.Run(tt.name, func(t *testing.T) {
+			got := stringutil.MaskPhone(tt.input)
+			assert.Equal(t, tt.want, got, "MaskPhone(%q)", tt.input)
+		})
 	}
 }
 
