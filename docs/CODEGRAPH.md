@@ -9,8 +9,8 @@ This deterministic AST index maps every production package, internal/external de
 | Metric | Measured Value |
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
-| **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1647` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Indexed Go Packages** | `65` (`52` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1694` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -24,6 +24,7 @@ This deterministic AST index maps every production package, internal/external de
 | `bodylimit` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 4 |
 | `buildinfo` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 8 |
 | `cache` | 1 | 0 | `clock`, `metrics` | `golang.org/x/sync/singleflight` | 58 |
+| `cacheepoch` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 47 |
 | `circuitbreaker` | 1 | 2 | `clock`, `metrics` | _stdlib only_ | 23 |
 | `clock` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 37 |
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 25 |
@@ -142,6 +143,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Item` (`cache/cache.go:36`), `Metrics` (`cache/cache.go:43`), `EvictionPolicy` (`cache/cache.go:50`), `Option` (`cache/cache.go:72`), `Cache` (`cache/cache.go:109`), `TypedCache` (`cache/cache.go:123`), `MemoryCache` (`cache/cache.go:417`), `FetchStatus` (`cache/tags.go:12`), `InvalidatingCache` (`cache/tags.go:30`)
 - **Functions / Methods**: `WithEvictionPolicy` (`cache/cache.go:65`), `WithClock` (`cache/cache.go:76`), `WithMetrics` (`cache/cache.go:85`), `WithEvictionInterval` (`cache/cache.go:93`), `WithCapacity` (`cache/cache.go:102`), `NewTypedCache` (`cache/cache.go:190`), `*TypedCache.Close` (`cache/cache.go:408`), `NewMemoryCache` (`cache/cache.go:420`), `*TypedCache.GetOrFetch` (`cache/cache.go:538`), `*TypedCache.Get` (`cache/cache.go:544`), `*TypedCache.Set` (`cache/cache.go:586`), `*TypedCache.Len` (`cache/cache.go:619`), `*TypedCache.Delete` (`cache/cache.go:638`), `*fifoBackend.Get` (`cache/fifo.go:63`), `*fifoBackend.Set` (`cache/fifo.go:73`), `*fifoBackend.GetOrFetch` (`cache/fifo.go:108`), `*fifoBackend.GetOrFetchWithStatus` (`cache/fifo.go:115`), `*fifoBackend.Delete` (`cache/fifo.go:120`), `*fifoBackend.DeletePrefix` (`cache/fifo.go:133`), `*fifoBackend.Len` (`cache/fifo.go:138`), `*lfuBackend.Get` (`cache/lfu.go:112`), `*lfuBackend.Set` (`cache/lfu.go:122`), `*lfuBackend.GetOrFetch` (`cache/lfu.go:160`), `*lfuBackend.GetOrFetchWithStatus` (`cache/lfu.go:167`), `*lfuBackend.Delete` (`cache/lfu.go:172`), `*lfuBackend.DeletePrefix` (`cache/lfu.go:185`), `*lfuBackend.Len` (`cache/lfu.go:190`), `*lruBackend.Get` (`cache/lru.go:62`), `*lruBackend.Set` (`cache/lru.go:72`), `*lruBackend.GetOrFetch` (`cache/lru.go:108`), `*lruBackend.GetOrFetchWithStatus` (`cache/lru.go:115`), `*lruBackend.Delete` (`cache/lru.go:120`), `*lruBackend.DeletePrefix` (`cache/lru.go:133`), `*lruBackend.Len` (`cache/lru.go:138`), `FetchStatus.String` (`cache/tags.go:25`), `*TypedCache.GetOrFetchWithStatus` (`cache/tags.go:54`), `*TypedCache.GetOrFetchWithTags` (`cache/tags.go:60`), `*TypedCache.SetWithTags` (`cache/tags.go:79`), `*TypedCache.DeletePrefix` (`cache/tags.go:90`), `*TypedCache.InvalidateTag` (`cache/tags.go:135`), `*TypedCache.InvalidateTags` (`cache/tags.go:141`)
 - **Constants / Vars**: `DefaultCapacity` (`cache/cache.go:19`), `EvictionSampledLRU` (`cache/cache.go:54`), `EvictionLRU` (`cache/cache.go:56`), `EvictionLFU` (`cache/cache.go:58`), `EvictionFIFO` (`cache/cache.go:60`), `FetchStatusHit` (`cache/tags.go:16`), `FetchStatusMiss` (`cache/tags.go:18`), `FetchStatusCoalesced` (`cache/tags.go:21`)
+
+### `cacheepoch` (47 symbols)
+
+- **Types / Interfaces / Structs**: `Epochs` (`cacheepoch/epoch.go:33`), `MiddlewareOption` (`cacheepoch/middleware.go:20`), `Option` (`cacheepoch/service.go:40`), `Service` (`cacheepoch/service.go:122`), `MemoryStoreOption` (`cacheepoch/store.go:31`), `Store` (`cacheepoch/store.go:52`), `MemoryStore` (`cacheepoch/store.go:64`)
+- **Functions / Methods**: `Epochs.String` (`cacheepoch/epoch.go:39`), `FormatHeader` (`cacheepoch/epoch.go:45`), `ParseHeader` (`cacheepoch/epoch.go:58`), `WithHeaderName` (`cacheepoch/middleware.go:25`), `WithUserIDFunc` (`cacheepoch/middleware.go:40`), `WithExposeHeader` (`cacheepoch/middleware.go:49`), `Middleware` (`cacheepoch/middleware.go:69`), `*epochResponseWriter.Header` (`cacheepoch/middleware.go:113`), `*epochResponseWriter.WriteHeader` (`cacheepoch/middleware.go:117`), `*epochResponseWriter.Write` (`cacheepoch/middleware.go:130`), `*epochResponseWriter.Flush` (`cacheepoch/middleware.go:137`), `*epochResponseWriter.Unwrap` (`cacheepoch/middleware.go:146`), `WithTTL` (`cacheepoch/service.go:45`), `WithMaxEntries` (`cacheepoch/service.go:55`), `WithClock` (`cacheepoch/service.go:65`), `WithReadTimeout` (`cacheepoch/service.go:75`), `WithOnError` (`cacheepoch/service.go:85`), `WithMaxInflight` (`cacheepoch/service.go:94`), `NewService` (`cacheepoch/service.go:141`), `*Service.Len` (`cacheepoch/service.go:178`), `*Service.Epochs` (`cacheepoch/service.go:194`), `*Service.BumpGlobal` (`cacheepoch/service.go:230`), `*Service.BumpUser` (`cacheepoch/service.go:253`), `WithStoreMaxUsers` (`cacheepoch/store.go:38`), `NewMemoryStore` (`cacheepoch/store.go:74`), `*MemoryStore.Len` (`cacheepoch/store.go:91`), `*MemoryStore.ReadEpochs` (`cacheepoch/store.go:103`), `*MemoryStore.BumpGlobal` (`cacheepoch/store.go:127`), `*MemoryStore.BumpUser` (`cacheepoch/store.go:148`)
+- **Constants / Vars**: `DefaultHeaderName` (`cacheepoch/epoch.go:18`), `ErrInvalidHeader` (`cacheepoch/epoch.go:30`), `DefaultTTL` (`cacheepoch/service.go:17`), `DefaultMaxEntries` (`cacheepoch/service.go:19`), `DefaultReadTimeout` (`cacheepoch/service.go:21`), `DefaultMaxInflight` (`cacheepoch/service.go:23`), `ErrTooManyInflight` (`cacheepoch/service.go:28`), `DefaultMaxStoreUsers` (`cacheepoch/store.go:15`), `ErrNilStore` (`cacheepoch/store.go:19`), `ErrEmptyUserID` (`cacheepoch/store.go:21`), `ErrEpochOverflow` (`cacheepoch/store.go:23`)
 
 ### `circuitbreaker` (23 symbols)
 
@@ -474,7 +481,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1647` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 65-package module (`1694` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)
