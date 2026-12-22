@@ -61,6 +61,16 @@ func makeJPEGSegment(marker byte, payload []byte) []byte {
 	return out
 }
 
+func makeValidSOF0Segment() []byte {
+	// Precision=8, Height=1, Width=1, Nf=1 (id=1, hv=0x11, tq=0).
+	return makeJPEGSegment(0xC0, []byte{8, 0, 1, 0, 1, 1, 1, 0x11, 0})
+}
+
+func makeValidSOSSegment() []byte {
+	// Ns=1, Cs1=1, Td1/Ta1=0, Ss=0, Se=63, Ah/Al=0 (length = 6 + 2*1 = 8).
+	return makeJPEGSegment(0xDA, []byte{1, 1, 0, 0, 63, 0})
+}
+
 func makePNGChunk(chunkType string, payload []byte) []byte {
 	out := make([]byte, 12+len(payload))
 	binary.BigEndian.PutUint32(out[0:4], uint32(len(payload)))
@@ -198,7 +208,7 @@ func collectPNGChunkTypes(t *testing.T, data []byte) []string {
 	return types
 }
 
-func TestStripImageMetadata_JPEGStripsMetadataAndPreservesICC(t *testing.T) {
+func TestStripImageMetadata_JPEGStripsMetadataAndPreservesAllowlistedAPP(t *testing.T) {
 	t.Parallel()
 
 	baseJPEG := encodeTestJPEG(t)
@@ -207,22 +217,38 @@ func TestStripImageMetadata_JPEGStripsMetadataAndPreservesICC(t *testing.T) {
 		t.Fatalf("decode base JPEG: %v", err)
 	}
 
+	jfifPayload := []byte("JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+	jfxxPayload := []byte("JFXX\x00\x10embedded-thumb-secret")
 	exifPayload := append([]byte("Exif\x00\x00II*\x00GPS:37.7749,-122.4194"), []byte{0xFF, 0xD8, 0xFF, 0xD9}...)
 	xmpPayload := []byte("http://ns.adobe.com/xap/1.0/\x00<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">camera-serial</x:xmpmeta><?xpacket end=\"w\"?>")
 	iccPayload := append([]byte("ICC_PROFILE\x00\x01\x01sRGB-COLOR-DATA"), []byte{0xFF, 0xE1, 0x00, 0x02}...)
+	mpfPayload := []byte("MPF\x00MM\x00*secondary-jpeg-gps-secret")
+	metaAPP3Payload := []byte("Meta\x00\x00kodak-exif-secret")
+	jumbfAPP11Payload := []byte("JP\x00\x01c2pa-author-secret")
 	duckyPayload := []byte("Ducky\x00\x01\x00\x04picture-info")
 	iptcPayload := []byte("Photoshop 3.0\x008BIMiptc-author")
+	adobeAPP14Payload := []byte{'A', 'd', 'o', 'b', 'e', 0, 100, 0, 0, 0, 0, 1}
+	nonAdobeAPP14Payload := []byte("NotAdobeCustomSecretPayload")
+	app15Payload := []byte("vendor-app15-secret")
 	comPayload := []byte("camera-comment-secret")
 	postScanCom := []byte("trailing-comment-secret")
 
 	withMeta := injectJPEGSegments(
 		baseJPEG,
 		[][]byte{
+			makeJPEGSegment(0xE0, jfifPayload),
+			makeJPEGSegment(0xE0, jfxxPayload),
 			makeJPEGSegment(0xE1, exifPayload),
 			makeJPEGSegment(0xE1, xmpPayload),
 			makeJPEGSegment(0xE2, iccPayload),
+			makeJPEGSegment(0xE2, mpfPayload),
+			makeJPEGSegment(0xE3, metaAPP3Payload),
+			makeJPEGSegment(0xEB, jumbfAPP11Payload),
 			makeJPEGSegment(0xEC, duckyPayload),
 			makeJPEGSegment(0xED, iptcPayload),
+			makeJPEGSegment(0xEE, adobeAPP14Payload),
+			makeJPEGSegment(0xEE, nonAdobeAPP14Payload),
+			makeJPEGSegment(0xEF, app15Payload),
 			makeJPEGSegment(0xFE, comPayload),
 		},
 		[][]byte{
@@ -245,10 +271,16 @@ func TestStripImageMetadata_JPEGStripsMetadataAndPreservesICC(t *testing.T) {
 	}
 
 	for _, forbidden := range [][]byte{
+		[]byte("embedded-thumb-secret"),
 		[]byte("GPS:37.7749"),
 		[]byte("camera-serial"),
+		[]byte("secondary-jpeg-gps-secret"),
+		[]byte("kodak-exif-secret"),
+		[]byte("c2pa-author-secret"),
 		[]byte("picture-info"),
 		[]byte("iptc-author"),
+		[]byte("NotAdobeCustomSecretPayload"),
+		[]byte("vendor-app15-secret"),
 		[]byte("camera-comment-secret"),
 		[]byte("trailing-comment-secret"),
 	} {
@@ -256,18 +288,22 @@ func TestStripImageMetadata_JPEGStripsMetadataAndPreservesICC(t *testing.T) {
 			t.Fatalf("cleaned JPEG still contains forbidden metadata %q", forbidden)
 		}
 	}
-	if !bytes.Contains(cleaned, iccPayload) {
-		t.Fatalf("cleaned JPEG lost APP2 ICC_PROFILE payload")
+	for _, preserved := range [][]byte{jfifPayload, iccPayload, adobeAPP14Payload} {
+		if !bytes.Contains(cleaned, preserved) {
+			t.Fatalf("cleaned JPEG lost allowlisted APP payload %q", preserved)
+		}
 	}
 
 	markers := collectJPEGMarkers(t, cleaned)
-	for _, removed := range []byte{0xE1, 0xEC, 0xED, 0xFE} {
+	for _, removed := range []byte{0xE1, 0xE3, 0xEB, 0xEC, 0xED, 0xEF, 0xFE} {
 		if slices.Contains(markers, removed) {
 			t.Fatalf("marker 0x%02X remained after stripping", removed)
 		}
 	}
-	if !slices.Contains(markers, 0xE2) {
-		t.Fatalf("APP2 ICC marker 0xE2 missing after stripping")
+	for _, kept := range []byte{0xE0, 0xE2, 0xEE} {
+		if !slices.Contains(markers, kept) {
+			t.Fatalf("allowlisted marker 0x%02X missing after stripping", kept)
+		}
 	}
 
 	decoded, err := jpeg.Decode(bytes.NewReader(cleaned))
@@ -302,8 +338,9 @@ func TestStripImageMetadata_JPEGCleanAndSpecialFraming(t *testing.T) {
 		t.Fatalf("mutating output aliased input slice")
 	}
 
-	// Synthetic multi-scan progressive JPEG with TEM, fill 0xFF bytes, FF 00 byte-stuffing,
-	// RST0..RST7 restart markers (including fill byte before RST0), APP0, APP2, and strippable APP1/COM.
+	// Synthetic multi-scan progressive JPEG with SOF0, TEM, fill 0xFF bytes,
+	// FF 00 byte-stuffing, RST0..RST7 restart markers (including fill byte before
+	// RST0), APP0 (JFIF), APP2 (ICC), and strippable APP1/COM.
 	var framed bytes.Buffer
 	framed.Write([]byte{0xFF, 0xD8})                        // SOI
 	framed.Write([]byte{0xFF, 0x01})                        // TEM before strip
@@ -311,10 +348,11 @@ func TestStripImageMetadata_JPEGCleanAndSpecialFraming(t *testing.T) {
 	framed.Write(makeJPEGSegment(0xE1, []byte("Exif\x00"))) // APP1 (stripped)
 	framed.Write([]byte{0xFF, 0x01})                        // TEM after strip
 	framed.Write(makeJPEGSegment(0xE0, []byte("JFIF\x00"))) // APP0 (preserved)
-	framed.Write(makeJPEGSegment(0xDA, []byte{1, 2, 3, 4})) // SOS #1
+	framed.Write(makeValidSOF0Segment())                    // SOF0
+	framed.Write(makeValidSOSSegment())                     // SOS #1
 	framed.Write([]byte{0x12, 0xFF, 0x00, 0x34, 0xFF, 0xFF, 0xD0, 0x56, 0xFF, 0xD7, 0x78})
 	framed.Write(makeJPEGSegment(0xFE, []byte("between-scans"))) // COM (stripped)
-	framed.Write(makeJPEGSegment(0xDA, []byte{5, 6}))            // SOS #2
+	framed.Write(makeValidSOSSegment())                          // SOS #2
 	framed.Write([]byte{0xAB, 0xFF, 0x00, 0xCD})
 	framed.Write([]byte{0xFF, 0xFF, 0xD9}) // EOI with fill byte
 
@@ -339,7 +377,7 @@ func TestStripImageMetadata_JPEGCleanAndSpecialFraming(t *testing.T) {
 	}
 }
 
-func TestStripImageMetadata_PNGStripsMetadataAndPreservesColorChunks(t *testing.T) {
+func TestStripImageMetadata_PNGStripsMetadataAndPreservesAllowlistedChunks(t *testing.T) {
 	t.Parallel()
 
 	basePNG := encodeTestPNG(t)
@@ -354,18 +392,21 @@ func TestStripImageMetadata_PNGStripsMetadataAndPreservesColorChunks(t *testing.
 	cHRMChunk := makePNGChunk("cHRM", make([]byte, 32))
 	pHYsChunk := makePNGChunk("pHYs", []byte{0, 0, 0x0B, 0x13, 0, 0, 0x0B, 0x13, 1})
 	bKGDChunk := makePNGChunk("bKGD", []byte{0, 0xFF, 0, 0xFF, 0, 0xFF})
+	cICPChunk := makePNGChunk("cICP", []byte{1, 13, 0, 1})
 	exifBefore := makePNGChunk("eXIf", []byte("MM\x00*exif-before-idat"))
 	tEXtBefore := makePNGChunk("tEXt", []byte("Author\x00Alice"))
 	iTXtBefore := makePNGChunk("iTXt", []byte("Description\x00\x00\x00\x00\x00GPS:12.97,77.59"))
 	zTXtBefore := makePNGChunk("zTXt", makeZTXtPayload(t, "Comment", "secret-compressed-comment"))
 	tIMEBefore := makePNGChunk("tIME", []byte{0x07, 0xEA, 0x0C, 0x16, 0x0A, 0x1E, 0x00})
+	dSIGBefore := makePNGChunk("dSIG", []byte("cms-signature-secret"))
+	privBefore := makePNGChunk("prVW", []byte("private-thumbnail-secret"))
 	exifAfter := makePNGChunk("eXIf", []byte("II*\x00exif-after-idat"))
 	tEXtAfter := makePNGChunk("tEXt", []byte("Software\x00SecretTool"))
 
 	withMeta := injectPNGChunks(
 		t,
 		basePNG,
-		[][]byte{sRGBChunk, iCCPChunk, exifBefore, tEXtBefore, gAMAChunk, cHRMChunk, iTXtBefore, zTXtBefore, pHYsChunk, bKGDChunk, tIMEBefore},
+		[][]byte{sRGBChunk, iCCPChunk, cICPChunk, exifBefore, tEXtBefore, gAMAChunk, cHRMChunk, iTXtBefore, zTXtBefore, dSIGBefore, privBefore, pHYsChunk, bKGDChunk, tIMEBefore},
 		[][]byte{exifAfter, tEXtAfter},
 	)
 
@@ -378,12 +419,12 @@ func TestStripImageMetadata_PNGStripsMetadataAndPreservesColorChunks(t *testing.
 	}
 
 	types := collectPNGChunkTypes(t, cleaned)
-	for _, removed := range []string{"eXIf", "tEXt", "iTXt", "zTXt", "tIME"} {
+	for _, removed := range []string{"eXIf", "tEXt", "iTXt", "zTXt", "tIME", "dSIG", "prVW"} {
 		if slices.Contains(types, removed) {
 			t.Fatalf("chunk %q remained after stripping: %v", removed, types)
 		}
 	}
-	for _, kept := range []string{"IHDR", "sRGB", "iCCP", "gAMA", "cHRM", "pHYs", "bKGD", "IDAT", "IEND"} {
+	for _, kept := range []string{"IHDR", "sRGB", "iCCP", "cICP", "gAMA", "cHRM", "pHYs", "bKGD", "IDAT", "IEND"} {
 		if !slices.Contains(types, kept) {
 			t.Fatalf("required chunk %q missing after stripping: %v", kept, types)
 		}
@@ -393,6 +434,8 @@ func TestStripImageMetadata_PNGStripsMetadataAndPreservesColorChunks(t *testing.
 		[]byte("exif-before-idat"),
 		[]byte("Alice"),
 		[]byte("GPS:12.97,77.59"),
+		[]byte("cms-signature-secret"),
+		[]byte("private-thumbnail-secret"),
 		[]byte("exif-after-idat"),
 		[]byte("SecretTool"),
 	} {
@@ -494,13 +537,52 @@ func TestStripImageMetadata_ErrorsFailClosed(t *testing.T) {
 
 	pngSig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 	validIHDR := makePNGChunk("IHDR", make([]byte, 13))
+	badLenIHDR := makePNGChunk("IHDR", make([]byte, 12))
+	validIDAT := makePNGChunk("IDAT", []byte{0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01})
 	validIEND := makePNGChunk("IEND", nil)
+	validTEXT := makePNGChunk("tEXt", []byte("k\x00v"))
+	unknownCritical := makePNGChunk("FOOB", []byte{1, 2})
 
 	highBitChunk := append(bytes.Clone(pngSig), []byte{0x80, 0x00, 0x00, 0x00, 't', 'E', 'X', 't', 0, 0, 0, 0}...)
 	invalidTypeChunk := append(bytes.Clone(pngSig), []byte{0x00, 0x00, 0x00, 0x00, 't', 'E', 'X', '!', 0, 0, 0, 0}...)
 	overflowChunk := append(bytes.Clone(pngSig), []byte{0x00, 0x00, 0x00, 0x20, 't', 'E', 'X', 't', 0, 0, 0, 0}...)
-	nonZeroIEND := append(bytes.Clone(pngSig), makePNGChunk("IEND", []byte{0x01})...)
-	trailingPNG := append(append(bytes.Clone(pngSig), validIEND...), 0x00)
+
+	badCRCPNG := bytes.Join([][]byte{pngSig, bytes.Clone(validIHDR), validIDAT, validIEND}, nil)
+	badCRCPNG[len(pngSig)+len(validIHDR)-1] ^= 0xFF
+
+	nonZeroIEND := bytes.Join([][]byte{pngSig, validIHDR, validIDAT, makePNGChunk("IEND", []byte{0x01})}, nil)
+	trailingPNG := append(bytes.Join([][]byte{pngSig, validIHDR, validIDAT, validIEND}, nil), 0x00)
+	duplicateIHDR := bytes.Join([][]byte{pngSig, validIHDR, validIHDR, validIDAT, validIEND}, nil)
+	nonConsecutiveIDAT := bytes.Join([][]byte{pngSig, validIHDR, validIDAT, validTEXT, validIDAT, validIEND}, nil)
+
+	// Exceeds maxMetadataSegments (16384) for JPEG and PNG DoS protection.
+	var manyJPEGSegs bytes.Buffer
+	manyJPEGSegs.Write([]byte{0xFF, 0xD8})
+	emptyAPP1 := makeJPEGSegment(0xE1, nil)
+	for range 16385 {
+		manyJPEGSegs.Write(emptyAPP1)
+	}
+	manyJPEGSegs.Write([]byte{0xFF, 0xD9})
+
+	var manyPNGChunks bytes.Buffer
+	manyPNGChunks.Write(pngSig)
+	manyPNGChunks.Write(validIHDR)
+	for range 16385 {
+		manyPNGChunks.Write(validTEXT)
+	}
+	manyPNGChunks.Write(validIDAT)
+	manyPNGChunks.Write(validIEND)
+
+	sof0 := makeValidSOF0Segment()
+	sos := makeValidSOSSegment()
+	jpegPrefixSOFSOS := func(tail ...byte) []byte {
+		var b bytes.Buffer
+		b.Write([]byte{0xFF, 0xD8})
+		b.Write(sof0)
+		b.Write(sos)
+		b.Write(tail)
+		return b.Bytes()
+	}
 
 	cases := []struct {
 		name    string
@@ -510,6 +592,11 @@ func TestStripImageMetadata_ErrorsFailClosed(t *testing.T) {
 		{"nil_payload", nil, fileguard.ErrEmptyPayload},
 		{"empty_payload", []byte{}, fileguard.ErrEmptyPayload},
 		{"jpeg_soi_only", []byte{0xFF, 0xD8}, fileguard.ErrMalformedImage},
+		{"jpeg_soi_eoi_no_sof_sos", []byte{0xFF, 0xD8, 0xFF, 0xD9}, fileguard.ErrMalformedImage},
+		{"jpeg_sof_without_sos", bytes.Join([][]byte{{0xFF, 0xD8}, sof0, {0xFF, 0xD9}}, nil), fileguard.ErrMalformedImage},
+		{"jpeg_sos_without_sof", bytes.Join([][]byte{{0xFF, 0xD8}, sos, {0x11, 0xFF, 0xD9}}, nil), fileguard.ErrMalformedImage},
+		{"jpeg_sos_short_payload", bytes.Join([][]byte{{0xFF, 0xD8}, sof0, {0xFF, 0xDA, 0x00, 0x02, 0x11, 0xFF, 0xD9}}, nil), fileguard.ErrMalformedImage},
+		{"jpeg_sos_invalid_ns_length", bytes.Join([][]byte{{0xFF, 0xD8}, sof0, makeJPEGSegment(0xDA, []byte{2, 1, 0, 0, 63, 0}), {0x11, 0xFF, 0xD9}}, nil), fileguard.ErrMalformedImage},
 		{"jpeg_non_ff_marker", []byte{0xFF, 0xD8, 0x00, 0x01}, fileguard.ErrMalformedImage},
 		{"jpeg_trailing_ff_marker", []byte{0xFF, 0xD8, 0xFF}, fileguard.ErrMalformedImage},
 		{"jpeg_unexpected_ff00_marker", []byte{0xFF, 0xD8, 0xFF, 0x00, 0xFF, 0xD9}, fileguard.ErrMalformedImage},
@@ -519,20 +606,29 @@ func TestStripImageMetadata_ErrorsFailClosed(t *testing.T) {
 		{"jpeg_seg_len_lt_2", []byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01, 0xFF, 0xD9}, fileguard.ErrMalformedImage},
 		{"jpeg_truncated_seg_payload", []byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10, 0x01, 0x02}, fileguard.ErrMalformedImage},
 		{"jpeg_missing_eoi_after_seg", []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x01, 0x02}, fileguard.ErrMalformedImage},
-		{"jpeg_trailing_bytes_after_eoi", []byte{0xFF, 0xD8, 0xFF, 0xD9, 0x00}, fileguard.ErrMalformedImage},
-		{"jpeg_sos_scan_no_ff", []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22}, fileguard.ErrMalformedImage},
-		{"jpeg_sos_scan_trailing_ff", []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0xFF}, fileguard.ErrMalformedImage},
-		{"jpeg_sos_scan_ends_after_ff00", []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0xFF, 0x00}, fileguard.ErrMalformedImage},
-		{"jpeg_sos_scan_ends_after_rst", []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0xFF, 0xD0}, fileguard.ErrMalformedImage},
-		{"jpeg_sos_scan_multi_ff_00", []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0xFF, 0xFF, 0x00, 0xFF, 0xD9}, fileguard.ErrMalformedImage},
+		{"jpeg_trailing_bytes_after_eoi", jpegPrefixSOFSOS(0x11, 0xFF, 0xD9, 0x00), fileguard.ErrMalformedImage},
+		{"jpeg_sos_scan_no_ff", jpegPrefixSOFSOS(0x11, 0x22), fileguard.ErrMalformedImage},
+		{"jpeg_sos_scan_trailing_ff", jpegPrefixSOFSOS(0x11, 0xFF), fileguard.ErrMalformedImage},
+		{"jpeg_sos_scan_ends_after_ff00", jpegPrefixSOFSOS(0x11, 0xFF, 0x00), fileguard.ErrMalformedImage},
+		{"jpeg_sos_scan_ends_after_rst", jpegPrefixSOFSOS(0x11, 0xFF, 0xD0), fileguard.ErrMalformedImage},
+		{"jpeg_sos_scan_multi_ff_00", jpegPrefixSOFSOS(0x11, 0xFF, 0xFF, 0x00, 0xFF, 0xD9), fileguard.ErrMalformedImage},
+		{"jpeg_too_many_segments", manyJPEGSegs.Bytes(), fileguard.ErrMalformedImage},
 		{"png_signature_only", pngSig, fileguard.ErrMalformedImage},
 		{"png_truncated_chunk_header", append(bytes.Clone(pngSig), 0x00, 0x00, 0x00, 0x01, 't', 'E'), fileguard.ErrMalformedImage},
 		{"png_length_gt_max_int32", highBitChunk, fileguard.ErrMalformedImage},
 		{"png_invalid_chunk_type", invalidTypeChunk, fileguard.ErrMalformedImage},
 		{"png_length_overflow", overflowChunk, fileguard.ErrMalformedImage},
-		{"png_missing_iend", append(bytes.Clone(pngSig), validIHDR...), fileguard.ErrMalformedImage},
+		{"png_bad_crc", badCRCPNG, fileguard.ErrMalformedImage},
+		{"png_missing_ihdr_first", bytes.Join([][]byte{pngSig, validIEND}, nil), fileguard.ErrMalformedImage},
+		{"png_ihdr_wrong_length", bytes.Join([][]byte{pngSig, badLenIHDR, validIDAT, validIEND}, nil), fileguard.ErrMalformedImage},
+		{"png_duplicate_ihdr", duplicateIHDR, fileguard.ErrMalformedImage},
+		{"png_unknown_critical_chunk", bytes.Join([][]byte{pngSig, validIHDR, unknownCritical, validIDAT, validIEND}, nil), fileguard.ErrMalformedImage},
+		{"png_missing_idat", bytes.Join([][]byte{pngSig, validIHDR, validIEND}, nil), fileguard.ErrMalformedImage},
+		{"png_non_consecutive_idat", nonConsecutiveIDAT, fileguard.ErrMalformedImage},
+		{"png_missing_iend", bytes.Join([][]byte{pngSig, validIHDR, validIDAT}, nil), fileguard.ErrMalformedImage},
 		{"png_nonzero_iend", nonZeroIEND, fileguard.ErrMalformedImage},
 		{"png_trailing_bytes_after_iend", trailingPNG, fileguard.ErrMalformedImage},
+		{"png_too_many_chunks", manyPNGChunks.Bytes(), fileguard.ErrMalformedImage},
 	}
 
 	for _, tc := range cases {
@@ -550,12 +646,24 @@ func TestStripImageMetadata_ErrorsFailClosed(t *testing.T) {
 }
 
 func FuzzStripImageMetadata(f *testing.F) {
+	pngSig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	validIHDR := makePNGChunk("IHDR", make([]byte, 13))
+	validIDAT := makePNGChunk("IDAT", []byte{0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01})
+	validTEXT := makePNGChunk("tEXt", []byte("k\x00v"))
+	validIEND := makePNGChunk("IEND", nil)
+	validJPEG := bytes.Join([][]byte{
+		{0xFF, 0xD8},
+		makeJPEGSegment(0xE1, []byte("Exif\x00\x00")),
+		makeValidSOF0Segment(),
+		makeValidSOSSegment(),
+		{0x12, 0xFF, 0x00, 0xFF, 0xD0, 0xFF, 0xD9},
+	}, nil)
+
 	f.Add([]byte{})
 	f.Add([]byte{0xFF, 0xD8, 0xFF, 0xD9})
-	f.Add([]byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x06, 'E', 'x', 'i', 'f', 0xFF, 0xD9})
-	f.Add([]byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x12, 0xFF, 0x00, 0xFF, 0xD0, 0xFF, 0xD9})
-	f.Add([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82})
-	f.Add([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 2, 't', 'E', 'X', 't', 'a', 'b', 0, 0, 0, 0, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0, 0, 0, 0})
+	f.Add(validJPEG)
+	f.Add(bytes.Join([][]byte{pngSig, validIHDR, validIDAT, validIEND}, nil))
+	f.Add(bytes.Join([][]byte{pngSig, validIHDR, validTEXT, validIDAT, validIEND}, nil))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00"))
 	f.Add([]byte("%PDF-1.7\n"))
 

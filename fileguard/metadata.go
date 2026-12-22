@@ -6,50 +6,107 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"math"
 )
 
 // ErrMalformedImage is returned when a JPEG or PNG container has truncated
-// headers, invalid segment or chunk lengths, out-of-bounds payloads, trailing
-// data past the container terminator, or missing EOI/IEND markers.
+// headers, invalid segment or chunk lengths, invalid PNG CRC-32 checksums,
+// out-of-bounds payloads, missing required structural markers/chunks,
+// unknown critical PNG chunks, excessive segment/chunk counts, trailing data
+// past the container terminator, or missing EOI/IEND markers.
 var ErrMalformedImage = errors.New("fileguard: malformed image container")
 
 const (
-	jpegMarkerPrefix = 0xFF
-	jpegMarkerTEM    = 0x01
-	jpegMarkerRST0   = 0xD0
-	jpegMarkerRST7   = 0xD7
-	jpegMarkerSOI    = 0xD8
-	jpegMarkerEOI    = 0xD9
-	jpegMarkerSOS    = 0xDA
-	jpegMarkerAPP1   = 0xE1
-	jpegMarkerAPP12  = 0xEC
-	jpegMarkerAPP13  = 0xED
-	jpegMarkerCOM    = 0xFE
+	maxMetadataSegments = 16384
 
-	pngChunkOverhead = 12 // 4-byte length + 4-byte type + 4-byte CRC
-	pngChunkEXIf     = uint32('e')<<24 | uint32('X')<<16 | uint32('I')<<8 | uint32('f')
-	pngChunkTEXT     = uint32('t')<<24 | uint32('E')<<16 | uint32('X')<<8 | uint32('t')
-	pngChunkITXt     = uint32('i')<<24 | uint32('T')<<16 | uint32('X')<<8 | uint32('t')
-	pngChunkZTXt     = uint32('z')<<24 | uint32('T')<<16 | uint32('X')<<8 | uint32('t')
-	pngChunkTIME     = uint32('t')<<24 | uint32('I')<<16 | uint32('M')<<8 | uint32('E')
-	pngChunkIEND     = uint32('I')<<24 | uint32('E')<<16 | uint32('N')<<8 | uint32('D')
+	jpegMarkerPrefix    = 0xFF
+	jpegMarkerTEM       = 0x01
+	jpegMarkerSOFMin    = 0xC0
+	jpegMarkerSOFMax    = 0xCF
+	jpegMarkerDHT       = 0xC4
+	jpegMarkerJPG       = 0xC8
+	jpegMarkerDAC       = 0xCC
+	jpegMarkerRST0      = 0xD0
+	jpegMarkerRST7      = 0xD7
+	jpegMarkerSOI       = 0xD8
+	jpegMarkerEOI       = 0xD9
+	jpegMarkerSOS       = 0xDA
+	jpegMarkerAPP0      = 0xE0
+	jpegMarkerAPP2      = 0xE2
+	jpegMarkerAPP14     = 0xEE
+	jpegMarkerAPP15     = 0xEF
+	jpegMarkerCOM       = 0xFE
+	jpegAdobeMinPayload = 12
+
+	pngChunkOverhead        = 12 // 4-byte length + 4-byte type + 4-byte CRC
+	pngIHDRLen              = 13
+	pngAncillaryBit  uint32 = 0x20 << 24
+
+	// Critical PNG chunks (ISO/IEC 15948).
+	pngChunkIHDR = uint32('I')<<24 | uint32('H')<<16 | uint32('D')<<8 | uint32('R')
+	pngChunkPLTE = uint32('P')<<24 | uint32('L')<<16 | uint32('T')<<8 | uint32('E')
+	pngChunkIDAT = uint32('I')<<24 | uint32('D')<<16 | uint32('A')<<8 | uint32('T')
+	pngChunkIEND = uint32('I')<<24 | uint32('E')<<16 | uint32('N')<<8 | uint32('D')
+
+	// Safe W3C PNG 3rd Edition rendering, color, transparency, and APNG ancillary chunks.
+	pngChunkICCP = uint32('i')<<24 | uint32('C')<<16 | uint32('C')<<8 | uint32('P')
+	pngChunkSRGB = uint32('s')<<24 | uint32('R')<<16 | uint32('G')<<8 | uint32('B')
+	pngChunkGAMA = uint32('g')<<24 | uint32('A')<<16 | uint32('M')<<8 | uint32('A')
+	pngChunkCHRM = uint32('c')<<24 | uint32('H')<<16 | uint32('R')<<8 | uint32('M')
+	pngChunkSBIT = uint32('s')<<24 | uint32('B')<<16 | uint32('I')<<8 | uint32('T')
+	pngChunkCICP = uint32('c')<<24 | uint32('I')<<16 | uint32('C')<<8 | uint32('P')
+	pngChunkMDCV = uint32('m')<<24 | uint32('D')<<16 | uint32('C')<<8 | uint32('V')
+	pngChunkCLLI = uint32('c')<<24 | uint32('L')<<16 | uint32('L')<<8 | uint32('I')
+	pngChunkTRNS = uint32('t')<<24 | uint32('R')<<16 | uint32('N')<<8 | uint32('S')
+	pngChunkBKGD = uint32('b')<<24 | uint32('K')<<16 | uint32('G')<<8 | uint32('D')
+	pngChunkPHYS = uint32('p')<<24 | uint32('H')<<16 | uint32('Y')<<8 | uint32('s')
+	pngChunkSPLT = uint32('s')<<24 | uint32('P')<<16 | uint32('L')<<8 | uint32('T')
+	pngChunkACTL = uint32('a')<<24 | uint32('c')<<16 | uint32('T')<<8 | uint32('L')
+	pngChunkFCTL = uint32('f')<<24 | uint32('c')<<16 | uint32('T')<<8 | uint32('L')
+	pngChunkFDAT = uint32('f')<<24 | uint32('d')<<16 | uint32('A')<<8 | uint32('T')
 )
+
+var (
+	jpegJFIFPrefix  = []byte("JFIF\x00")
+	jpegICCPrefix   = []byte("ICC_PROFILE\x00")
+	jpegAdobePrefix = []byte("Adobe")
+)
+
+type jpegScanState struct {
+	segments int
+	seenSOF  bool
+	seenSOS  bool
+}
+
+type pngScanState struct {
+	chunks    int
+	seenIHDR  bool
+	idatState int // 0 = before IDAT, 1 = inside IDAT run, 2 = after IDAT run
+}
 
 // StripImageMetadata losslessly removes privacy-sensitive metadata segments and
 // chunks from JPEG and PNG containers without decoding or re-encoding pixel data.
 //
-// For JPEG inputs (SOI marker FF D8), StripImageMetadata removes APP1
-// (EXIF/GPS/XMP, 0xFFE1), APP12 (Picture Info/Ducky, 0xFFEC), APP13
-// (Photoshop/IPTC, 0xFFED), and COM (comments, 0xFFFE) while preserving SOI,
-// APP0 (JFIF), APP2 (ICC_PROFILE), quantization/Huffman/restart tables,
-// frame/scan headers, entropy-coded scan data (including FF 00 byte stuffing
-// and RST0..RST7 restart markers), and EOI.
+// For JPEG inputs (SOI marker FF D8), StripImageMetadata validates container
+// framing (requiring at least one SOF frame header, valid SOS headers, entropy
+// scan framing with FF 00 byte stuffing and RST0..RST7 markers, EOI with zero
+// trailing bytes, and bounded segment count) and applies a fail-closed allowlist
+// to APP0..APP15 segments: preserving APP0 only for JFIF\x00, APP2 only for
+// ICC_PROFILE\x00, and APP14 only for Adobe color-transform blocks (len >= 12)
+// while stripping COM (0xFFFE), APP1 (EXIF/GPS/XMP), non-ICC APP2 (such as MPF
+// embedded thumbnails and FPXR), APP3..APP13 (Meta EXIF, JUMBF, Ducky,
+// Photoshop/IPTC), non-Adobe APP14, and APP15.
 //
-// For PNG inputs (8-byte PNG signature), StripImageMetadata removes eXIf, tEXt,
-// iTXt, zTXt, and tIME chunks while preserving critical chunks (IHDR, PLTE,
-// IDAT, IEND) and color/rendering chunks (iCCP, sRGB, gAMA, cHRM, tRNS, pHYs,
-// bKGD, and other non-text ancillary chunks).
+// For PNG inputs (8-byte PNG signature), StripImageMetadata verifies IEEE CRC-32
+// checksums on every chunk, enforces ISO/IEC 15948 critical structure (IHDR
+// first with length 13, no duplicate IHDR, consecutive IDAT run, zero-length
+// IEND at EOF, fail-closed rejection of unknown critical chunks, and bounded
+// chunk count), preserves critical chunks (IHDR, PLTE, IDAT, IEND) plus W3C
+// safe rendering/color/APNG ancillary chunks (iCCP, sRGB, gAMA, cHRM, sBIT,
+// cICP, mDCV, cLLI, tRNS, bKGD, pHYs, sPLT, acTL, fcTL, fdAT), and strips all
+// other ancillary chunks (including eXIf, tEXt, iTXt, zTXt, tIME, dSIG, and
+// private/vendor metadata chunks).
 //
 // Non-JPEG/PNG inputs (such as GIF, WebP, or PDF) are returned unchanged as a
 // defensive copy with stripped=false and err=nil so callers can safely compose
@@ -76,15 +133,20 @@ func hasJPEGSignature(data []byte) bool {
 func stripJPEGMetadata(data []byte) (cleaned []byte, stripped bool, err error) {
 	pos := 2
 	var out []byte
+	var st jpegScanState
 
 	for pos < len(data) {
+		st.segments++
+		if st.segments > maxMetadataSegments {
+			return nil, false, ErrMalformedImage
+		}
 		segStart := pos
 		marker, afterMarker, mErr := readJPEGMarker(data, pos)
 		if mErr != nil {
 			return nil, false, mErr
 		}
 		if marker == jpegMarkerEOI {
-			if afterMarker != len(data) {
+			if afterMarker != len(data) || !st.seenSOF || !st.seenSOS {
 				return nil, false, ErrMalformedImage
 			}
 			cleaned, stripped = finalizeStrip(data, out, segStart, afterMarker, stripped)
@@ -103,7 +165,11 @@ func stripJPEGMetadata(data []byte) (cleaned []byte, stripped bool, err error) {
 		if sErr != nil {
 			return nil, false, sErr
 		}
-		if isStrippedJPEGMarker(marker) {
+		payload := data[afterMarker+2 : segEnd]
+		if err := updateJPEGScanState(&st, marker, payload); err != nil {
+			return nil, false, err
+		}
+		if shouldStripJPEGSegment(marker, payload) {
 			if !stripped {
 				out = initStrippedOutput(data, segStart, segEnd)
 				stripped = true
@@ -121,6 +187,34 @@ func stripJPEGMetadata(data []byte) (cleaned []byte, stripped bool, err error) {
 	}
 
 	return nil, false, ErrMalformedImage
+}
+
+func updateJPEGScanState(st *jpegScanState, marker byte, payload []byte) error {
+	if isJPEGSOFMarker(marker) {
+		st.seenSOF = true
+		return nil
+	}
+	if marker != jpegMarkerSOS {
+		return nil
+	}
+	if !st.seenSOF || !isValidJPEGSOSPayload(payload) {
+		return ErrMalformedImage
+	}
+	st.seenSOS = true
+	return nil
+}
+
+func isJPEGSOFMarker(marker byte) bool {
+	return marker >= jpegMarkerSOFMin && marker <= jpegMarkerSOFMax &&
+		marker != jpegMarkerDHT && marker != jpegMarkerJPG && marker != jpegMarkerDAC
+}
+
+func isValidJPEGSOSPayload(payload []byte) bool {
+	if len(payload) < 6 {
+		return false
+	}
+	ns := int(payload[0])
+	return ns >= 1 && ns <= 4 && len(payload) == 4+2*ns
 }
 
 func readJPEGPreservedEnd(data []byte, marker byte, segEnd int) (int, error) {
@@ -190,43 +284,88 @@ func isUnexpectedJPEGMarker(marker byte) bool {
 	return marker == 0x00 || marker == jpegMarkerSOI || (marker >= jpegMarkerRST0 && marker <= jpegMarkerRST7)
 }
 
-func isStrippedJPEGMarker(marker byte) bool {
-	switch marker {
-	case jpegMarkerAPP1, jpegMarkerAPP12, jpegMarkerAPP13, jpegMarkerCOM:
+func shouldStripJPEGSegment(marker byte, payload []byte) bool {
+	if marker == jpegMarkerCOM {
 		return true
-	default:
+	}
+	if marker < jpegMarkerAPP0 || marker > jpegMarkerAPP15 {
 		return false
+	}
+	switch marker {
+	case jpegMarkerAPP0:
+		return !bytes.HasPrefix(payload, jpegJFIFPrefix)
+	case jpegMarkerAPP2:
+		return !bytes.HasPrefix(payload, jpegICCPrefix)
+	case jpegMarkerAPP14:
+		return len(payload) < jpegAdobeMinPayload || !bytes.HasPrefix(payload, jpegAdobePrefix)
+	default:
+		return true
 	}
 }
 
 func stripPNGMetadata(data []byte) (cleaned []byte, stripped bool, err error) {
 	pos := len(pngMagic)
 	var out []byte
+	var st pngScanState
 
 	for pos < len(data) {
+		st.chunks++
+		if st.chunks > maxMetadataSegments {
+			return nil, false, ErrMalformedImage
+		}
 		chunkType, chunkLen, chunkEnd, cErr := readPNGChunk(data, pos)
 		if cErr != nil {
 			return nil, false, cErr
 		}
+		if err := updatePNGScanState(&st, chunkType, chunkLen); err != nil {
+			return nil, false, err
+		}
 		if chunkType == pngChunkIEND {
-			if chunkLen != 0 || chunkEnd != len(data) {
+			if chunkLen != 0 || chunkEnd != len(data) || st.idatState == 0 {
 				return nil, false, ErrMalformedImage
 			}
 			cleaned, stripped = finalizeStrip(data, out, pos, chunkEnd, stripped)
 			return cleaned, stripped, nil
 		}
-		if isStrippedPNGChunk(chunkType) {
-			if !stripped {
-				out = initStrippedOutput(data, pos, chunkEnd)
-				stripped = true
-			}
-		} else {
+		if isPreservedPNGChunk(chunkType) {
 			out = appendIfStripped(out, data[pos:chunkEnd], stripped)
+		} else if !stripped {
+			out = initStrippedOutput(data, pos, chunkEnd)
+			stripped = true
 		}
 		pos = chunkEnd
 	}
 
 	return nil, false, ErrMalformedImage
+}
+
+func updatePNGScanState(st *pngScanState, chunkType uint32, chunkLen int) error {
+	if !st.seenIHDR {
+		if chunkType != pngChunkIHDR || chunkLen != pngIHDRLen {
+			return ErrMalformedImage
+		}
+		st.seenIHDR = true
+		return nil
+	}
+	if chunkType == pngChunkIHDR {
+		return ErrMalformedImage
+	}
+	if chunkType&pngAncillaryBit == 0 && !isNonIHDRCriticalPNGChunk(chunkType) {
+		return ErrMalformedImage
+	}
+	if chunkType == pngChunkIDAT {
+		if st.idatState == 2 {
+			return ErrMalformedImage
+		}
+		st.idatState = 1
+	} else if st.idatState == 1 {
+		st.idatState = 2
+	}
+	return nil
+}
+
+func isNonIHDRCriticalPNGChunk(chunkType uint32) bool {
+	return chunkType == pngChunkPLTE || chunkType == pngChunkIDAT || chunkType == pngChunkIEND
 }
 
 func readPNGChunk(data []byte, pos int) (chunkType uint32, chunkLen, chunkEnd int, err error) {
@@ -245,16 +384,25 @@ func readPNGChunk(data []byte, pos int) (chunkType uint32, chunkLen, chunkEnd in
 	if chunkLen > len(data)-pos-pngChunkOverhead {
 		return 0, 0, 0, ErrMalformedImage
 	}
-	return binary.BigEndian.Uint32(typeBytes), chunkLen, pos + pngChunkOverhead + chunkLen, nil
+	chunkEnd = pos + pngChunkOverhead + chunkLen
+	wantCRC := binary.BigEndian.Uint32(data[chunkEnd-4 : chunkEnd])
+	if crc32.ChecksumIEEE(data[pos+4:chunkEnd-4]) != wantCRC {
+		return 0, 0, 0, ErrMalformedImage
+	}
+	return binary.BigEndian.Uint32(typeBytes), chunkLen, chunkEnd, nil
 }
 
 func isValidPNGChunkType(raw []byte) bool {
 	return isASCIIAlpha(raw[0]) && isASCIIAlpha(raw[1]) && isASCIIAlpha(raw[2]) && isASCIIAlpha(raw[3])
 }
 
-func isStrippedPNGChunk(chunkType uint32) bool {
+func isPreservedPNGChunk(chunkType uint32) bool {
 	switch chunkType {
-	case pngChunkEXIf, pngChunkTEXT, pngChunkITXt, pngChunkZTXt, pngChunkTIME:
+	case pngChunkIHDR, pngChunkPLTE, pngChunkIDAT,
+		pngChunkICCP, pngChunkSRGB, pngChunkGAMA, pngChunkCHRM, pngChunkSBIT,
+		pngChunkCICP, pngChunkMDCV, pngChunkCLLI,
+		pngChunkTRNS, pngChunkBKGD, pngChunkPHYS, pngChunkSPLT,
+		pngChunkACTL, pngChunkFCTL, pngChunkFDAT:
 		return true
 	default:
 		return false

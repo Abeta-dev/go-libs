@@ -1,14 +1,14 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.18.0)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.19.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.18.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.19.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.18.0`) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
 | **Exported AST Symbols** | `1581` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
@@ -215,8 +215,8 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 ### `fileguard` (30 symbols)
 
 - **Types / Interfaces / Structs**: `Result` (`fileguard/fileguard.go:99`), `Option` (`fileguard/fileguard.go:132`), `Verifier` (`fileguard/fileguard.go:245`)
-- **Functions / Methods**: `WithMaxPayloadBytes` (`fileguard/fileguard.go:136`), `WithMaxZipEntries` (`fileguard/fileguard.go:146`), `WithMaxUncompressedBytes` (`fileguard/fileguard.go:156`), `WithMaxCompressionRatio` (`fileguard/fileguard.go:166`), `WithAllowedMIMEs` (`fileguard/fileguard.go:177`), `WithRequireDeclaredMatch` (`fileguard/fileguard.go:192`), `WithAllowMacros` (`fileguard/fileguard.go:200`), `WithAllowExternalOOXMLHyperlinks` (`fileguard/fileguard.go:216`), `WithAllowLegacySingleByteCSV` (`fileguard/fileguard.go:226`), `WithAllowLegacyOLE2` (`fileguard/fileguard.go:238`), `New` (`fileguard/fileguard.go:250`), `Verify` (`fileguard/fileguard.go:262`), `*Verifier.Verify` (`fileguard/fileguard.go:268`), `StripImageMetadata` (`fileguard/metadata.go:59`)
-- **Constants / Vars**: `DefaultMaxPayloadBytes` (`fileguard/fileguard.go:22`), `DefaultMaxZipEntries` (`fileguard/fileguard.go:24`), `DefaultMaxUncompressedBytes` (`fileguard/fileguard.go:26`), `DefaultMaxCompressionRatio` (`fileguard/fileguard.go:28`), `ErrEmptyPayload` (`fileguard/fileguard.go:50`), `ErrPayloadTooLarge` (`fileguard/fileguard.go:52`), `ErrUnsafeContent` (`fileguard/fileguard.go:54`), `ErrZipBomb` (`fileguard/fileguard.go:56`), `ErrMacroDetected` (`fileguard/fileguard.go:58`), `ErrPathTraversal` (`fileguard/fileguard.go:60`), `ErrMIMEMismatch` (`fileguard/fileguard.go:62`), `ErrUnsupportedType` (`fileguard/fileguard.go:64`), `ErrMalformedImage` (`fileguard/metadata.go:15`)
+- **Functions / Methods**: `WithMaxPayloadBytes` (`fileguard/fileguard.go:136`), `WithMaxZipEntries` (`fileguard/fileguard.go:146`), `WithMaxUncompressedBytes` (`fileguard/fileguard.go:156`), `WithMaxCompressionRatio` (`fileguard/fileguard.go:166`), `WithAllowedMIMEs` (`fileguard/fileguard.go:177`), `WithRequireDeclaredMatch` (`fileguard/fileguard.go:192`), `WithAllowMacros` (`fileguard/fileguard.go:200`), `WithAllowExternalOOXMLHyperlinks` (`fileguard/fileguard.go:216`), `WithAllowLegacySingleByteCSV` (`fileguard/fileguard.go:226`), `WithAllowLegacyOLE2` (`fileguard/fileguard.go:238`), `New` (`fileguard/fileguard.go:250`), `Verify` (`fileguard/fileguard.go:262`), `*Verifier.Verify` (`fileguard/fileguard.go:268`), `StripImageMetadata` (`fileguard/metadata.go:116`)
+- **Constants / Vars**: `DefaultMaxPayloadBytes` (`fileguard/fileguard.go:22`), `DefaultMaxZipEntries` (`fileguard/fileguard.go:24`), `DefaultMaxUncompressedBytes` (`fileguard/fileguard.go:26`), `DefaultMaxCompressionRatio` (`fileguard/fileguard.go:28`), `ErrEmptyPayload` (`fileguard/fileguard.go:50`), `ErrPayloadTooLarge` (`fileguard/fileguard.go:52`), `ErrUnsafeContent` (`fileguard/fileguard.go:54`), `ErrZipBomb` (`fileguard/fileguard.go:56`), `ErrMacroDetected` (`fileguard/fileguard.go:58`), `ErrPathTraversal` (`fileguard/fileguard.go:60`), `ErrMIMEMismatch` (`fileguard/fileguard.go:62`), `ErrUnsupportedType` (`fileguard/fileguard.go:64`), `ErrMalformedImage` (`fileguard/metadata.go:18`)
 
 ### `fsm` (6 symbols)
 
@@ -474,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1581` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1581` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)
