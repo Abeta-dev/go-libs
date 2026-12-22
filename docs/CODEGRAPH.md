@@ -421,8 +421,8 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ### `stringutil` (17 symbols)
 
-- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:19`), `Truncate` (`stringutil/stringutil.go:28`), `MaskEmail` (`stringutil/stringutil.go:41`), `MaskPhone` (`stringutil/stringutil.go:58`), `TrimAndLower` (`stringutil/stringutil.go:80`), `IsBlank` (`stringutil/stringutil.go:85`), `FirstNonEmpty` (`stringutil/stringutil.go:91`), `NullIfBlank` (`stringutil/stringutil.go:102`), `ContainsAny` (`stringutil/stringutil.go:111`), `RandomStringFromReader` (`stringutil/stringutil.go:123`), `RandomStringFromCharset` (`stringutil/stringutil.go:139`), `RandomSecureString` (`stringutil/stringutil.go:145`), `RandomAlphanumeric` (`stringutil/stringutil.go:161`), `PrefixedIDFromReader` (`stringutil/stringutil.go:169`), `PrefixedID` (`stringutil/stringutil.go:188`)
-- **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:154`), `ErrInvalidLength` (`stringutil/stringutil.go:156`)
+- **Functions / Methods**: `OrDefault` (`stringutil/stringutil.go:21`), `Truncate` (`stringutil/stringutil.go:30`), `MaskEmail` (`stringutil/stringutil.go:50`), `MaskPhone` (`stringutil/stringutil.go:102`), `TrimAndLower` (`stringutil/stringutil.go:144`), `IsBlank` (`stringutil/stringutil.go:149`), `FirstNonEmpty` (`stringutil/stringutil.go:155`), `NullIfBlank` (`stringutil/stringutil.go:166`), `ContainsAny` (`stringutil/stringutil.go:175`), `RandomStringFromReader` (`stringutil/stringutil.go:187`), `RandomStringFromCharset` (`stringutil/stringutil.go:203`), `RandomSecureString` (`stringutil/stringutil.go:209`), `RandomAlphanumeric` (`stringutil/stringutil.go:225`), `PrefixedIDFromReader` (`stringutil/stringutil.go:233`), `PrefixedID` (`stringutil/stringutil.go:252`)
+- **Constants / Vars**: `ErrInvalidPrefix` (`stringutil/stringutil.go:218`), `ErrInvalidLength` (`stringutil/stringutil.go:220`)
 
 ### `telemetry` (20 symbols)
 
