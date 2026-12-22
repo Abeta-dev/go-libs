@@ -12,20 +12,20 @@
 - [ ] `ci` / `chore`: Build, dependency, or verification gate update
 
 ## Subsystem / Package(s) Affected
-- [ ] **HTTP & Gin Middleware**: `ginmw` · `httpmw` · `bodylimit` · `compress` · `etag` · `health` · `httpclient` · `httputil` · `idempotency` · `idempotency/pgstore` · `loopbackguard` · `pagination` · `recovery` · `requestid` · `reverseproxy` · `securityheaders` · `sse` · `tenantguard` · `urlguard` · `validation`
+- [ ] **HTTP & Gin Middleware**: `ginmw` · `httpmw` · `bodylimit` · `cacheepoch` · `compress` · `etag` · `health` · `httpclient` · `httputil` · `idempotency` · `idempotency/pgstore` · `loopbackguard` · `pagination` · `recovery` · `requestid` · `reverseproxy` · `securityheaders` · `sse` · `tenantguard` · `urlguard` · `validation`
 - [ ] **Resilience & Concurrency**: `async` · `batcher` · `budgetguard` · `cache` · `circuitbreaker` · `clock` · `fsm` · `metrics` · `ratelimit` · `retry` · `shutdown` · `tokenmgr` · `workerpool`
-- [ ] **Data, Security & Observability**: `cryptoutil` · `db` · `fieldcrypto` · `fileguard` · `hmacauth` · `jwks` · `logger` · `oauthstate` · `rbac` · `rbaccontext` · `revocation` · `sqlite` · `telemetry`
+- [ ] **Data, Security & Observability**: `admintoken` · `cryptoutil` · `db` · `fieldcrypto` · `fileguard` · `forwardauth` · `hmacauth` · `jwks` · `logger` · `oauthstate` · `obsring` · `rbac` · `rbaccontext` · `revocation` · `sqlite` · `telemetry`
 - [ ] **Foundational Utilities**: `apperror` · `buildinfo` · `configlayer` · `csvimport` · `deltasync` · `env` · `featureflag` · `geoutil` · `idgen` · `impersonation` · `maputil` · `markdownutil` · `piimask` · `runtimesettings` · `sliceutil` · `spacedrep` · `stringutil` · `timeutil` · `uuidutil`
 - [ ] **Reference Service & Docs**: `examples/microservice` · `docs/` · `skills/` · `.github/workflows/`
 
 ## Mandatory Quality & Security Gates
 - [ ] `./scripts/check_secrets.sh` passed with **0 leaked credentials or verified TruffleHog findings**.
-- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 65-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
-- [ ] `./scripts/check_leaf_imports.sh` passed (all 52 Depth-0 pure leaves and 59 minimal-footprint leaf packages remain isolated).
-- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 65 packages and zero badge drift.
+- [ ] `./scripts/check_version.sh` passed (`vMAJOR.MINOR.PATCH` parity, 69-package BOM sync, `gofmt`, and AST-verified `CHANGELOG.md` symbols).
+- [ ] `./scripts/check_leaf_imports.sh` passed (all 56 Depth-0 pure leaves and 63 minimal-footprint leaf packages remain isolated).
+- [ ] `./scripts/check_coverage.sh` passed with **100.0% statement coverage** across all 69 packages and zero badge drift.
 - [ ] `go test -race ./...` and `(cd examples/microservice && go test -race -cover ./...)` passed with **0 data races** and **100.0% coverage**.
 - [ ] `golangci-lint run ./...` passed with **0 issues**.
-- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 65-package count sync, and 0 hardcoded local paths).
+- [ ] `./scripts/check_docs_guardrails.sh` passed (`llms.txt` ↔ `docs/llms.txt` byte parity, `docs/CODEGRAPH.md` completeness, 69-package count sync, and 0 hardcoded local paths).
 - [ ] **Documentation & AI Context Sync**: Updated `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/llms.txt` (`llms.txt`), `docs/CODEGRAPH.md`, `docs/FLOWS.md`, `AGENTS.md`, and `skills/*/SKILL.md` where applicable.
 - [ ] **Public API Contract**: Added Godoc comments and testable `Example*()` functions for all newly exported symbols.
 - [ ] **`/impeccable` & Knowledge Graph Hygiene**: Verified `impeccable detect --json docs/index.html` returns `[]` (`0` anti-patterns), `SECURITY.md` + `TESTING_PARAMETERS.md` + `nightly.yml` are updated, version bump is applied when shipping features/fixes, and local `graphify-out/` knowledge graphs are rebuilt path-agnostically.

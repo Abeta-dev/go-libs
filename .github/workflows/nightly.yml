@@ -52,9 +52,13 @@ jobs:
             ./impersonation/... \
             ./fileguard/... \
             ./oauthstate/... \
+            ./obsring/... \
             ./tokenmgr/... \
             ./revocation/... \
+            ./admintoken/... \
+            ./forwardauth/... \
             ./batcher/... \
-            ./runtimesettings/...
+            ./runtimesettings/... \
+            ./cacheepoch/...
           echo "Running -race -count=10 on telemetry/otlp standalone submodule..."
           (cd telemetry/otlp && go test -race -count=10 -v ./...)
