@@ -148,12 +148,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "sse",
 			document:    "README.md",
-			exports:     []string{"Hub", "NewHub", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "SlowConsumerDrop", "SlowConsumerClose", "WithMonotonicEventIDs", "WithMaxForKey", "WithClientID"},
+			exports:     []string{"Hub", "NewHub", "WithMaxSilentPerKey", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "SlowConsumerDrop", "SlowConsumerClose", "WithMonotonicEventIDs", "WithEventIDPrefix", "WithMaxForKey", "WithSilentMaxForKey", "WithClientID"},
 		},
 		{
 			packageName: "sse",
 			document:    "sse/README.md",
-			exports:     []string{"Hub", "NewHub", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithMaxForKey", "WithClientID"},
+			exports:     []string{"Hub", "NewHub", "WithMaxSilentPerKey", "WithEvictOldest", "WithEvictEvent", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithEventIDPrefix", "WithMaxForKey", "WithSilentMaxForKey", "WithClientID"},
 		},
 		{
 			packageName: "securityheaders",

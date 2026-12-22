@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `sse`: Added isolated silent-subscriber per-key quota pools (`WithMaxSilentPerKey` and per-subscribe `WithSilentMaxForKey`) so silent observers (`WithSilent`) are counted and evicted strictly within their own pool without evicting non-silent subscribers (and vice versa, preserving backward-compatible shared-pool behavior when unset); added restart-safe monotonic event ID prefixes (`WithEventIDPrefix`, stripping CR, LF, NUL, and surrounding whitespace to format `<prefix>-<seq>` under `WithMonotonicEventIDs`); and added deduplicated multi-key fan-out (`PublishToKeys`) that delivers once per unique non-empty key while stamping a single shared monotonic event ID.
+
 ## [0.18.0] - 2026-12-21
 
 ### Security
