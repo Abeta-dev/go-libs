@@ -17,12 +17,42 @@ const (
 	redactedTaxID       = "[REDACTED_TAX_ID]"
 
 	sentinelPrefix   = "\uE000"
-	defaultSentinel  = "\uE000\uE001"
 	sentinelTagRunes = 7
 )
 
+// ScrubCategory identifies a PII redaction category supported by ScrubText and
+// WithCategoryPlaceholder. Its string values match the category names returned
+// by ScrubText.
+type ScrubCategory string
+
+const (
+	// CategoryContactLink identifies direct contact links (mailto:, tel:,
+	// wa.me/, wa.link/, chat.whatsapp.com/, api.whatsapp.com/send,
+	// web.whatsapp.com/send, t.me/, telegram.me/).
+	CategoryContactLink ScrubCategory = "contact_link"
+	// CategoryEmail identifies email addresses.
+	CategoryEmail ScrubCategory = "email"
+	// CategoryNumericID identifies 12-digit grouped or contiguous national numeric IDs.
+	CategoryNumericID ScrubCategory = "numeric_id"
+	// CategoryOTPOrSecret identifies OTPs, CVVs, passcodes, HTTP Bearer tokens, and API keys.
+	CategoryOTPOrSecret ScrubCategory = "otp_or_secret" //nolint:gosec // G101: static category identifier, not a credential
+	// CategoryPhone identifies international E.164 and 10-digit local phone numbers.
+	CategoryPhone ScrubCategory = "phone"
+	// CategoryTaxID identifies 10-character alphanumeric tax identifiers.
+	CategoryTaxID ScrubCategory = "tax_id"
+)
+
+var defaultSentinels = [...]string{
+	"\uE000\uE001",
+	"\uE000\uE002",
+	"\uE000\uE003",
+	"\uE000\uE004",
+	"\uE000\uE005",
+	"\uE000\uE006",
+}
+
 var (
-	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:(?:%2[bB]|\+)?(?:[\d().\-]|%20|[ \t]+[\d(]){4,}|(?:https?://)?(?:www\.)?(?:(?:wa\.me|t\.me|telegram\.me)/[^\s<>()\[\]"']*|(?:api|web)\.whatsapp\.com/send[/?][^\s<>()\[\]"']*))`)
+	reContactLink = regexp.MustCompile(`(?i)\b(?:mailto:[^\s<>()\[\]"']+|tel:(?:%2[bB]|\+)?(?:[\d().\-]|%20|[ \t]+[\d(]){4,}|(?:https?://)?(?:www\.)?(?:(?:wa\.me|t\.me|telegram\.me)/[^\s<>()\[\]"']*|(?:wa\.link|chat\.whatsapp\.com)/[^\s<>()\[\]"']+|(?:api|web)\.whatsapp\.com/send[/?][^\s<>()\[\]"']*))`)
 	reEmail       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	reTaxID       = regexp.MustCompile(`\b[A-Z]{5}\d{4}[A-Z]\b`)
 	rePhoneE164   = regexp.MustCompile(`\+[1-9](?:\d{0,2}[ \t\-]?\(\d{2,4}\)(?:[ \t\-]?\d){5,10}|(?:[ \t\-]?\d){7,14})\b`)
@@ -31,13 +61,21 @@ var (
 )
 
 type scrubConfig struct {
-	redactEmails       bool
-	redactPhones       bool
-	redactNumericIDs   bool
-	redactTaxIDs       bool
-	redactSecrets      bool
-	redactContactLinks bool
-	placeholder        string
+	redactEmails         bool
+	redactPhones         bool
+	redactNumericIDs     bool
+	redactTaxIDs         bool
+	redactSecrets        bool
+	redactContactLinks   bool
+	placeholder          string
+	categoryPlaceholders map[ScrubCategory]string
+}
+
+func (c scrubConfig) customPlaceholder(cat ScrubCategory) string {
+	if p := c.categoryPlaceholders[cat]; p != "" {
+		return p
+	}
+	return c.placeholder
 }
 
 // ScrubOption configures which PII categories ScrubText redacts.
@@ -83,7 +121,8 @@ func WithRedactSecrets(enabled bool) ScrubOption {
 }
 
 // WithRedactContactLinks enables or disables redaction of direct contact links
-// (mailto:, tel:, wa.me/, api.whatsapp.com/send, t.me/, telegram.me/).
+// (mailto:, tel:, wa.me/, wa.link/, chat.whatsapp.com/, api.whatsapp.com/send,
+// web.whatsapp.com/send, t.me/, telegram.me/).
 // Disabled by default for backwards compatibility with existing ScrubText callers.
 func WithRedactContactLinks(enabled bool) ScrubOption {
 	return func(c *scrubConfig) {
@@ -93,10 +132,33 @@ func WithRedactContactLinks(enabled bool) ScrubOption {
 
 // WithPlaceholder overrides the default category placeholders ([REDACTED_EMAIL],
 // [REDACTED_PHONE], etc.) with a custom replacement string across all scrubbed
-// categories. An empty string restores the default per-category placeholders.
+// categories that do not have a non-empty WithCategoryPlaceholder override.
+// An empty string restores the default per-category placeholders.
 func WithPlaceholder(placeholder string) ScrubOption {
 	return func(c *scrubConfig) {
 		c.placeholder = placeholder
+	}
+}
+
+// WithCategoryPlaceholder overrides the replacement string for a specific
+// ScrubCategory. When placeholder is non-empty, it takes precedence over both
+// WithPlaceholder and the default category placeholder. Passing an empty
+// placeholder clears any prior override for category, restoring fallback to
+// WithPlaceholder or the default category placeholder. An empty category is
+// ignored.
+func WithCategoryPlaceholder(category ScrubCategory, placeholder string) ScrubOption {
+	return func(c *scrubConfig) {
+		if category == "" {
+			return
+		}
+		if placeholder == "" {
+			delete(c.categoryPlaceholders, category)
+			return
+		}
+		if c.categoryPlaceholders == nil {
+			c.categoryPlaceholders = make(map[ScrubCategory]string)
+		}
+		c.categoryPlaceholders[category] = placeholder
 	}
 }
 
@@ -111,7 +173,8 @@ func ScrubTextWithOptions(text string, opts ...ScrubOption) (scrubbed string, ca
 // redacted category names ("contact_link", "email", "numeric_id", "otp_or_secret",
 // "phone", "tax_id"). By default email, phone, numeric_id, tax_id, and secret
 // categories are enabled; pass ScrubOption values to toggle categories (including
-// WithRedactContactLinks) or override replacement text (WithPlaceholder).
+// WithRedactContactLinks) or override replacement text globally (WithPlaceholder)
+// or per category (WithCategoryPlaceholder).
 func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []string) {
 	if text == "" {
 		return "", nil
@@ -119,60 +182,137 @@ func ScrubText(text string, opts ...ScrubOption) (scrubbed string, categories []
 
 	cfg := applyScrubOptions(opts)
 	out := text
-	sentinel := ""
-	if cfg.placeholder != "" {
-		sentinel = makeScrubSentinel(text)
-	}
+	plan := buildPlaceholderPlan(text, cfg)
 
 	var hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool
 
 	if cfg.redactContactLinks {
-		out, hasContactLink = replaceContactLinks(out, resolvePlaceholder(sentinel, redactedContactLink))
+		out, hasContactLink = replaceContactLinks(out, plan.resolve(CategoryContactLink, redactedContactLink))
 	}
 	if cfg.redactSecrets {
 		var n int
 		out, n = scrubOTPsAndSecretsWithPlaceholders(
 			out,
-			resolvePlaceholder(sentinel, redactedOTP),
-			resolvePlaceholder(sentinel, redactedToken),
-			resolvePlaceholder(sentinel, redactedKey),
+			plan.resolve(CategoryOTPOrSecret, redactedOTP),
+			plan.resolve(CategoryOTPOrSecret, redactedToken),
+			plan.resolve(CategoryOTPOrSecret, redactedKey),
 		)
 		hasSecret = n > 0
 	}
 	if cfg.redactEmails {
 		var n int
-		out, n = replaceWhole(out, reEmail, resolvePlaceholder(sentinel, redactedEmail))
+		out, n = replaceWhole(out, reEmail, plan.resolve(CategoryEmail, redactedEmail))
 		hasEmail = n > 0
 	}
 	if cfg.redactTaxIDs {
 		var n int
-		out, n = replaceWhole(out, reTaxID, resolvePlaceholder(sentinel, redactedTaxID))
+		out, n = replaceWhole(out, reTaxID, plan.resolve(CategoryTaxID, redactedTaxID))
 		hasTaxID = n > 0
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneE164, resolvePlaceholder(sentinel, redactedPhone), allowE164Boundary)
+		out, changed = replaceIfAllowed(out, rePhoneE164, plan.resolve(CategoryPhone, redactedPhone), allowE164Boundary)
 		hasPhone = hasPhone || changed
 	}
 	if cfg.redactNumericIDs {
-		out, hasNumericID = replaceIfAllowed(out, reNumericID12, resolvePlaceholder(sentinel, redactedID), allowNumericIDBoundary)
+		out, hasNumericID = replaceIfAllowed(out, reNumericID12, plan.resolve(CategoryNumericID, redactedID), allowNumericIDBoundary)
 	}
 	if cfg.redactPhones {
 		var changed bool
-		out, changed = replaceIfAllowed(out, rePhoneLocal, resolvePlaceholder(sentinel, redactedPhone), allowLocalPhoneBoundary)
+		out, changed = replaceIfAllowed(out, rePhoneLocal, plan.resolve(CategoryPhone, redactedPhone), allowLocalPhoneBoundary)
 		hasPhone = hasPhone || changed
 	}
 
 	cats := collectRedactedCategories(hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID)
-	if sentinel != "" && len(cats) > 0 {
-		out = strings.ReplaceAll(out, sentinel, cfg.placeholder)
+	if len(cats) > 0 {
+		out = plan.restore(out)
 	}
 	return out, cats
 }
 
-func makeScrubSentinel(text string) string {
+type placeholderPlan struct {
+	byCategory map[ScrubCategory]string
+	pairs      []string
+}
+
+func buildPlaceholderPlan(text string, cfg scrubConfig) placeholderPlan {
+	if cfg.placeholder == "" && len(cfg.categoryPlaceholders) == 0 {
+		return placeholderPlan{}
+	}
+
+	enabled := []struct {
+		cat ScrubCategory
+		on  bool
+	}{
+		{CategoryContactLink, cfg.redactContactLinks},
+		{CategoryOTPOrSecret, cfg.redactSecrets},
+		{CategoryEmail, cfg.redactEmails},
+		{CategoryTaxID, cfg.redactTaxIDs},
+		{CategoryPhone, cfg.redactPhones},
+		{CategoryNumericID, cfg.redactNumericIDs},
+	}
+
+	unique := make([]string, 0, len(enabled))
+	indexByPlaceholder := make(map[string]int, len(enabled))
+	activeCats := make(map[ScrubCategory]int, len(enabled))
+
+	for _, item := range enabled {
+		if !item.on {
+			continue
+		}
+		custom := cfg.customPlaceholder(item.cat)
+		if custom == "" {
+			continue
+		}
+		idx, ok := indexByPlaceholder[custom]
+		if !ok {
+			idx = len(unique)
+			indexByPlaceholder[custom] = idx
+			unique = append(unique, custom)
+		}
+		activeCats[item.cat] = idx
+	}
+
+	if len(unique) == 0 {
+		return placeholderPlan{}
+	}
+
+	sentinels := makeScrubSentinels(text, len(unique))
+	byCategory := make(map[ScrubCategory]string, len(activeCats))
+	for cat, idx := range activeCats {
+		byCategory[cat] = sentinels[idx]
+	}
+
+	pairs := make([]string, 0, len(unique)*2)
+	for i, custom := range unique {
+		pairs = append(pairs, sentinels[i], custom)
+	}
+	return placeholderPlan{
+		byCategory: byCategory,
+		pairs:      pairs,
+	}
+}
+
+func (p placeholderPlan) resolve(cat ScrubCategory, fallback string) string {
+	if s := p.byCategory[cat]; s != "" {
+		return s
+	}
+	return fallback
+}
+
+func (p placeholderPlan) restore(text string) string {
+	if len(p.pairs) == 0 {
+		return text
+	}
+	if len(p.pairs) == 2 {
+		return strings.ReplaceAll(text, p.pairs[0], p.pairs[1])
+	}
+	return strings.NewReplacer(p.pairs...).Replace(text)
+}
+
+func makeScrubSentinels(text string, count int) []string {
 	if !strings.Contains(text, sentinelPrefix) {
-		return defaultSentinel
+		return defaultSentinels[:count]
 	}
 	used := make(map[uint64]struct{})
 	for pos := 0; pos < len(text); {
@@ -185,11 +325,13 @@ func makeScrubSentinel(text string) string {
 			used[tag] = struct{}{}
 		}
 	}
-	for k := uint64(0); ; k++ {
+	sentinels := make([]string, 0, count)
+	for k := uint64(0); len(sentinels) < count; k++ {
 		if _, exists := used[k]; !exists {
-			return encodePUASentinel(k)
+			sentinels = append(sentinels, encodePUASentinel(k))
 		}
 	}
+	return sentinels
 }
 
 func encodePUASentinel(k uint64) string {
@@ -218,13 +360,6 @@ func decodePUATag(s string) (uint64, bool) {
 		k = (k << 5) | uint64(s[off+2]-0x81)
 	}
 	return k, true
-}
-
-func resolvePlaceholder(custom, fallback string) string {
-	if custom != "" {
-		return custom
-	}
-	return fallback
 }
 
 func replaceContactLinks(text, repl string) (string, bool) {
@@ -265,7 +400,7 @@ func allowContactLinkBoundary(text string, start int) bool {
 		return true
 	}
 	prev := text[start-1]
-	return prev != '-' && prev != '.' && prev != '/'
+	return prev != '-' && prev != '.' && prev != '/' && prev != '@'
 }
 
 func isValidContactLinkMatch(match string) bool {
@@ -282,7 +417,9 @@ func isValidContactLinkMatch(match string) bool {
 	if strings.HasPrefix(lower, "mailto:") {
 		return len(lower) > len("mailto:")
 	}
-	return strings.Contains(lower, "/")
+	rest := strings.TrimPrefix(strings.TrimPrefix(lower, "https://"), "http://")
+	_, path, ok := strings.Cut(rest, "/")
+	return ok && strings.Trim(path, "/") != ""
 }
 
 func isTrailingLinkPunct(c byte) bool {
@@ -308,22 +445,22 @@ func applyScrubOptions(opts []ScrubOption) scrubConfig {
 func collectRedactedCategories(hasContactLink, hasEmail, hasNumericID, hasSecret, hasPhone, hasTaxID bool) []string {
 	var cats []string
 	if hasContactLink {
-		cats = append(cats, "contact_link")
+		cats = append(cats, string(CategoryContactLink))
 	}
 	if hasEmail {
-		cats = append(cats, "email")
+		cats = append(cats, string(CategoryEmail))
 	}
 	if hasNumericID {
-		cats = append(cats, "numeric_id")
+		cats = append(cats, string(CategoryNumericID))
 	}
 	if hasSecret {
-		cats = append(cats, "otp_or_secret")
+		cats = append(cats, string(CategoryOTPOrSecret))
 	}
 	if hasPhone {
-		cats = append(cats, "phone")
+		cats = append(cats, string(CategoryPhone))
 	}
 	if hasTaxID {
-		cats = append(cats, "tax_id")
+		cats = append(cats, string(CategoryTaxID))
 	}
 	return cats
 }

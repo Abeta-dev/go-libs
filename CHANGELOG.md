@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `piimask`: Expanded `WithRedactContactLinks` contact-link detection to redact `wa.link/` short links and `chat.whatsapp.com/` invite URLs (with optional `http://`/`https://` scheme, case-insensitive matching, boundary guards, and trailing-punctuation preservation), and added `ScrubCategory` (`CategoryContactLink`, `CategoryEmail`, `CategoryNumericID`, `CategoryOTPOrSecret`, `CategoryPhone`, `CategoryTaxID`) plus `WithCategoryPlaceholder` for sentinel-isolated per-category replacement overrides that take precedence over global `WithPlaceholder` and default category placeholders in `ScrubText` / `ScrubTextWithOptions`.
+
 ## [0.18.0] - 2026-12-21
 
 ### Security
