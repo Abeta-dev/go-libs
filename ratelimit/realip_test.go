@@ -1032,6 +1032,9 @@ func TestRealIPWithOptions_ServerlessPlatformHeader(t *testing.T) {
 			{"missing_header_fails_closed", nil, "198.51.100.99"},
 			{"empty_header_fails_closed", []string{"   "}, "198.51.100.99"},
 			{"malformed_leftmost_fails_closed", []string{"garbage, 203.0.113.5"}, "198.51.100.99"},
+			{"malformed_trailing_hop_fails_closed", []string{"203.0.113.5, garbage"}, "198.51.100.99"},
+			{"trailing_comma_empty_hop_fails_closed", []string{"203.0.113.5, "}, "198.51.100.99"},
+			{"zoned_ipv6_trailing_hop_fails_closed", []string{"203.0.113.5, fe80::1%eth0"}, "198.51.100.99"},
 			{"leading_comma_fails_closed", []string{", 203.0.113.5"}, "198.51.100.99"},
 			{"duplicate_header_lines_fail_closed", []string{"203.0.113.5", "203.0.113.6"}, "198.51.100.99"},
 			{"zoned_ipv6_fails_closed", []string{"fe80::1%eth0, 10.0.0.1"}, "198.51.100.99"},
@@ -1090,6 +1093,20 @@ func TestRealIPWithOptions_ServerlessPlatformHeader(t *testing.T) {
 		reqTrusted.Header.Set("X-Vercel-Forwarded-For", "203.0.113.10, 10.0.0.1")
 		if got := RealIPWithOptions(reqTrusted, opts...); got != "203.0.113.10" {
 			t.Fatalf("trusted peer = %q, want 203.0.113.10", got)
+		}
+
+		// Last platform-header option wins: WithTrustedPlatformHeader overrides earlier WithServerlessPlatformHeader.
+		reqOverride := httptest.NewRequest(http.MethodGet, "/api", nil)
+		reqOverride.RemoteAddr = "10.0.0.2:443"
+		reqOverride.Header.Set("X-Vercel-Forwarded-For", "203.0.113.10, 10.0.0.1")
+		reqOverride.Header.Set("CF-Connecting-IP", "198.51.100.77")
+		if got := RealIPWithOptions(
+			reqOverride,
+			WithTrustedProxies("10.0.0.0/8"),
+			WithServerlessPlatformHeader("X-Vercel-Forwarded-For"),
+			WithTrustedPlatformHeader("CF-Connecting-IP"),
+		); got != "198.51.100.77" {
+			t.Fatalf("trusted platform header override = %q, want 198.51.100.77", got)
 		}
 	})
 }

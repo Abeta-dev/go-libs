@@ -204,8 +204,11 @@ func WithAllowMacros(allow bool) Option {
 }
 
 // WithAllowExternalOOXMLHyperlinks controls whether OOXML .rels entries with
-// TargetMode="External" are permitted when their Type ends with "/hyperlink"
-// and their Target parses as a strict http:// or https:// URL without userinfo,
+// TargetMode="External" are permitted when their Type is a canonical OOXML
+// hyperlink relationship URI
+// (http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink
+// or http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink) and
+// their Target parses as a strict http:// or https:// URL without userinfo,
 // backslashes, or control characters. External relationships of any other type
 // (such as attachedTemplate, oleObject, frame, or subDocument) and non-HTTP(S)
 // targets (such as file://, javascript:, or UNC paths) remain rejected.

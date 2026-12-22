@@ -16,6 +16,7 @@ var alwaysActiveTagNames = []string{
 	"embed",
 	"applet",
 	"frameset",
+	"foreignobject",
 }
 
 var structuralActiveTagNames = []string{
@@ -55,6 +56,14 @@ var polyglotTagNames = []string{
 	"?xml",
 	"img",
 	"body",
+	"applet",
+	"frameset",
+	"foreignobject",
+	"details",
+	"dialog",
+	"marquee",
+	"template",
+	"style",
 }
 
 const (
@@ -170,7 +179,11 @@ func scanPolyglot(data []byte, allowXMP bool) bool {
 			}
 			continue
 		}
-		if matchPolyglotSchemeOrEvent(data, i, inTag) {
+		if allowXMP {
+			if matchPolyglotSchemeOrEvent(data, i, inTag) {
+				return true
+			}
+		} else if matchActiveAttrOrScheme(data, i, inTag) {
 			return true
 		}
 	}
@@ -239,10 +252,22 @@ func parseXPacketPI(s []byte, requiredAttr string) (int, bool) {
 		return 0, false
 	}
 	inner := s[len(prefix) : len(prefix)+end]
-	if bytes.IndexByte(inner, '<') >= 0 || indexFoldASCII(inner, requiredAttr) < 0 || hasPolyglotSchemeOrEventInTag(inner) {
+	if bytes.IndexByte(inner, '<') >= 0 || bytes.IndexByte(inner, '>') >= 0 ||
+		hasForbiddenXMLControlByte(inner) ||
+		indexFoldASCII(inner, requiredAttr) < 0 ||
+		hasPolyglotSchemeOrEventInTag(inner) {
 		return 0, false
 	}
 	return len(prefix) + end + 2, true
+}
+
+func hasForbiddenXMLControlByte(data []byte) bool {
+	for _, b := range data {
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
+			return true
+		}
+	}
+	return false
 }
 
 func matchSafeXMPPacket(s []byte) (int, bool) {
@@ -267,15 +292,22 @@ func matchSafeXMPPacket(s []byte) (int, bool) {
 }
 
 func isSafeXMPBody(body []byte) bool {
+	if hasForbiddenXMLControlByte(body) {
+		return false
+	}
 	metaStart := findXMPMetaStart(body)
 	if metaStart < 0 || !isBenignXMPProlog(body[:metaStart]) {
 		return false
 	}
-	relClose := indexFoldASCII(body[metaStart:], "</x:xmpmeta>")
+	const closeTag = "</x:xmpmeta>"
+	relClose := indexFoldASCII(body[metaStart:], closeTag)
 	if relClose < 0 || indexFoldASCII(body[metaStart:metaStart+relClose], "adobe:ns:meta/") < 0 {
 		return false
 	}
-	return !scanPolyglot(body[metaStart:], false)
+	if len(trimASCIIWhitespace(body[metaStart+relClose+len(closeTag):])) != 0 {
+		return false
+	}
+	return !scanPolyglot(body[metaStart:metaStart+relClose], false)
 }
 
 func isBenignXMPProlog(prolog []byte) bool {
@@ -342,11 +374,18 @@ func matchPolyglotTag(s []byte) bool {
 			continue
 		}
 		next := rest[len(tag)]
-		if next == '>' || next == '/' || next == '%' || isASCIIWhitespace(next) {
+		if isPolyglotTagDelim(tag, next) {
 			return true
 		}
 	}
 	return false
+}
+
+func isPolyglotTagDelim(tag string, next byte) bool {
+	if tag == "?xml" && !isASCIIAlphaNum(next) {
+		return true
+	}
+	return next == '>' || next == '/' || next == '%' || isASCIIWhitespace(next)
 }
 
 func stripXMLNamespacePrefix(rest []byte) []byte {
@@ -423,7 +462,7 @@ func updateQuote(quote *byte, b byte) {
 func matchActiveTag(s []byte, hasClosingGT bool) bool {
 	rest := stripXMLNamespacePrefix(s[1:])
 	for _, tag := range alwaysActiveTagNames {
-		if hasPrefixFoldASCII(rest, tag) && (len(rest) == len(tag) || isTagDelim(rest[len(tag)])) {
+		if hasPrefixFoldASCII(rest, tag) && (len(rest) == len(tag) || isAlwaysActiveTagDelim(tag, rest[len(tag)])) {
 			return true
 		}
 	}
@@ -433,6 +472,13 @@ func matchActiveTag(s []byte, hasClosingGT bool) bool {
 		}
 	}
 	return false
+}
+
+func isAlwaysActiveTagDelim(tag string, next byte) bool {
+	if tag == "?xml" && !isASCIIAlphaNum(next) {
+		return true
+	}
+	return isTagDelim(next)
 }
 
 func isTagDelim(b byte) bool {
@@ -451,29 +497,61 @@ func isAttrNameCont(b byte) bool {
 	return isASCIIAlphaNum(b) || b == '-' || b == '_' || b == ':'
 }
 
+type structuralTagScan struct {
+	wordCount      int
+	inWord         bool
+	wordReady      bool
+	sawNonAttr     bool
+	slashAfterWord bool
+	prevDelim      bool
+}
+
+func (s *structuralTagScan) advance(b byte) {
+	switch {
+	case isAttrSeparator(b):
+		if b == '/' {
+			s.slashAfterWord = s.inWord || s.wordCount == 0
+			s.wordReady = false
+		}
+		s.inWord, s.prevDelim = false, true
+	case s.prevDelim && isAttrNameStart(b):
+		s.wordCount++
+		s.inWord, s.wordReady, s.prevDelim, s.slashAfterWord = true, true, false, false
+	case s.inWord && isAttrNameCont(b):
+	default:
+		s.sawNonAttr, s.inWord, s.wordReady, s.slashAfterWord = true, false, false, false
+		s.prevDelim = b == '"' || b == '\''
+	}
+}
+
+func (s *structuralTagScan) isClosedTag() bool {
+	if s.sawNonAttr {
+		return false
+	}
+	if s.wordCount == 0 {
+		return true
+	}
+	return s.wordCount == 1 && (s.inWord || s.slashAfterWord)
+}
+
 func hasStructuralTagClose(tail []byte, hasClosingGT bool) bool {
 	if len(tail) == 0 || !isTagDelim(tail[0]) {
 		return false
 	}
-	var sawWord, inWord, wordReady bool
-	prevDelim := true
+	st := structuralTagScan{prevDelim: true}
 	for _, b := range tail {
-		if b == '>' {
-			return !sawWord
-		}
-		if b == '=' {
-			return wordReady && hasClosingGT
-		}
-		if isAttrSeparator(b) {
-			inWord, prevDelim = false, true
-			continue
-		}
-		if prevDelim && isAttrNameStart(b) {
-			sawWord, inWord, wordReady, prevDelim = true, true, true, false
-			continue
-		}
-		if !inWord || !isAttrNameCont(b) {
+		switch b {
+		case '<':
 			return false
+		case '>':
+			return st.isClosedTag()
+		case '=':
+			if st.wordReady && hasClosingGT {
+				return true
+			}
+			st.sawNonAttr, st.inWord, st.wordReady, st.prevDelim, st.slashAfterWord = true, false, false, true, false
+		default:
+			st.advance(b)
 		}
 	}
 	return false

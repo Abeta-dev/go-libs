@@ -99,7 +99,7 @@ func TestGuard_MiddlewareDefenseInDepth(t *testing.T) {
 		return r
 	}
 
-	// 1. Non-loopback peer rejected
+	// 1. Non-loopback peer rejected (with nosniff security header)
 	t.Run("non_loopback_peer_blocked", func(t *testing.T) {
 		r := makeReq(http.MethodGet, "/", "127.0.0.1:8080")
 		r.RemoteAddr = "192.168.1.50:9999"
@@ -107,6 +107,9 @@ func TestGuard_MiddlewareDefenseInDepth(t *testing.T) {
 		okHandler.ServeHTTP(rec, r)
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "NON_LOOPBACK_PEER") {
 			t.Fatalf("expected NON_LOOPBACK_PEER 403, got %d %s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Fatalf("expected X-Content-Type-Options=nosniff, got %q", got)
 		}
 	})
 
@@ -555,7 +558,7 @@ func TestGuard_IPv6BracketedHostAndMultiValueOriginReferer(t *testing.T) {
 func TestGuard_ExemptPathsNormalizationAndSegmentBoundary(t *testing.T) {
 	g, err := New(
 		WithCSRFToken("secret-tok"),
-		WithExemptPaths("/health", "health-alt/", "  "),
+		WithExemptPaths("/health", "health-alt/", "  ", "/health/..", "..", `/bad\path`, "/bad\x00path"),
 	)
 	if err != nil {
 		t.Fatalf("New() failed: %v", err)
@@ -571,13 +574,14 @@ func TestGuard_ExemptPathsNormalizationAndSegmentBoundary(t *testing.T) {
 		return r
 	}
 
-	// Exact segment and child segment paths (including dot/double-slash cleanable forms) are exempt.
+	// Exact segment and child segment paths (including dot/double-slash cleanable forms and safe percent-encoded space) are exempt.
 	for _, exemptTarget := range []string{
 		"/health",
 		"/health/",
 		"/health/live",
 		"/health/./live",
 		"//health/live",
+		"/health/a%20b",
 		"/health-alt",
 		"/health-alt/ready",
 	} {
@@ -588,14 +592,18 @@ func TestGuard_ExemptPathsNormalizationAndSegmentBoundary(t *testing.T) {
 		}
 	}
 
-	// Sibling prefixes, path traversal (raw and percent-encoded), backslashes, and nil/empty URLs MUST enforce CSRF.
+	// Sibling prefixes, path traversal (raw, collapsing into exempt, and double-encoded), backslashes, control chars, and nil/empty URLs MUST enforce CSRF.
 	for _, blockedTarget := range []string{
 		"/health-admin",
 		"/healthz",
 		"/health/../admin",
+		"/admin/../health",
 		"/health/%2e%2e/admin",
+		"/health/%252e%252e/admin",
+		"/health/%255c../admin",
 		"/health/a/../../admin",
 		"/health-alt-evil",
+		"/unrelated/route",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, newPost(blockedTarget))
@@ -604,9 +612,15 @@ func TestGuard_ExemptPathsNormalizationAndSegmentBoundary(t *testing.T) {
 		}
 	}
 
-	// Backslash path and empty/nil URL paths fail closed to CSRF enforcement.
+	// Backslash path, control bytes, malformed RawPath escapes, and empty/nil URL paths fail closed to CSRF enforcement.
 	for _, mutate := range []func(*http.Request){
 		func(r *http.Request) { r.URL.Path = `/health\..\admin` },
+		func(r *http.Request) { r.URL.Path = "/health/x\x00admin" },
+		func(r *http.Request) { r.URL.Path = "/health/ok"; r.URL.RawPath = "/health/%2e%2e/admin" },
+		func(r *http.Request) { r.URL.Path = "/health/ok"; r.URL.RawPath = "/health/../ok" },
+		func(r *http.Request) { r.URL.Path = "/health/ok"; r.URL.RawPath = "/health/%ZZ" },
+		func(r *http.Request) { r.URL.Path = "/health/ok"; r.URL.RawPath = "/health/%252fadmin" },
+		func(r *http.Request) { r.URL.Path = "/health/ok"; r.URL.RawPath = "/health/a%20b" },
 		func(r *http.Request) { r.URL.Path = "" },
 		func(r *http.Request) { r.URL = nil },
 	} {
@@ -614,8 +628,12 @@ func TestGuard_ExemptPathsNormalizationAndSegmentBoundary(t *testing.T) {
 		mutate(req)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CSRF_INVALID") {
-			t.Fatalf("mutated request expected CSRF_INVALID 403, got %d %s", rec.Code, rec.Body.String())
+		wantCode := http.StatusForbidden
+		if req.URL != nil && req.URL.RawPath == "/health/a%20b" {
+			wantCode = http.StatusOK
+		}
+		if rec.Code != wantCode {
+			t.Fatalf("mutated request (%+v) got %d %s, want %d", req.URL, rec.Code, rec.Body.String(), wantCode)
 		}
 	}
 

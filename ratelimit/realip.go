@@ -38,15 +38,29 @@ func (tp TrustedProxies) RealIP(r *http.Request) string {
 // KeyFuncWithRealIPOptions, and HTTP middleware constructors.
 type RealIPOption = Option
 
+type platformHeaderMode uint8
+
+const (
+	platformHeaderNone platformHeaderMode = iota
+	platformHeaderTrusted
+	platformHeaderServerless
+)
+
 type realIPConfig struct {
-	trustedProxies           []*net.IPNet
-	trustedPlatformHeader    string
-	trustedPlatformSet       bool
-	serverlessPlatformHeader string
-	serverlessPlatformSet    bool
-	ignoreXRealIP            bool
-	strictXFFSuffix          bool
-	ipv6PrefixBits           int
+	trustedProxies  []*net.IPNet
+	platformMode    platformHeaderMode
+	platformHeader  string
+	ignoreXRealIP   bool
+	strictXFFSuffix bool
+	ipv6PrefixBits  int
+}
+
+func canonicalPlatformHeader(header string) string {
+	trimmed := strings.Trim(header, " \t")
+	if !isValidHTTPHeaderName(trimmed) {
+		return ""
+	}
+	return http.CanonicalHeaderKey(trimmed)
 }
 
 // WithTrustedPlatformHeader configures a single edge-overwritten client IP header
@@ -56,16 +70,12 @@ type realIPConfig struct {
 // When configured and the peer is trusted, RealIP resolves exclusively from this
 // header and fails closed to RemoteAddr if the header name is blank/invalid or if
 // the header value is missing, malformed, or duplicated (never falling back to
-// X-Forwarded-For or X-Real-IP).
+// X-Forwarded-For or X-Real-IP). Overrides any earlier platform-header option.
 func WithTrustedPlatformHeader(header string) Option {
-	trimmed := strings.Trim(header, " \t")
-	name := ""
-	if isValidHTTPHeaderName(trimmed) {
-		name = http.CanonicalHeaderKey(trimmed)
-	}
+	name := canonicalPlatformHeader(header)
 	return func(o *options) {
-		o.realIP.trustedPlatformSet = true
-		o.realIP.trustedPlatformHeader = name
+		o.realIP.platformMode = platformHeaderTrusted
+		o.realIP.platformHeader = name
 	}
 }
 
@@ -79,19 +89,17 @@ func WithTrustedPlatformHeader(header string) Option {
 //
 // When no trusted proxies are configured, RealIP resolves exclusively from this
 // header; when trusted proxies are also configured, the direct peer must still
-// match them first. For comma-separated header values, the leftmost entry is
-// parsed strictly as an IP (or IP:port). Blank or invalid header names, missing
-// headers, duplicate header lines, or malformed leftmost values fail closed to
-// RemoteAddr (never falling back to X-Forwarded-For or X-Real-IP).
+// match them first. For comma-separated header values, every hop must parse
+// strictly as an IP (or IP:port) without zone identifiers, and the canonical
+// leftmost IP is returned. Blank or invalid header names, missing headers,
+// duplicate header lines, or any malformed hop fail closed to RemoteAddr (never
+// falling back to X-Forwarded-For or X-Real-IP). Overrides any earlier
+// platform-header option.
 func WithServerlessPlatformHeader(header string) Option {
-	trimmed := strings.Trim(header, " \t")
-	name := ""
-	if isValidHTTPHeaderName(trimmed) {
-		name = http.CanonicalHeaderKey(trimmed)
-	}
+	name := canonicalPlatformHeader(header)
 	return func(o *options) {
-		o.realIP.serverlessPlatformSet = true
-		o.realIP.serverlessPlatformHeader = name
+		o.realIP.platformMode = platformHeaderServerless
+		o.realIP.platformHeader = name
 	}
 }
 
@@ -216,8 +224,8 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	}
 	remoteIP := ExtractIP(r.RemoteAddr)
 	if len(cfg.trustedProxies) == 0 {
-		if cfg.serverlessPlatformSet {
-			return resolveServerlessPlatformIP(r, cfg.serverlessPlatformHeader, remoteIP)
+		if cfg.platformMode == platformHeaderServerless {
+			return resolvePlatformIP(r, cfg.platformHeader, true, remoteIP)
 		}
 		return remoteIP
 	}
@@ -227,14 +235,10 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 		return remoteIP
 	}
 
-	if cfg.serverlessPlatformSet {
-		return resolveServerlessPlatformIP(r, cfg.serverlessPlatformHeader, remoteIP)
-	}
-
 	// Direct connection is trusted: if an edge-overwritten platform header is
 	// explicitly configured, resolve exclusively from it and fail closed to remoteIP.
-	if cfg.trustedPlatformSet {
-		return resolveTrustedPlatformIP(r, cfg.trustedPlatformHeader, remoteIP)
+	if cfg.platformMode != platformHeaderNone {
+		return resolvePlatformIP(r, cfg.platformHeader, cfg.platformMode == platformHeaderServerless, remoteIP)
 	}
 
 	// Direct connection is trusted: parse X-Forwarded-For right-to-left.
@@ -258,21 +262,18 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	return remoteIP
 }
 
-func resolveTrustedPlatformIP(r *http.Request, header, fallback string) string {
+func resolvePlatformIP(r *http.Request, header string, allowCommaList bool, fallback string) string {
 	if header == "" {
 		return fallback
 	}
-	if ip := parseSingleIPHeader(r.Header.Values(header)); ip != "" {
-		return ip
+	values := r.Header.Values(header)
+	var ip string
+	if allowCommaList {
+		ip = parseLeftmostIPHeader(values)
+	} else {
+		ip = parseSingleIPHeader(values)
 	}
-	return fallback
-}
-
-func resolveServerlessPlatformIP(r *http.Request, header, fallback string) string {
-	if header == "" {
-		return fallback
-	}
-	if ip := parseLeftmostIPHeader(r.Header.Values(header)); ip != "" {
+	if ip != "" {
 		return ip
 	}
 	return fallback
@@ -306,8 +307,17 @@ func parseLeftmostIPHeader(values []string) string {
 	if candidate == "" {
 		return ""
 	}
-	first, _, _ := strings.Cut(candidate, ",")
-	return parseStrictSingleIP(strings.TrimSpace(first))
+	var leftmost string
+	for part := range strings.SplitSeq(candidate, ",") {
+		ip := parseStrictSingleIP(strings.TrimSpace(part))
+		if ip == "" {
+			return ""
+		}
+		if leftmost == "" {
+			leftmost = ip
+		}
+	}
+	return leftmost
 }
 
 func parseStrictSingleIP(raw string) string {

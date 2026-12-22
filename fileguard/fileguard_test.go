@@ -744,6 +744,8 @@ func TestVerify_ExternalOOXMLHyperlinksOLE2LegacyCSVAndTightMarkup(t *testing.T)
 			{"external_ole_object_macros_off", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject", "https://evil.example/o.bin", false, fileguard.ErrMacroDetected},
 			{"external_ole_object_macros_on", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject", "https://evil.example/o.bin", true, fileguard.ErrUnsafeContent},
 			{"macro_sig_in_hyperlink_type", "http://schemas.microsoft.com/office/2006/relationships/vbaProject/hyperlink", "https://evil.example/x", true, fileguard.ErrUnsafeContent},
+			{"spoofed_non_canonical_hyperlink_suffix", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate/hyperlink", "https://evil.example/t.dotm", false, fileguard.ErrUnsafeContent},
+			{"evil_origin_hyperlink_suffix", "https://evil.example/custom/hyperlink", "https://evil.example/x", false, fileguard.ErrUnsafeContent},
 		}
 		for _, tc := range badExternalRels {
 			rel := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="%s" Target="%s" TargetMode="External"/></Relationships>`, tc.relType, tc.target)
@@ -754,6 +756,40 @@ func TestVerify_ExternalOOXMLHyperlinksOLE2LegacyCSVAndTightMarkup(t *testing.T)
 			}
 			if _, err := fileguard.Verify(z, "application/zip", opts...); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("badExternalRel %s err = %v, want %v", tc.name, err, tc.wantErr)
+			}
+		}
+
+		// Namespace-qualified duplicate attribute overwrite attempts MUST fail closed.
+		duplicateAttrRels := []struct {
+			name    string
+			relXML  string
+			wantErr error
+		}{
+			{
+				"duplicate_type_macro_overwrite",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" x:Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="vbaProject.bin"/></Relationships>`,
+				fileguard.ErrMacroDetected,
+			},
+			{
+				"duplicate_targetmode_external_overwrite",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="https://evil.example/t.dotm" TargetMode="External" x:TargetMode="Internal"/></Relationships>`,
+				fileguard.ErrUnsafeContent,
+			},
+			{
+				"duplicate_target_overwrite",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:///etc/passwd" x:Target="https://example.com" TargetMode="External"/></Relationships>`,
+				fileguard.ErrUnsafeContent,
+			},
+			{
+				"duplicate_type_overwrite_with_external_hyperlink",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" x:Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>`,
+				fileguard.ErrUnsafeContent,
+			},
+		}
+		for _, tc := range duplicateAttrRels {
+			z := buildDocxWithRel(tc.relXML)
+			if _, err := fileguard.Verify(z, "application/zip", fileguard.WithAllowExternalOOXMLHyperlinks(true)); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("duplicateAttrRel %s err = %v, want %v", tc.name, err, tc.wantErr)
 			}
 		}
 	})
@@ -892,6 +928,15 @@ func TestVerify_ExternalOOXMLHyperlinksOLE2LegacyCSVAndTightMarkup(t *testing.T)
 			[]byte("<img/src=x onerror=alert(1)>"),
 			[]byte("javascript:alert(1)"),
 			[]byte("<div onclick=alert(1)>x</div>"),
+			[]byte(`<?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?><root/>`),
+			[]byte(`<foreignObject><p>x</p></foreignObject>`),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<meta "" http-equiv="refresh" content="0;url=https://evil.example">`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<base 1 href="https://evil.example/">`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<a ""href="https://evil.example">click</a>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<style scoped>@import url(https://evil.example/x.css);</style>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<details open>payload</details>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<details open/>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<input autofocus>`)...),
 		}
 		for i, sample := range activeSamples {
 			if _, err := fileguard.Verify(sample, "text/csv"); !errors.Is(err, fileguard.ErrUnsafeContent) {
@@ -1101,6 +1146,46 @@ func TestVerify_XMPMetadataAndPolyglotHardening(t *testing.T) {
 			"xpacket_short_body_triggers_index_bounds",
 			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?>x<?xpacket end="w"?>`)...),
 			"image/jpeg",
+		},
+		{
+			"xml_stylesheet_polyglot_in_png",
+			append(bytes.Clone(pngHeader), []byte(`<?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?>`)...),
+			"image/png",
+		},
+		{
+			"xml_stylesheet_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"xpacket_control_byte_in_body_with_event_handler",
+			append(bytes.Clone(jpegHeader), []byte("<?xpacket begin=\"\"?><?xml version=\"1.0\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:Description \x01 onclick=\"alert(1)\"/></x:xmpmeta><?xpacket end=\"w\"?>")...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_control_byte_in_begin_pi",
+			append(bytes.Clone(jpegHeader), []byte("<?xpacket begin=\"\x01\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"></x:xmpmeta><?xpacket end=\"w\"?>")...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_gt_in_begin_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" >"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_trailing_non_whitespace_after_xmpmeta",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><meta http-equiv="refresh" content="0;url=https://evil.example"><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_xlink_href_inside_xmp",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description xlink:href="https://evil.example"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"gif_polyglot_details_with_control_byte",
+			append(bytes.Clone(gifHeader), []byte("<details \x01 open ontoggle=alert(1)>")...),
+			"image/gif",
 		},
 	}
 	for _, tc := range maliciousCases {

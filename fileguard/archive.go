@@ -156,32 +156,54 @@ func inspectRelsXML(raw []byte, entryName string, cfg config) error {
 	})
 }
 
+type relAttrSet struct {
+	relType, target                      string
+	seenTargetMode, seenType, seenTarget bool
+	ambiguous                            bool
+	isExternal                           bool
+}
+
+func (s *relAttrSet) record(attr xml.Attr) {
+	switch {
+	case strings.EqualFold(attr.Name.Local, "TargetMode"):
+		s.ambiguous = s.ambiguous || s.seenTargetMode || attr.Name.Space != ""
+		s.seenTargetMode = true
+		if strings.EqualFold(strings.TrimSpace(attr.Value), "External") {
+			s.isExternal = true
+		}
+	case strings.EqualFold(attr.Name.Local, "Type"):
+		s.ambiguous = s.ambiguous || s.seenType || attr.Name.Space != ""
+		s.seenType = true
+		s.relType = attr.Value
+	case strings.EqualFold(attr.Name.Local, "Target"):
+		s.ambiguous = s.ambiguous || s.seenTarget || attr.Name.Space != ""
+		s.seenTarget = true
+		s.target = attr.Value
+	}
+}
+
 func checkRelationshipAttrs(attrs []xml.Attr, entryName string, cfg config) error {
-	var targetMode, relType, target string
+	var state relAttrSet
 	for _, attr := range attrs {
-		switch {
-		case strings.EqualFold(attr.Name.Local, "TargetMode"):
-			targetMode = attr.Value
-		case strings.EqualFold(attr.Name.Local, "Type"):
-			relType = attr.Value
-		case strings.EqualFold(attr.Name.Local, "Target"):
-			target = attr.Value
+		if !cfg.allowMacros && strings.EqualFold(attr.Name.Local, "Type") &&
+			containsAnySubstring(strings.ToLower(attr.Value), dangerousRelTypeSignatures) {
+			return fmt.Errorf("%w: macro relationship declared in %q", ErrMacroDetected, entryName)
 		}
+		state.record(attr)
 	}
-	if !cfg.allowMacros && relType != "" && containsAnySubstring(strings.ToLower(relType), dangerousRelTypeSignatures) {
-		return fmt.Errorf("%w: macro relationship declared in %q", ErrMacroDetected, entryName)
+	if state.ambiguous {
+		return fmt.Errorf("%w: ambiguous relationship attribute in %q", ErrUnsafeContent, entryName)
 	}
-	if strings.EqualFold(strings.TrimSpace(targetMode), "External") {
-		if !cfg.allowExternalOOXMLHyperlinks || !isSafeExternalHyperlinkRel(relType, target) {
-			return fmt.Errorf("%w: external relationship forbidden in %q", ErrUnsafeContent, entryName)
-		}
+	if state.isExternal && (!cfg.allowExternalOOXMLHyperlinks || !isSafeExternalHyperlinkRel(state.relType, state.target)) {
+		return fmt.Errorf("%w: external relationship forbidden in %q", ErrUnsafeContent, entryName)
 	}
 	return nil
 }
 
 func isSafeExternalHyperlinkRel(relType, target string) bool {
-	lowerType := strings.ToLower(strings.TrimSpace(relType))
-	if !strings.HasSuffix(lowerType, "/hyperlink") || containsAnySubstring(lowerType, dangerousRelTypeSignatures) {
+	trimmed := strings.TrimSpace(relType)
+	if !strings.EqualFold(trimmed, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink") &&
+		!strings.EqualFold(trimmed, "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink") {
 		return false
 	}
 	return isStrictHTTPURL(target)

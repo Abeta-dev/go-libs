@@ -214,7 +214,7 @@ func (l *TokenBucketLimiter) Limit() int {
 // immediately evicting the oldest entries if the current bucket count exceeds n.
 // Non-positive values are ignored.
 func (l *TokenBucketLimiter) SetMaxKeys(n int) {
-	if n <= 0 {
+	if l == nil || n <= 0 {
 		return
 	}
 	l.mu.Lock()

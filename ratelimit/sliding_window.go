@@ -247,7 +247,7 @@ func (l *SlidingWindowLimiter) Limit() int {
 // immediately evicting the oldest entries if the current window count exceeds n.
 // Non-positive values are ignored.
 func (l *SlidingWindowLimiter) SetMaxKeys(n int) {
-	if n <= 0 {
+	if l == nil || n <= 0 {
 		return
 	}
 	l.mu.Lock()

@@ -136,7 +136,8 @@ func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
 					cfg.onLimitHandler(w, r, retryAfter)
 					return
 				}
-				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(`{"error":"too many requests","code":"RATE_LIMITED"}`))
 				return

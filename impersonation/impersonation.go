@@ -214,7 +214,7 @@ func NormalizePath(rawPath string) (string, error) {
 //  3. Check hard path/method blocks (always enforced even in ModeFull) -> ErrPathBlocked:
 //     - Malformed or root ("/") BlockedPathPrefixes always fail closed.
 //     - BlockedPathSuffixes, BlockedPathMatcher (lowercased path), and BlockedMethodPathMatcher (uppercased method, lowercased path).
-//     - BlockedPathPrefixes (segment-boundary prefix match), except when the request is a POST matching a strictly more specific (deeper) route in AllowedReadOnlyPostPaths (so explicit stop/exit POST endpoints under a broad blocked prefix are not inadvertently shadowed while GET and all other paths under the prefix stay blocked).
+//     - BlockedPathPrefixes (segment-boundary prefix match), except when the request is a POST matching a strictly deeper route in AllowedReadOnlyPostPaths whose pattern literally (without wildcards) names every segment of the deepest matched blocked prefix (so explicit stop/exit POST endpoints under a broad blocked prefix are not inadvertently shadowed while wildcard routes, GET, and all other paths under the prefix stay blocked).
 //  4. Resolve effective mode ("" defaults to ModeReadOnly; unknown -> ErrInvalidMode; ModeFull downgraded when !policy.AllowFullMode).
 //  5. In ModeReadOnly, allow policy.AllowedReadMethods (defaults to GET, HEAD, OPTIONS) and allowlisted POST paths in policy.AllowedReadOnlyPostPaths; all other methods return ErrMutationBlocked.
 func EvaluateRequest(method, rawPath string, session Session, policy Policy, now time.Time) Decision {
@@ -240,9 +240,8 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 
 	upperMethod := strings.ToUpper(strings.TrimSpace(method))
 	lowerPath := strings.ToLower(normalizedPath)
-	allowedPost := upperMethod == "POST" && isAllowedReadOnlyPostPath(normalizedPath, policy.AllowedReadOnlyPostPaths)
 
-	if isHardBlocked(upperMethod, normalizedPath, lowerPath, policy, allowedPost) {
+	if isHardBlocked(upperMethod, lowerPath, policy) {
 		return Decision{
 			Allowed: false,
 			Reason:  "target path is blocked during impersonation",
@@ -266,14 +265,14 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 		}
 	}
 
-	if isAllowedReadMethod(method, policy.AllowedReadMethods) {
+	if isAllowedReadMethod(upperMethod, policy.AllowedReadMethods) {
 		return Decision{
 			Allowed: true,
 			Reason:  "allowed in read-only impersonation mode",
 		}
 	}
 
-	if allowedPost {
+	if upperMethod == "POST" && isAllowedReadOnlyPostPath(lowerPath, policy.AllowedReadOnlyPostPaths) {
 		return Decision{
 			Allowed: true,
 			Reason:  "allowed read-only POST endpoint in read-only impersonation mode",
@@ -287,15 +286,17 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 	}
 }
 
-func isHardBlocked(upperMethod, normalizedPath, lowerPath string, policy Policy, allowedPost bool) bool {
-	prefixBlocked, hardBlock, maxPrefixDepth := matchBlockedPrefixes(normalizedPath, policy.BlockedPathPrefixes)
+func isHardBlocked(upperMethod, lowerPath string, policy Policy) bool {
+	deepestPrefix, hardBlock := matchBlockedPrefixes(lowerPath, policy.BlockedPathPrefixes)
 	if hardBlock {
 		return true
 	}
-	if prefixBlocked && (!allowedPost || strings.Count(normalizedPath, "/") <= maxPrefixDepth) {
-		return true
+	if deepestPrefix != "" {
+		if upperMethod != "POST" || !hasLiteralPrefixPostOverride(lowerPath, deepestPrefix, policy.AllowedReadOnlyPostPaths) {
+			return true
+		}
 	}
-	if isPathSuffixBlocked(normalizedPath, policy.BlockedPathSuffixes) {
+	if isPathSuffixBlocked(lowerPath, policy.BlockedPathSuffixes) {
 		return true
 	}
 	if policy.BlockedPathMatcher != nil && policy.BlockedPathMatcher(lowerPath) {
@@ -336,12 +337,11 @@ func hasResidualEncodedTraversal(s string) bool {
 }
 
 func isPathBlocked(normalizedPath string, prefixes []string) bool {
-	blocked, _, _ := matchBlockedPrefixes(normalizedPath, prefixes)
-	return blocked
+	deepestPrefix, hardBlock := matchBlockedPrefixes(strings.ToLower(normalizedPath), prefixes)
+	return hardBlock || deepestPrefix != ""
 }
 
-func matchBlockedPrefixes(normalizedPath string, prefixes []string) (blocked, hardBlock bool, maxDepth int) {
-	lowerPath := strings.ToLower(normalizedPath)
+func matchBlockedPrefixes(lowerPath string, prefixes []string) (deepestPrefix string, hardBlock bool) {
 	for _, rawPrefix := range prefixes {
 		if strings.TrimSpace(rawPrefix) == "" {
 			continue
@@ -349,22 +349,20 @@ func matchBlockedPrefixes(normalizedPath string, prefixes []string) (blocked, ha
 		prefix, err := NormalizePath(rawPrefix)
 		if err != nil || prefix == "/" {
 			// Fail closed if a configured security block prefix is malformed or root.
-			return true, true, 0
+			return "", true
 		}
 		lowerPrefix := strings.ToLower(prefix)
-		if lowerPath == lowerPrefix || strings.HasPrefix(lowerPath, lowerPrefix+"/") {
-			blocked = true
-			maxDepth = max(maxDepth, strings.Count(lowerPrefix, "/"))
+		if (lowerPath == lowerPrefix || strings.HasPrefix(lowerPath, lowerPrefix+"/")) && len(lowerPrefix) > len(deepestPrefix) {
+			deepestPrefix = lowerPrefix
 		}
 	}
-	return blocked, false, maxDepth
+	return deepestPrefix, false
 }
 
-func isPathSuffixBlocked(normalizedPath string, suffixes []string) bool {
+func isPathSuffixBlocked(lowerPath string, suffixes []string) bool {
 	if len(suffixes) == 0 {
 		return false
 	}
-	lowerPath := strings.ToLower(normalizedPath)
 	for _, rawSuffix := range suffixes {
 		if strings.TrimSpace(rawSuffix) == "" {
 			continue
@@ -382,21 +380,59 @@ func isPathSuffixBlocked(normalizedPath string, suffixes []string) bool {
 	return false
 }
 
-func isAllowedReadOnlyPostPath(normalizedPath string, patterns []string) bool {
+func normalizedPatternSegments(rawPattern string) ([]string, bool) {
+	if strings.TrimSpace(rawPattern) == "" {
+		return nil, false
+	}
+	normPattern, err := NormalizePath(rawPattern)
+	if err != nil {
+		// Fail closed on malformed allowlist patterns.
+		return nil, false
+	}
+	return strings.Split(strings.ToLower(normPattern), "/"), true
+}
+
+func hasLiteralPrefixPostOverride(lowerPath, deepestPrefix string, patterns []string) bool {
 	if len(patterns) == 0 {
 		return false
 	}
-	pathSegs := strings.Split(strings.ToLower(normalizedPath), "/")
+	pathSegs := strings.Split(lowerPath, "/")
+	prefixSegs := strings.Split(deepestPrefix, "/")
+	if len(pathSegs) <= len(prefixSegs) {
+		return false
+	}
 	for _, rawPattern := range patterns {
-		if strings.TrimSpace(rawPattern) == "" {
+		patSegs, ok := normalizedPatternSegments(rawPattern)
+		if !ok {
 			continue
 		}
-		normPattern, err := NormalizePath(rawPattern)
-		if err != nil {
-			// Fail closed on malformed allowlist patterns.
+		if matchRouteSegments(pathSegs, patSegs) && hasLiteralPrefixSegments(patSegs, prefixSegs) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLiteralPrefixSegments(patSegs, prefixSegs []string) bool {
+	for i, seg := range prefixSegs {
+		if patSegs[i] != seg {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllowedReadOnlyPostPath(lowerPath string, patterns []string) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	pathSegs := strings.Split(lowerPath, "/")
+	for _, rawPattern := range patterns {
+		patSegs, ok := normalizedPatternSegments(rawPattern)
+		if !ok {
 			continue
 		}
-		if matchRouteSegments(pathSegs, strings.Split(strings.ToLower(normPattern), "/")) {
+		if matchRouteSegments(pathSegs, patSegs) {
 			return true
 		}
 	}
@@ -422,16 +458,15 @@ func matchRouteSegments(pathSegs, patternSegs []string) bool {
 	return true
 }
 
-func isAllowedReadMethod(method string, allowed []string) bool {
-	m := strings.ToUpper(strings.TrimSpace(method))
-	if m == "" {
+func isAllowedReadMethod(upperMethod string, allowed []string) bool {
+	if upperMethod == "" {
 		return false
 	}
 	if len(allowed) == 0 {
-		return m == "GET" || m == "HEAD" || m == "OPTIONS"
+		return upperMethod == "GET" || upperMethod == "HEAD" || upperMethod == "OPTIONS"
 	}
 	for _, a := range allowed {
-		if m == strings.ToUpper(strings.TrimSpace(a)) {
+		if upperMethod == strings.ToUpper(strings.TrimSpace(a)) {
 			return true
 		}
 	}

@@ -62,10 +62,18 @@ func FuzzEvaluateRequest(f *testing.F) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	f.Fuzz(func(t *testing.T, method, rawPath, mode string, allowFull bool) {
 		policy := ResolvePolicy(Policy{
-			AllowFullMode:            allowFull,
-			BlockedPathPrefixes:      []string{"/auth/password", "/admin/impersonation"},
-			BlockedPathSuffixes:      []string{"/oauth/url"},
-			AllowedReadOnlyPostPaths: []string{"/api/v1/reports/{id}/preview", "/auth/password"},
+			AllowFullMode:       allowFull,
+			BlockedPathPrefixes: []string{"/auth/password", "/admin/impersonation"},
+			BlockedPathSuffixes: []string{"/oauth/url"},
+			BlockedMethodPathMatcher: func(m, p string) bool {
+				return m == "DELETE" && strings.HasPrefix(p, "/api/v1/users/")
+			},
+			AllowedReadOnlyPostPaths: []string{
+				"/api/v1/reports/{id}/preview",
+				"/auth/password",
+				"/*/*/search",
+				"/admin/impersonation/stop",
+			},
 		})
 		session := Session{
 			SessionID: "sess-fuzz",
@@ -80,13 +88,22 @@ func FuzzEvaluateRequest(f *testing.F) {
 			return
 		}
 
-		// Security invariants: allowed requests must have clean normalized paths and must never hit blocked prefixes/suffixes.
+		// Security invariants: allowed requests must have clean normalized paths, never hit blocked suffixes
+		// or method-path matchers, and only pass blocked prefixes via literal-prefix-scoped deeper POST routes.
 		norm, err := NormalizePath(rawPath)
 		if err != nil {
 			t.Fatalf("EvaluateRequest allowed unsafe path %q: %v", rawPath, err)
 		}
-		if isPathBlocked(norm, policy.BlockedPathPrefixes) || isPathSuffixBlocked(norm, policy.BlockedPathSuffixes) {
-			t.Fatalf("EvaluateRequest allowed blocked path %q (norm=%q)", rawPath, norm)
+		lowerNorm := strings.ToLower(norm)
+		upperMethod := strings.ToUpper(strings.TrimSpace(method))
+		if isPathSuffixBlocked(lowerNorm, policy.BlockedPathSuffixes) {
+			t.Fatalf("EvaluateRequest allowed blocked suffix %q (norm=%q)", rawPath, norm)
+		}
+		if policy.BlockedMethodPathMatcher(upperMethod, lowerNorm) {
+			t.Fatalf("EvaluateRequest allowed method-path blocked %s %q", method, rawPath)
+		}
+		if deepest, hard := matchBlockedPrefixes(lowerNorm, policy.BlockedPathPrefixes); hard || (deepest != "" && (upperMethod != "POST" || !hasLiteralPrefixPostOverride(lowerNorm, deepest, policy.AllowedReadOnlyPostPaths))) {
+			t.Fatalf("EvaluateRequest allowed blocked prefix %s %q (norm=%q)", method, rawPath, norm)
 		}
 		if _, modeErr := EffectiveMode(session.Mode, policy.AllowFullMode); modeErr != nil {
 			t.Fatalf("EvaluateRequest allowed invalid mode %q", mode)

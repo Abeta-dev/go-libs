@@ -326,7 +326,8 @@ func (c *config) resolveEndpoint(s signal) (string, error) {
 		return "", err
 	}
 	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) && !c.isInsecure(s) {
-		return "", fmt.Errorf("%w: %s uses cleartext http:// for non-loopback host; use https:// or opt in with WithInsecure() or OTEL_EXPORTER_OTLP_INSECURE=true", ErrInvalidConfig, source)
+		sigInsecure := "OTEL_EXPORTER_OTLP_" + s.name + "_INSECURE=true"
+		return "", fmt.Errorf("%w: %s uses cleartext http:// for non-loopback host; use https:// or opt in with WithInsecure(), %s, or OTEL_EXPORTER_OTLP_INSECURE=true", ErrInvalidConfig, source, sigInsecure)
 	}
 	if appendPath {
 		u.Path = strings.TrimRight(u.Path, "/") + s.path
@@ -339,7 +340,7 @@ func isLoopbackHost(host string) bool {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.Unmap().IsLoopback()
+	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
 }
 
 func validateEndpointURL(source, raw string) (*url.URL, error) {

@@ -1061,7 +1061,12 @@ func TestCleartextHTTPGuardForNonLoopbackEndpoints(t *testing.T) {
 			envMap: map[string]string{
 				"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://collector.example.com:4318/v1/metrics",
 			},
-			wantSub: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+			wantSub: "OTEL_EXPORTER_OTLP_METRICS_INSECURE=true",
+		},
+		{
+			name:    "zoned_ipv6_loopback_http_rejected",
+			opts:    []Option{WithEndpoint("http://[::1%25eth0]:4318")},
+			wantSub: "WithEndpoint",
 		},
 	}
 	for _, tc := range rejectedCases {
