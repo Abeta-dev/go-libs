@@ -1,14 +1,14 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.18.0)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.19.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.18.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.19.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.18.0`) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
 | **Exported AST Symbols** | `1579` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
@@ -474,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1579` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1579` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)
