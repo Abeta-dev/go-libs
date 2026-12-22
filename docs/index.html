@@ -1051,7 +1051,7 @@
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (65)</a></li>
+        <li><a href="#packages">Packages (66)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,7 +1080,7 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 65 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 66 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
         <span>Release v0.19.0 · Go 1.26.0+ · Single-Module Root BOM + Opt-In <code>telemetry/otlp</code> Submodule</span>
@@ -1176,6 +1176,7 @@
           </div>
           <p class="tier-desc">Standard library <code>http.Handler</code> compatible middleware, context propagation, and transports.</p>
           <div class="tier-pkgs">
+            <span class="pkg-chip">cacheepoch</span>
             <span class="pkg-chip">compress</span>
             <span class="pkg-chip">etag</span>
             <span class="pkg-chip">loopbackguard</span>
@@ -1282,10 +1283,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (65 Packages) -->
+    <!-- Interactive Package Directory (66 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (65 Packages)</h2>
+        <h2>Package Directory (66 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1294,14 +1295,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (65)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (66)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (11)</button>
             <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (22)</button>
-            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (18)</button>
+            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (19)</button>
             <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (12)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 65 of 65 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 65 of 66 packages</div>
         </div>
       </div>
 
@@ -1781,8 +1782,8 @@ func main() {
         name: "buildinfo",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency process build & VCS metadata extraction from runtime/debug.ReadBuildInfo, linker-flag override merging, and flat map adapters for health and metrics.",
-        exports: ["Info", "Current", "Merge", "ShortCommit", "AppVersion", "Map", "AnyMap"]
+        desc: "Zero-dependency process build & VCS metadata extraction from runtime/debug.ReadBuildInfo, linker-flag override merging, HTTP-safe response header formatting, and flat map adapters for health and metrics.",
+        exports: ["Info", "Current", "Merge", "ShortCommit", "AppVersion", "HeaderValue", "Map", "AnyMap"]
       },
       {
         name: "cache",
@@ -1790,6 +1791,13 @@ func main() {
         coverage: "100.0%",
         desc: "Generic singleflight stampede-protected cache with background TTL sweeping across SampledLRU/LRU/LFU/FIFO, prefix/tag invalidation, and FetchStatus.",
         exports: ["TypedCache", "NewTypedCache", "GetOrFetchWithStatus", "DeletePrefix", "SetWithTags", "InvalidateTag", "FetchStatus"]
+      },
+      {
+        name: "cacheepoch",
+        category: "http",
+        coverage: "100.0%",
+        desc: "Zero-dependency global & per-user X-Cache-Epoch (g:global:u:user) HTTP cache-invalidation protocol, pluggable Store/MemoryStore, bounded LRU singleflight TTL Service, and fail-open net/http Middleware.",
+        exports: ["DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "Middleware", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"]
       },
       {
         name: "circuitbreaker",
@@ -1816,8 +1824,8 @@ func main() {
         name: "configlayer",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency generic layered configuration resolver supporting last-wins and most-restrictive merge policies, string allowlists, and hard bounds clamping.",
-        exports: ["MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"]
+        desc: "Zero-dependency generic layered configuration resolver supporting last-wins, most-restrictive, and monotonic positive-cap merge policies, 64-bit integer rules, string allowlists, and hard bounds clamping.",
+        exports: ["MergePolicy", "PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"]
       },
       {
         name: "cryptoutil",
@@ -1879,8 +1887,8 @@ func main() {
         name: "fileguard",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency deep upload content verifier sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
-        exports: ["Verify", "New", "Verifier", "Result", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
+        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
+        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
       },
       {
         name: "fsm",
@@ -2012,8 +2020,8 @@ func main() {
         name: "oauthstate",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency OAuth 2.0 / OIDC CSRF state generator, RFC 7636 S256 PKCE helpers, AES-256-GCM AAD-bound expiring sealed tokens, and permanent-vs-transient error classifier.",
-        exports: ["PKCEPair", "GeneratePKCE", "VerifyPKCE", "GenerateState", "Sealer", "NewSealer", "ClassifyOAuthError", "IsPermanentOAuthError"]
+        desc: "Zero-dependency OAuth 2.0 / OIDC CSRF state generator, RFC 7636 S256 PKCE helpers, AES-256-GCM AAD-bound expiring sealed tokens, replay-proof single-use StateStore & SealedStore, secret-safe RedactError, same-origin BuildSafeCallbackRedirect, and permanent-vs-transient error classifier.",
+        exports: ["PKCEPair", "GeneratePKCE", "VerifyPKCE", "GenerateState", "Sealer", "NewSealer", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ClassifyOAuthError", "IsPermanentOAuthError"]
       },
       {
         name: "obsring",
@@ -2096,8 +2104,8 @@ func main() {
         name: "runtimesettings",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source adapters, fail-safe last-known-good fallback, and clamped typed accessors (Int, Float64, Duration, Bool, String).",
-        exports: ["Source", "FuncSource", "MapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String"]
+        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source/WritableSource adapters, fail-safe last-known-good fallback, clamped typed accessors, schema-typed writable Registry with secret redaction, and optional stdlib admin HTTP handler.",
+        exports: ["Source", "FuncSource", "MapSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String", "Kind", "Definition", "Entry", "Registry", "NewRegistry", "NewHTTPHandler", "WithActorFunc", "WithMaxBodyBytes"]
       },
       {
         name: "securityheaders",
