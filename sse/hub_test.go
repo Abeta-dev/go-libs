@@ -560,6 +560,66 @@ func TestHub_IsolatedSilentQuotaPool(t *testing.T) {
 			t.Fatalf("unbounded silent 2 err = %v, want ErrTooManyStreams", err)
 		}
 	})
+
+	t.Run("mixed shared and isolated silent pools never cross-contaminate or bypass WithMaxPerKey", func(t *testing.T) {
+		t.Parallel()
+
+		// 1. Non-silent subscribe passing WithSilentMaxForKey must NOT ignore shared-pool silent subs.
+		strictHub := sse.NewHub(sse.WithMaxPerKey(2))
+		defer strictHub.CloseAll()
+
+		sharedSilent, err := strictHub.Subscribe("k", sse.WithSilent(), sse.WithClientID("shared-silent"))
+		if err != nil {
+			t.Fatalf("sharedSilent: %v", err)
+		}
+		if _, err := strictHub.Subscribe("k", sse.WithClientID("normal-1")); err != nil {
+			t.Fatalf("normal-1: %v", err)
+		}
+		if _, err := strictHub.Subscribe("k", sse.WithSilentMaxForKey(10), sse.WithClientID("normal-bypass")); !errors.Is(err, sse.ErrTooManyStreams) {
+			t.Fatalf("normal subscribe with WithSilentMaxForKey err = %v, want ErrTooManyStreams", err)
+		}
+
+		// 2. Isolated silent subscribe must NOT count or evict shared-pool silent subs.
+		isoSilent1, err := strictHub.Subscribe("k", sse.WithSilent(), sse.WithSilentMaxForKey(1), sse.WithClientID("iso-1"))
+		if err != nil {
+			t.Fatalf("isoSilent1 should succeed in isolated pool despite sharedSilent: %v", err)
+		}
+		if _, err := strictHub.Subscribe("k", sse.WithSilent(), sse.WithSilentMaxForKey(1), sse.WithClientID("iso-2")); !errors.Is(err, sse.ErrTooManyStreams) {
+			t.Fatalf("isoSilent2 err = %v, want ErrTooManyStreams", err)
+		}
+		select {
+		case <-sharedSilent.Done():
+			t.Fatal("sharedSilent must remain alive")
+		case <-isoSilent1.Done():
+			t.Fatal("isoSilent1 must remain alive")
+		default:
+		}
+
+		// 3. Under WithEvictOldest, isolated silent eviction must NOT evict shared-pool silent subs.
+		evictHub := sse.NewHub(sse.WithMaxPerKey(2), sse.WithEvictOldest(nil))
+		defer evictHub.CloseAll()
+
+		evShared, err := evictHub.Subscribe("k", sse.WithSilent(), sse.WithClientID("ev-shared"))
+		if err != nil {
+			t.Fatalf("evShared: %v", err)
+		}
+		evIso1, err := evictHub.Subscribe("k", sse.WithSilent(), sse.WithSilentMaxForKey(1), sse.WithClientID("ev-iso-1"))
+		if err != nil {
+			t.Fatalf("evIso1: %v", err)
+		}
+		evIso2, err := evictHub.Subscribe("k", sse.WithSilent(), sse.WithSilentMaxForKey(1), sse.WithClientID("ev-iso-2"))
+		if err != nil {
+			t.Fatalf("evIso2: %v", err)
+		}
+		<-evIso1.Done()
+		select {
+		case <-evShared.Done():
+			t.Fatal("evShared must not be evicted by isolated silent pool")
+		case <-evIso2.Done():
+			t.Fatal("evIso2 must remain alive")
+		default:
+		}
+	})
 }
 
 func TestHub_EventIDPrefixAndSanitization(t *testing.T) {
@@ -598,7 +658,7 @@ func TestHub_EventIDPrefixAndSanitization(t *testing.T) {
 		}
 
 		injectedHub := sse.NewHub(
-			sse.WithEventIDPrefix("  boot\r\nid: fake\n\r\x00  "),
+			sse.WithEventIDPrefix("  boot\r\nid: fake\n\r\x00\x1b\f\v\x7f\u0085\u2028\u2029  "),
 			sse.WithMonotonicEventIDs(),
 		)
 		defer injectedHub.CloseAll()
@@ -611,6 +671,21 @@ func TestHub_EventIDPrefixAndSanitization(t *testing.T) {
 		got := <-injSub.Events()
 		if got.ID != "bootid: fake-1" {
 			t.Fatalf("sanitized ID = %q, want %q", got.ID, "bootid: fake-1")
+		}
+
+		// Control-only prefix (leading control char) is stripped cleanly to empty and ignored.
+		ctrlOnlyHub := sse.NewHub(
+			sse.WithEventIDPrefix("\r\n\x00\x1b\u2028"),
+			sse.WithMonotonicEventIDs(),
+		)
+		defer ctrlOnlyHub.CloseAll()
+		ctrlSub, err := ctrlOnlyHub.Subscribe("room-1")
+		if err != nil {
+			t.Fatalf("ctrlOnlyHub.Subscribe: %v", err)
+		}
+		ctrlOnlyHub.Publish("room-1", sse.Event{Data: "plain-seq"})
+		if got := <-ctrlSub.Events(); got.ID != "1" {
+			t.Fatalf("control-only prefix ID = %q, want %q", got.ID, "1")
 		}
 	})
 
@@ -713,6 +788,21 @@ func TestHub_PublishToKeysAndRaceSafety(t *testing.T) {
 	}
 	if ev := <-subB.Events(); ev.ID != "explicit-99" {
 		t.Fatalf("subB explicit ID = %q, want explicit-99", ev.ID)
+	}
+
+	// Large key slice (> 8 keys) exercises lazy map deduplication and all-blank no-op without burning IDs.
+	if n := hub.PublishToKeys([]string{"", "", "", "", "", "", "", "", ""}, sse.Event{Data: "blank-many"}); n != 0 {
+		t.Fatalf("PublishToKeys(9 blanks) = %d, want 0", n)
+	}
+	manyKeys := []string{"", "key-a", "k3", "k4", "k5", "k6", "k7", "key-b", "key-a", "k8", "key-b"}
+	if n := hub.PublishToKeys(manyKeys, sse.Event{Event: "many", Data: "batch"}); n != 3 {
+		t.Fatalf("PublishToKeys(many) delivered = %d, want 3", n)
+	}
+	evManyA1 := <-subA1.Events()
+	evManyA2 := <-subA2.Events()
+	evManyB := <-subB.Events()
+	if evManyA1.ID != "mk-3" || evManyA2.ID != "mk-3" || evManyB.ID != "mk-3" {
+		t.Fatalf("many-key shared monotonic IDs = (%q, %q, %q), want mk-3", evManyA1.ID, evManyA2.ID, evManyB.ID)
 	}
 
 	// SlowConsumerClose works cleanly under PublishToKeys.

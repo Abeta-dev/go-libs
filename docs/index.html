@@ -1878,8 +1878,8 @@ func main() {
         name: "fileguard",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency deep upload content verifier sniffing magic bytes, blocking active SVG/HTML/XML masquerades, enforcing ZIP/OOXML zip-bomb & ZipSlip caps, and rejecting VBA/OLE/ActiveX/executable macros.",
-        exports: ["Verify", "New", "Verifier", "Result", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs"]
+        desc: "Zero-dependency deep upload content verifier sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
+        exports: ["Verify", "New", "Verifier", "Result", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
       },
       {
         name: "fsm",
@@ -1962,7 +1962,7 @@ func main() {
         name: "impersonation",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency RFC 8693 actor-subject impersonation safety guard with fail-closed path traversal normalization, sensitive prefix/suffix/matcher blocking, read-only POST allowlisting, and read-only default request evaluation.",
+        desc: "Zero-dependency RFC 8693 actor-subject impersonation safety guard with fail-closed path traversal normalization, sensitive prefix/suffix/method-path blocking (BlockedMethodPathMatcher), prefix-scoped read-only POST allowlisting, and read-only default evaluation.",
         exports: ["ModeReadOnly", "ModeFull", "Session", "Policy", "Decision", "WithSession", "SessionFromContext", "DefaultPolicy", "EffectiveMode", "NormalizePath", "EvaluateRequest"]
       },
       {
@@ -1983,8 +1983,8 @@ func main() {
         name: "loopbackguard",
         category: "http",
         coverage: "100.0%",
-        desc: "Local-first loopback address & peer validator, DNS-rebinding Host allowlist, Same-Origin/Referer guard, and constant-time CSRF protection.",
-        exports: ["ValidateLoopbackAddr", "IsLoopbackRemoteAddr", "New", "Guard", "WithStrictReferer", "WithFallbackCSRFHeaders", "WithCSRFCookie", "WithAutoNativeBypass"]
+        desc: "Local-first loopback address & peer validator, DNS-rebinding Host allowlist, Same-Origin/Referer guard, path.Clean segment-boundary exempt paths, and constant-time CSRF protection.",
+        exports: ["ValidateLoopbackAddr", "IsLoopbackRemoteAddr", "New", "Guard", "WithExemptPaths", "WithStrictReferer", "WithFallbackCSRFHeaders", "WithCSRFCookie", "WithAutoNativeBypass"]
       },
       {
         name: "maputil",
@@ -2032,8 +2032,8 @@ func main() {
         name: "ratelimit",
         category: "resilience",
         coverage: "100.0%",
-        desc: "Bounded in-memory Token Bucket & Sliding Window rate limiters with window-scaled idle GC, canonical IPv6/IPv4-mapped ExtractIP & ParseCIDRorIP, WithIPv6PrefixMask, WithMaxKeys eviction, atomic AllowRemaining, dynamic Retry-After, fail-closed RealIPStrict / StrictRealIPOptions / RealIPWithOptions / WithTrustedPlatformHeader, and custom hooks.",
-        exports: ["TokenBucketLimiter", "SlidingWindowLimiter", "NewTokenBucket", "NewSlidingWindow", "NewWithLimiterOptions", "RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "AllowRemaining"]
+        desc: "Bounded in-memory Token Bucket & Sliding Window rate limiters with window-scaled idle GC, canonical IPv6/IPv4-mapped ExtractIP & ParseCIDRorIP, WithIPv6PrefixMask, WithMaxKeys (MaxKeysSetter) eviction, atomic AllowRemaining, dynamic Retry-After, fail-closed RealIPStrict / StrictRealIPOptions / RealIPWithOptions / WithTrustedPlatformHeader / WithServerlessPlatformHeader, and custom hooks.",
+        exports: ["TokenBucketLimiter", "SlidingWindowLimiter", "MaxKeysSetter", "NewTokenBucket", "NewSlidingWindow", "NewWithLimiterOptions", "RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithServerlessPlatformHeader", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "AllowRemaining"]
       },
       {
         name: "rbac",
@@ -2144,7 +2144,7 @@ func main() {
         name: "telemetry",
         category: "security",
         coverage: "100.0%",
-        desc: "OpenTelemetry distributed tracing setup (WithTracerProvider), W3C trace/span extraction (TraceAndSpanID), and span helpers. Optional standalone OTLP/HTTP bootstrap submodule at telemetry/otlp.",
+        desc: "OpenTelemetry distributed tracing setup (WithTracerProvider), W3C trace/span extraction (TraceAndSpanID), and span helpers. Optional standalone OTLP/HTTP bootstrap submodule at telemetry/otlp with concurrent ForceFlush/Shutdown and cleartext non-loopback HTTP guards.",
         exports: ["InitProvider", "NewTracerProvider", "WithTracerProvider", "TraceAndSpanID", "TracerProvider", "StartSpan"]
       },
       {

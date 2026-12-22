@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 )
 
 const (
@@ -19,6 +20,8 @@ const (
 	DefaultHubShards = 32
 	// DefaultHubBufferSize is the default per-subscription event channel buffer size.
 	DefaultHubBufferSize = 64
+
+	smallPublishKeyLimit = 8
 )
 
 var (
@@ -145,16 +148,38 @@ func WithMonotonicEventIDs() HubOption {
 
 // WithEventIDPrefix configures a restart-safe prefix prepended to monotonic
 // event IDs stamped under WithMonotonicEventIDs, formatting generated IDs as
-// "<prefix>-<seq>" (for example "1734864000000-1"). Carriage returns, newlines,
-// NUL bytes, and surrounding whitespace are stripped to prevent SSE frame
+// "<prefix>-<seq>" (for example "1734864000000-1"). Control characters
+// (including CR, LF, NUL, DEL, and C1 controls), Unicode line/paragraph
+// separators, and surrounding whitespace are stripped to prevent SSE frame
 // injection; empty or whitespace-only values are ignored.
 func WithEventIDPrefix(prefix string) HubOption {
 	return func(c *hubConfig) {
-		cleaned := strings.TrimSpace(strings.ReplaceAll(sanitizeLine(prefix), "\x00", ""))
-		if cleaned != "" {
+		if cleaned := sanitizeEventIDPrefix(prefix); cleaned != "" {
 			c.eventIDPrefix = cleaned
 		}
 	}
+}
+
+func sanitizeEventIDPrefix(prefix string) string {
+	var b strings.Builder
+	modified := false
+	for i, r := range prefix {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			if !modified {
+				b.Grow(len(prefix))
+				b.WriteString(prefix[:i])
+				modified = true
+			}
+			continue
+		}
+		if modified {
+			b.WriteRune(r)
+		}
+	}
+	if !modified {
+		return strings.TrimSpace(prefix)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 type subConfig struct {
@@ -277,6 +302,7 @@ type Hub struct {
 	slowConsumerPolicy SlowConsumerPolicy
 	monotonicEventIDs  bool
 	eventIDPrefix      string
+	closed             atomic.Bool
 	subSeq             atomic.Uint64
 	eventSeq           atomic.Uint64
 }
@@ -336,7 +362,7 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 		}
 	}
 
-	limit, isolate := h.resolveSubscribeQuota(cfg)
+	limit, isolatedSilent := h.resolveSubscribeQuota(cfg)
 
 	shard := h.shardFor(key)
 	shard.mu.Lock()
@@ -348,7 +374,7 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 	group := shard.subs[key]
 	var evictedIDs []string
 	if limit > 0 {
-		match := quotaPoolMatcher(cfg, isolate)
+		match := quotaPoolMatcher(isolatedSilent)
 		if poolCount := countMatchingSubs(group, match); poolCount >= limit {
 			if !h.evictOldest {
 				shard.mu.Unlock()
@@ -374,7 +400,7 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 		events:         make(chan Event, h.bufferSize),
 		done:           make(chan struct{}),
 		silent:         cfg.silent,
-		isolatedSilent: cfg.silent && isolate,
+		isolatedSilent: isolatedSilent,
 	}
 	group[sub] = struct{}{}
 	shard.mu.Unlock()
@@ -387,30 +413,26 @@ func (h *Hub) Subscribe(key string, opts ...SubscribeOption) (*Subscription, err
 	return sub, nil
 }
 
-func (h *Hub) resolveSubscribeQuota(cfg subConfig) (limit int, isolate bool) {
-	silentLimit := h.maxSilentPerKey
-	if cfg.silentMaxForKey > 0 {
-		silentLimit = cfg.silentMaxForKey
-	}
-	isolate = silentLimit > 0
-	if cfg.silent && isolate {
-		return silentLimit, true
+func (h *Hub) resolveSubscribeQuota(cfg subConfig) (limit int, isolatedSilent bool) {
+	if cfg.silent {
+		silentLimit := h.maxSilentPerKey
+		if cfg.silentMaxForKey > 0 {
+			silentLimit = cfg.silentMaxForKey
+		}
+		if silentLimit > 0 {
+			return silentLimit, true
+		}
 	}
 	limit = h.maxPerKey
 	if cfg.maxForKey > 0 {
 		limit = cfg.maxForKey
 	}
-	return limit, isolate
+	return limit, false
 }
 
-func quotaPoolMatcher(cfg subConfig, isolate bool) func(*Subscription) bool {
-	if isolate {
-		return func(s *Subscription) bool {
-			return s.silent == cfg.silent
-		}
-	}
+func quotaPoolMatcher(isolatedSilent bool) func(*Subscription) bool {
 	return func(s *Subscription) bool {
-		return !s.isolatedSilent
+		return s.isolatedSilent == isolatedSilent
 	}
 }
 
@@ -533,7 +555,7 @@ func (h *Hub) Publish(key string, ev Event) int {
 // keys. Subscribers whose buffers are full are handled according to
 // WithSlowConsumerPolicy. Returns the total number of deliveries.
 func (h *Hub) PublishToKeys(keys []string, ev Event) int {
-	if len(keys) == 0 {
+	if len(keys) == 0 || h.closed.Load() {
 		return 0
 	}
 	if len(keys) == 1 {
@@ -542,14 +564,43 @@ func (h *Hub) PublishToKeys(keys []string, ev Event) int {
 		}
 		return h.Publish(keys[0], ev)
 	}
-	seen := make(map[string]struct{}, len(keys))
+	if len(keys) <= smallPublishKeyLimit {
+		return h.publishToSmallKeys(keys, ev)
+	}
+	return h.publishToManyKeys(keys, ev)
+}
+
+func (h *Hub) publishToSmallKeys(keys []string, ev Event) int {
+	var seen [smallPublishKeyLimit]string
+	seenCount := 0
+	stamped := false
+	totalDelivered := 0
+	for _, key := range keys {
+		if key == "" || slices.Contains(seen[:seenCount], key) {
+			continue
+		}
+		seen[seenCount] = key
+		seenCount++
+		if !stamped {
+			ev = h.stampEventID(ev)
+			stamped = true
+		}
+		totalDelivered += h.Publish(key, ev)
+	}
+	return totalDelivered
+}
+
+func (h *Hub) publishToManyKeys(keys []string, ev Event) int {
+	var seen map[string]struct{}
 	stamped := false
 	totalDelivered := 0
 	for _, key := range keys {
 		if key == "" {
 			continue
 		}
-		if _, dup := seen[key]; dup {
+		if seen == nil {
+			seen = make(map[string]struct{}, len(keys))
+		} else if _, dup := seen[key]; dup {
 			continue
 		}
 		seen[key] = struct{}{}
@@ -566,15 +617,14 @@ func (h *Hub) PublishToKeys(keys []string, ev Event) int {
 // blocking. When WithMonotonicEventIDs is enabled and ev.ID is empty, a single
 // monotonic ID is stamped once for the broadcast. Returns total deliveries.
 func (h *Hub) PublishAll(ev Event) int {
+	if h.closed.Load() {
+		return 0
+	}
 	ev = h.stampEventID(ev)
 	totalDelivered := 0
 	for i := range h.shards {
 		shard := &h.shards[i]
 		shard.mu.RLock()
-		if shard.closed {
-			shard.mu.RUnlock()
-			continue
-		}
 		var slow []*Subscription
 		for _, group := range shard.subs {
 			n, groupSlow := h.deliverGroupLocked(group, ev)
@@ -668,6 +718,7 @@ func (h *Hub) CloseKey(key string) {
 
 // CloseAll marks the hub closed and closes every active subscription across all shards.
 func (h *Hub) CloseAll() {
+	h.closed.Store(true)
 	for i := range h.shards {
 		shard := &h.shards[i]
 		shard.mu.Lock()

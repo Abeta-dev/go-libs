@@ -97,6 +97,12 @@ func TestRateLimit_Exceeded(t *testing.T) {
 	if !strings.Contains(w2.Body.String(), "too many requests") {
 		t.Errorf("Body = %v, want 'too many requests'", w2.Body.String())
 	}
+	if ct := w2.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want application/json; charset=utf-8", ct)
+	}
+	if nosniff := w2.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", nosniff)
+	}
 	// Verify rate limit headers on rejection
 	if w2.Header().Get("RateLimit-Limit") != "1" {
 		t.Errorf("RateLimit-Limit on reject = %v, want 1", w2.Header().Get("RateLimit-Limit"))
@@ -917,6 +923,99 @@ func TestLimiter_OptionsHeadersHooksAndMaxKeys(t *testing.T) {
 			if rec.Code != http.StatusTooManyRequests {
 				t.Fatalf("nil limiter status = %d, want 429 fail-closed", rec.Code)
 			}
+		}
+	})
+
+	t.Run("with_max_keys_wired_through_new_with_limiter_options_and_set_max_keys", func(t *testing.T) {
+		// Nil receivers and non-positive capacities are ignored cleanly.
+		var nilTB *TokenBucketLimiter
+		nilTB.SetMaxKeys(2)
+		var nilSW *SlidingWindowLimiter
+		nilSW.SetMaxKeys(2)
+
+		// TokenBucketLimiter: pre-populate 3 keys, then attach middleware with WithMaxKeys(2).
+		tb := NewTokenBucket(1, time.Minute)
+		tb.SetMaxKeys(0)
+		tb.SetMaxKeys(-5)
+		tb.Allow("pre-1")
+		tb.Allow("pre-2")
+		tb.Allow("pre-3")
+
+		hTB := NewWithLimiterOptions(tb, WithMaxKeys(2), WithKeyFunc(func(r *http.Request) string {
+			return r.Header.Get("X-Key")
+		}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		tb.mu.RLock()
+		if len(tb.buckets) != 2 {
+			tb.mu.RUnlock()
+			t.Fatalf("expected tb trimmed to 2 keys, got %d", len(tb.buckets))
+		}
+		_, hasPre1 := tb.buckets["pre-1"]
+		tb.mu.RUnlock()
+		if hasPre1 {
+			t.Fatal("expected oldest key pre-1 to be evicted when SetMaxKeys(2) shrank buckets")
+		}
+
+		reqTB := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqTB.Header.Set("X-Key", "new-4")
+		recTB := httptest.NewRecorder()
+		hTB.ServeHTTP(recTB, reqTB)
+		if recTB.Code != http.StatusOK {
+			t.Fatalf("expected 200 for new-4, got %d", recTB.Code)
+		}
+		tb.mu.RLock()
+		tbLen := len(tb.buckets)
+		tb.mu.RUnlock()
+		if tbLen != 2 {
+			t.Fatalf("expected tb bounded at 2 keys after insert, got %d", tbLen)
+		}
+
+		// SlidingWindowLimiter: pre-populate 3 keys, then attach middleware with WithMaxKeys(2).
+		sw := NewSlidingWindow(1, time.Minute)
+		sw.SetMaxKeys(0)
+		sw.SetMaxKeys(-1)
+		sw.Allow("sw-1")
+		sw.Allow("sw-2")
+		sw.Allow("sw-3")
+
+		hSW := NewWithLimiterOptions(sw, WithMaxKeys(2), WithKeyFunc(func(r *http.Request) string {
+			return r.Header.Get("X-Key")
+		}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+		sw.mu.RLock()
+		if len(sw.windows) != 2 {
+			sw.mu.RUnlock()
+			t.Fatalf("expected sw trimmed to 2 keys, got %d", len(sw.windows))
+		}
+		_, hasSW1 := sw.windows["sw-1"]
+		sw.mu.RUnlock()
+		if hasSW1 {
+			t.Fatal("expected oldest key sw-1 to be evicted when SetMaxKeys(2) shrank windows")
+		}
+
+		reqSW := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqSW.Header.Set("X-Key", "sw-4")
+		recSW := httptest.NewRecorder()
+		hSW.ServeHTTP(recSW, reqSW)
+		if recSW.Code != http.StatusOK {
+			t.Fatalf("expected 200 for sw-4, got %d", recSW.Code)
+		}
+		sw.mu.RLock()
+		swLen := len(sw.windows)
+		sw.mu.RUnlock()
+		if swLen != 2 {
+			t.Fatalf("expected sw bounded at 2 keys after insert, got %d", swLen)
+		}
+
+		// External Limiter without MaxKeysSetter still works safely with WithMaxKeys.
+		basic := &stubBasicLimiter{allow: true, rem: 1}
+		hBasic := NewWithLimiterOptions(basic, WithMaxKeys(5))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		recBasic := httptest.NewRecorder()
+		hBasic.ServeHTTP(recBasic, httptest.NewRequest(http.MethodGet, "/", nil))
+		if recBasic.Code != http.StatusOK {
+			t.Fatalf("basic limiter with WithMaxKeys got %d, want 200", recBasic.Code)
 		}
 	})
 }
