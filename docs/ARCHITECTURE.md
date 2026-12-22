@@ -110,7 +110,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `async` | 2 | Panic-safe goroutines and bounded concurrency orchestration | `Go`, `GoCtx`, `Parallel`, `ParallelLimit` |
 | `batcher` | 2 | Zero-dependency generic bounded async event batcher with O(1) ring buffer, overflow strategies & graceful drain | `Batcher`, `New`, `FlushFunc`, `OverflowPolicy`, `DropOldest`, `DropNewest`, `Block`, `Enqueue`, `Flush`, `Close` |
 | `bodylimit` | 3 | HTTP request body size bounding | `New`, `MB`, `KB` |
-| `buildinfo` | 1 | Zero-dependency process build & VCS metadata extraction with linker-flag override merging and health map adapters | `Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `Map`, `AnyMap` |
+| `buildinfo` | 1 | Zero-dependency process build & VCS metadata extraction with linker-flag override merging, HTTP-safe response header formatting, and health map adapters | `Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap` |
 | `cache` | 2 | Typed cache with singleflight, prefix/tag invalidation, and `FetchStatus` | `TypedCache`, `NewTypedCache`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag` |
 | `circuitbreaker` | 2 | 3-state failure machine for outbound dependencies | `ConsecutiveBreaker`, `RatioBreaker`, `NewConsecutiveBreaker` |
 | `clock` | 1 | Mockable time abstraction with RealClock and advanceable FakeClock | `Clock`, `RealClock`, `FakeClock`, `NewReal`, `NewFake` |

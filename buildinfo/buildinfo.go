@@ -3,7 +3,8 @@
 // Package buildinfo provides zero-dependency process build metadata extraction
 // from runtime/debug.ReadBuildInfo (including Go VCS revision, timestamp, and
 // dirty-tree flags), deterministic override merging for linker-injected flags,
-// and flat map adapters for health endpoints and metrics labels.
+// HTTP-safe response header formatting, and flat map adapters for health
+// endpoints and metrics labels.
 package buildinfo
 
 import (
@@ -12,7 +13,10 @@ import (
 	"strings"
 )
 
-const shortCommitLen = 7
+const (
+	shortCommitLen    = 7
+	defaultAppVersion = "dev"
+)
 
 var readBuildInfo = debug.ReadBuildInfo
 
@@ -114,7 +118,40 @@ func (i Info) AppVersion() string {
 	if sc := i.ShortCommit(); sc != "" {
 		return sc
 	}
-	return "dev"
+	return defaultAppVersion
+}
+
+// HeaderValue returns a sanitized, single-line HTTP response header value
+// suitable for X-App-Version, X-API-Version, or X-Build-Version headers.
+//
+// Both Version and Commit are stripped of whitespace, control characters
+// (including CR, LF, NUL, and DEL), and non-ASCII bytes so HTTP header
+// injection and obs-fold are impossible, with the commit truncated to 7
+// characters. When both sanitized version and short commit are non-empty,
+// distinct, and version does not already contain "+<shortCommit>", HeaderValue
+// returns "<version>+<shortCommit>". When only one is present it returns that
+// component, falling back to "dev" when both are empty.
+func (i Info) HeaderValue() string {
+	version := sanitizeHeaderToken(i.Version)
+	commit := sanitizeHeaderToken(i.Commit)
+	shortCommit := commit
+	if len(shortCommit) > shortCommitLen {
+		shortCommit = shortCommit[:shortCommitLen]
+	}
+
+	switch {
+	case version != "" && shortCommit != "":
+		if version == shortCommit || version == commit || containsPlusCommit(version, shortCommit) {
+			return version
+		}
+		return version + "+" + shortCommit
+	case version != "":
+		return version
+	case shortCommit != "":
+		return shortCommit
+	default:
+		return defaultAppVersion
+	}
 }
 
 // Map returns a flat string map of all populated build metadata fields and
@@ -165,4 +202,39 @@ func pickNonBlank(primary, fallback string) string {
 		return trimmed
 	}
 	return strings.TrimSpace(fallback)
+}
+
+func sanitizeHeaderToken(s string) string {
+	for i := 0; i < len(s); i++ {
+		if isHeaderVChar(s[i]) {
+			continue
+		}
+		var b strings.Builder
+		b.Grow(len(s) - 1)
+		b.WriteString(s[:i])
+		for j := i + 1; j < len(s); j++ {
+			if isHeaderVChar(s[j]) {
+				b.WriteByte(s[j])
+			}
+		}
+		return b.String()
+	}
+	return s
+}
+
+func isHeaderVChar(b byte) bool {
+	return b >= 0x21 && b <= 0x7e
+}
+
+func containsPlusCommit(version, shortCommit string) bool {
+	for rest := version; ; {
+		idx := strings.IndexByte(rest, '+')
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+1:]
+		if strings.HasPrefix(rest, shortCommit) {
+			return true
+		}
+	}
 }
