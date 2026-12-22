@@ -79,6 +79,7 @@
 # 4. @go-libs-data-security-agent (skills/go-libs-data-security/SKILL.md)
 #    PostgreSQL/SQLite persistence, RBAC, JWKS, cryptography, telemetry & logging.
 # ------------------------------------------------------------------------------
+/admintoken/        @umesh0492
 /db/                @umesh0492
 /sqlite/            @umesh0492
 /rbac/              @umesh0492
@@ -88,6 +89,7 @@
 /cryptoutil/        @umesh0492
 /fieldcrypto/       @umesh0492
 /fileguard/         @umesh0492
+/forwardauth/       @umesh0492
 /oauthstate/        @umesh0492
 /revocation/        @umesh0492
 /telemetry/         @umesh0492

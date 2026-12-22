@@ -54,6 +54,8 @@ jobs:
             ./oauthstate/... \
             ./tokenmgr/... \
             ./revocation/... \
+            ./admintoken/... \
+            ./forwardauth/... \
             ./batcher/... \
             ./runtimesettings/...
           echo "Running -race -count=10 on telemetry/otlp standalone submodule..."

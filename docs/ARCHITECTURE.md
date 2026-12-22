@@ -38,6 +38,7 @@ Layer 3: Cross-Cutting Middleware & HTTP Utilities
          ├── health, recovery, securityheaders, ratelimit, requestid, httputil
          ├── compress (Brotli/Gzip + PrecompressedFileServer), etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard
          ├── hmacauth (canonical HMAC-SHA256 signing, anti-replay, private/Tailscale peer guard)
+         ├── forwardauth (__Host- HMAC-SHA256 SSO cookie issuer/verifier & reverse-proxy forward_auth middleware)
          ├── httpclient (resilient client composing rate limit, circuit breaker, retry)
          └── db (PostgreSQL pgxpool), sqlite (embedded WAL helper), validation, telemetry
               │
@@ -56,7 +57,7 @@ Layer 1: Low-Level Foundation & Primitives (Zero internal/external dependencies)
          ├── clock (Clock, RealClock, FakeClock mockable time abstraction)
          ├── metrics (Counter, Gauge, Histogram interfaces & noop fallbacks)
          ├── apperror (canonical application error codes)
-         ├── buildinfo, configlayer, csvimport, deltasync, featureflag, fieldcrypto, fileguard, geoutil, idgen, impersonation, markdownutil, oauthstate, piimask, revocation, runtimesettings, sliceutil, spacedrep, maputil, stringutil, timeutil, cryptoutil, uuidutil
+         ├── admintoken, buildinfo, configlayer, csvimport, deltasync, featureflag, fieldcrypto, fileguard, geoutil, idgen, impersonation, markdownutil, oauthstate, piimask, revocation, runtimesettings, sliceutil, spacedrep, maputil, stringutil, timeutil, cryptoutil, uuidutil
          ├── env (typed OS environment parsing & zero-dep .env loader)
          └── logger (contextual slog wrapper with sampling and redaction)
 ```
@@ -102,10 +103,11 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 
 ---
 
-## 4. Master Module Directory (64 Packages)
+## 4. Master Module Directory (66 Packages)
 
 | Package | Layer | Primary Responsibility | Key Types / Constructors |
 |---|:---:|---|---|
+| `admintoken` | 1 | Stateless HMAC-SHA256 admin/impersonation bearer codec with key rotation, issuer/audience binding, `b64:` env hash decoding & constant-time bcrypt/SHA-256 verification | `Codec`, `NewCodec`, `Claims`, `WithPreviousSecrets`, `WithClock`, `WithMaxClockSkew`, `WithIssuer`, `WithAudience`, `WithPrefix`, `WithDomain`, `WithDefaultTTL`, `EncodeEnvHash`, `DecodeEnvHash`, `VerifyPassword`, `VerifyBcrypt`, `VerifyCredentialBcrypt`, `VerifySHA256Hex` |
 | `apperror` | 1 | Canonical error codes and structured error wrapping | `Error`, `Code`, `New`, `Wrap` |
 | `async` | 2 | Panic-safe goroutines and bounded concurrency orchestration | `Go`, `GoCtx`, `Parallel`, `ParallelLimit` |
 | `batcher` | 2 | Zero-dependency generic bounded async event batcher with O(1) ring buffer, overflow strategies & graceful drain | `Batcher`, `New`, `FlushFunc`, `OverflowPolicy`, `DropOldest`, `DropNewest`, `Block`, `Enqueue`, `Flush`, `Close` |
@@ -125,6 +127,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `featureflag` | 1 | Zero-dependency deterministic feature-flag registry with TTL cache, per-tenant overrides & SHA-256 rollout bucketing | `Source`, `Flag`, `Override`, `Decision`, `Store`, `MemoryStore`, `NewMemoryStore`, `Registry`, `NewRegistry`, `WithTTL`, `WithNow`, `Bucket` |
 | `fieldcrypto` | 1 | Versioned AES-256-GCM field encryption with HKDF-SHA256 subkey derivation, wire-compat encoding/KDF/normalizer/independent empty-passthrough options, blind indexing & legacy fallback | `Keyring`, `NewKeyring`, `WithLegacyKey`, `WithInfo`, `WithEncInfo`, `WithMACInfo`, `WithMACKey`, `WithBlindIndexDerivator`, `WithBlindIndexNormalizer`, `WithEncoding`, `WithEmptyPassthrough`, `WithBlindIndexEmptyPassthrough`, `WithVersionPrefix`, `Encrypt`, `Decrypt`, `BlindIndex`, `VerifyBlindIndex` |
 | `fileguard` | 1 | Zero-dependency deep upload content verifier (magic bytes, opt-in legacy OLE2 & single-byte CSV, `text/csv` compat, opt-in strict HTTP(S) OOXML hyperlinks, SVG/HTML/XML masquerade blocking, ZIP/OOXML zip-bomb/ZipSlip & macro rejection) | `Verify`, `New`, `Verifier`, `Result`, `WithMaxZipEntries`, `WithMaxUncompressedBytes`, `WithMaxCompressionRatio`, `WithAllowExternalOOXMLHyperlinks`, `WithAllowLegacySingleByteCSV`, `WithAllowLegacyOLE2`, `ErrUnsafeContent`, `ErrZipBomb`, `ErrMacroDetected`, `ErrPathTraversal` |
+| `forwardauth` | 3 | Zero-dependency `__Host-` HMAC-SHA256 SSO cookie issuer/verifier & reverse-proxy `forward_auth` handler with fail-closed revocation, spoofed header stripping & CR/LF rejection | `Handler`, `NewHandler`, `Config`, `CookieConfig`, `DefaultCookieConfig`, `HeaderConfig`, `DefaultHeaderConfig`, `Session`, `RevocationChecker`, `SetCookie`, `ClearCookie`, `ServeHTTP` |
 | `fsm` | 2 | Declarative in-memory finite state machine with O(1) state transitions | `Machine`, `NewMachine`, `Transition`, `CanTransition`, `ValidateTransition` |
 | `geoutil` | 1 | WGS84 spherical Haversine distance, forward azimuth bearing, circular/polygonal geofencing & travel ETA estimation | `EarthRadiusMeters`, `Point`, `HaversineMeters`, `BearingDegrees`, `CircularGeofence`, `GeofenceMatch`, `EvaluateCircular`, `PointInPolygon`, `EstimateETAMinutes` |
 | `ginmw` | 4 | Complete Gin-native middleware pipeline and token utilities | `RequestID`, `Timeout`, `CORSWithConfig`, `Telemetry`, `AuthMiddleware`, `RBAC`, `RequireTenant`, `RequireFeature`, `ImpersonationGuard`, `REDMetrics`, `NewMetricsTracker`, `WithRuntimeMetrics`, `MetricsSnapshot`, `ETag`, `EdgeCache`, `LoopbackGuard`, `SSE` |
@@ -311,11 +314,11 @@ func main() {
 
 ## 8. AI Agent Skills & Context Routing (`AGENTS.md` + `skills/`)
 
-To prevent LLM context bloat across all 64 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
-- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 64-package router and truth-gate guide
+To prevent LLM context bloat across all 66 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
+- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 66-package router and truth-gate guide
 - [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus`), bounded async `batcher`, anti-stampede `tokenmgr`, concurrency, and deterministic time
 - [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines (including `RequireFeature`, `ImpersonationGuard`, and SLI `Snapshot`/`Quantile`/`WithRuntimeMetrics`), SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `reverseproxy`, `sse` (`RelayStream` + sharded `Hub`), `tenantguard`, `urlguard`, `ginmw.EdgeCache`, HTTP client/utilities, `recovery` panic hooks, `securityheaders` dynamic CSP, idempotency, and pagination
-- [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, `fileguard`, `oauthstate`, `revocation`, `hmacauth`, `fieldcrypto`, JWKS, dynamic RBAC, `cryptoutil` (AEAD/HMAC/signed tokens/bcrypt), `logger`, and `telemetry`
+- [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, `admintoken`, `forwardauth`, `fileguard`, `oauthstate`, `revocation`, `hmacauth`, `fieldcrypto`, JWKS, dynamic RBAC, `cryptoutil` (AEAD/HMAC/signed tokens/bcrypt), `logger`, and `telemetry`
 - [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `buildinfo`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `idgen`, `impersonation`, `markdownutil`, `runtimesettings`, `sliceutil`, `spacedrep`, `maputil`, `stringutil` (`PrefixedID`, `FirstNonEmpty`, `NullIfBlank`), `piimask` (`ScrubText`, `ScrubTextWithOptions`, `ScrubMap`), `timeutil` (`CalendarDaysBetween`, `FiscalYearRange`), and `uuidutil`
 
 

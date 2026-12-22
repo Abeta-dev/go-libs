@@ -9,8 +9,8 @@ This deterministic AST index maps every production package, internal/external de
 | Metric | Measured Value |
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
-| **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1579` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Indexed Go Packages** | `66` (`53` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1659` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -18,6 +18,7 @@ This deterministic AST index maps every production package, internal/external de
 
 | Package | DAG Depth | Fan-In | Internal Imports (`github.com/abeta-dev/go-libs/*`) | External Imports | Exported Symbols |
 | :--- | :---: | :---: | :--- | :--- | :---: |
+| `admintoken` | 0 | 0 | _none (pure leaf)_ | `golang.org/x/crypto/bcrypt` | 40 |
 | `apperror` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 28 |
 | `async` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `batcher` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 29 |
@@ -37,6 +38,7 @@ This deterministic AST index maps every production package, internal/external de
 | `featureflag` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 38 |
 | `fieldcrypto` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 30 |
 | `fileguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 28 |
+| `forwardauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 40 |
 | `fsm` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `geoutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `ginmw` | 3 | 0 | `compress`, `etag`, `httpmw`, `httputil`, `idempotency`, `impersonation`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 111 |
@@ -110,6 +112,12 @@ This deterministic AST index maps every production package, internal/external de
 ## 3. Exported Symbol Coordinates (`file:line`)
 
 Use these exact `file:line` coordinates in **Step 6** to verify signatures and edge cases without broad directory scans.
+
+### `admintoken` (40 symbols)
+
+- **Types / Interfaces / Structs**: `Claims` (`admintoken/admintoken.go:61`), `Option` (`admintoken/admintoken.go:101`), `Codec` (`admintoken/admintoken.go:175`)
+- **Functions / Methods**: `WithPreviousSecrets` (`admintoken/admintoken.go:105`), `WithClock` (`admintoken/admintoken.go:112`), `WithMaxClockSkew` (`admintoken/admintoken.go:121`), `WithIssuer` (`admintoken/admintoken.go:128`), `WithAudience` (`admintoken/admintoken.go:135`), `WithPrefix` (`admintoken/admintoken.go:143`), `WithDomain` (`admintoken/admintoken.go:150`), `WithDefaultTTL` (`admintoken/admintoken.go:157`), `WithRandReader` (`admintoken/admintoken.go:165`), `NewCodec` (`admintoken/admintoken.go:192`), `*Codec.HasPrefix` (`admintoken/admintoken.go:278`), `*Codec.Close` (`admintoken/admintoken.go:287`), `*Codec.Sign` (`admintoken/admintoken.go:300`), `*Codec.Verify` (`admintoken/admintoken.go:400`), `EncodeEnvHash` (`admintoken/password.go:44`), `DecodeEnvHash` (`admintoken/password.go:54`), `VerifyPassword` (`admintoken/password.go:91`), `VerifyBcrypt` (`admintoken/password.go:112`), `VerifyCredentialBcrypt` (`admintoken/password.go:131`), `VerifySHA256Hex` (`admintoken/password.go:164`)
+- **Constants / Vars**: `MinSecretLength` (`admintoken/admintoken.go:29`), `DefaultDomain` (`admintoken/admintoken.go:31`), `MaxTokenLength` (`admintoken/admintoken.go:33`), `ErrWeakSecret` (`admintoken/admintoken.go:40`), `ErrInvalidOption` (`admintoken/admintoken.go:42`), `ErrCodecClosed` (`admintoken/admintoken.go:44`), `ErrInvalidClaims` (`admintoken/admintoken.go:46`), `ErrInvalidToken` (`admintoken/admintoken.go:48`), `ErrExpiredToken` (`admintoken/admintoken.go:50`), `ErrTokenNotYetValid` (`admintoken/admintoken.go:52`), `ErrIssuerMismatch` (`admintoken/admintoken.go:54`), `ErrAudienceMismatch` (`admintoken/admintoken.go:56`), `EnvHashBase64Prefix` (`admintoken/password.go:21`), `MaxEnvHashLength` (`admintoken/password.go:23`), `ErrInvalidEncodedHash` (`admintoken/password.go:29`), `ErrPasswordMismatch` (`admintoken/password.go:31`), `ErrNilVerifier` (`admintoken/password.go:33`)
 
 ### `apperror` (28 symbols)
 
@@ -217,6 +225,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Result` (`fileguard/fileguard.go:99`), `Option` (`fileguard/fileguard.go:132`), `Verifier` (`fileguard/fileguard.go:245`)
 - **Functions / Methods**: `WithMaxPayloadBytes` (`fileguard/fileguard.go:136`), `WithMaxZipEntries` (`fileguard/fileguard.go:146`), `WithMaxUncompressedBytes` (`fileguard/fileguard.go:156`), `WithMaxCompressionRatio` (`fileguard/fileguard.go:166`), `WithAllowedMIMEs` (`fileguard/fileguard.go:177`), `WithRequireDeclaredMatch` (`fileguard/fileguard.go:192`), `WithAllowMacros` (`fileguard/fileguard.go:200`), `WithAllowExternalOOXMLHyperlinks` (`fileguard/fileguard.go:216`), `WithAllowLegacySingleByteCSV` (`fileguard/fileguard.go:226`), `WithAllowLegacyOLE2` (`fileguard/fileguard.go:238`), `New` (`fileguard/fileguard.go:250`), `Verify` (`fileguard/fileguard.go:262`), `*Verifier.Verify` (`fileguard/fileguard.go:268`)
 - **Constants / Vars**: `DefaultMaxPayloadBytes` (`fileguard/fileguard.go:22`), `DefaultMaxZipEntries` (`fileguard/fileguard.go:24`), `DefaultMaxUncompressedBytes` (`fileguard/fileguard.go:26`), `DefaultMaxCompressionRatio` (`fileguard/fileguard.go:28`), `ErrEmptyPayload` (`fileguard/fileguard.go:50`), `ErrPayloadTooLarge` (`fileguard/fileguard.go:52`), `ErrUnsafeContent` (`fileguard/fileguard.go:54`), `ErrZipBomb` (`fileguard/fileguard.go:56`), `ErrMacroDetected` (`fileguard/fileguard.go:58`), `ErrPathTraversal` (`fileguard/fileguard.go:60`), `ErrMIMEMismatch` (`fileguard/fileguard.go:62`), `ErrUnsupportedType` (`fileguard/fileguard.go:64`)
+
+### `forwardauth` (40 symbols)
+
+- **Types / Interfaces / Structs**: `Session` (`forwardauth/forwardauth.go:81`), `CookieConfig` (`forwardauth/forwardauth.go:93`), `HeaderConfig` (`forwardauth/forwardauth.go:118`), `RevocationChecker` (`forwardauth/forwardauth.go:136`), `Config` (`forwardauth/forwardauth.go:142`), `Handler` (`forwardauth/forwardauth.go:176`)
+- **Functions / Methods**: `*Handler.Sign` (`forwardauth/cookie.go:30`), `*Handler.SetCookie` (`forwardauth/cookie.go:45`), `*Handler.ClearCookie` (`forwardauth/cookie.go:78`), `*Handler.Verify` (`forwardauth/cookie.go:103`), `DefaultCookieConfig` (`forwardauth/forwardauth.go:104`), `DefaultHeaderConfig` (`forwardauth/forwardauth.go:125`), `NewHandler` (`forwardauth/forwardauth.go:196`), `*Handler.Close` (`forwardauth/forwardauth.go:251`), `*Handler.VerifyRequest` (`forwardauth/forwardauth.go:267`), `*Handler.ServeHTTP` (`forwardauth/forwardauth.go:347`)
+- **Constants / Vars**: `MinSecretLength` (`forwardauth/forwardauth.go:26`), `DefaultCookieName` (`forwardauth/forwardauth.go:28`), `DefaultCookiePath` (`forwardauth/forwardauth.go:30`), `DefaultCookieTTL` (`forwardauth/forwardauth.go:32`), `DefaultDomain` (`forwardauth/forwardauth.go:34`), `DefaultUserHeader` (`forwardauth/forwardauth.go:36`), `DefaultEmailHeader` (`forwardauth/forwardauth.go:38`), `DefaultRoleHeader` (`forwardauth/forwardauth.go:40`), `DefaultInternalAuthHeader` (`forwardauth/forwardauth.go:42`), `MaxCookieLength` (`forwardauth/forwardauth.go:44`), `ErrWeakSecret` (`forwardauth/forwardauth.go:51`), `ErrInvalidCookieConfig` (`forwardauth/forwardauth.go:53`), `ErrInvalidHeaderConfig` (`forwardauth/forwardauth.go:55`), `ErrInvalidRedirectURL` (`forwardauth/forwardauth.go:57`), `ErrInvalidConfig` (`forwardauth/forwardauth.go:59`), `ErrHandlerClosed` (`forwardauth/forwardauth.go:61`), `ErrInvalidSession` (`forwardauth/forwardauth.go:63`), `ErrMissingCookie` (`forwardauth/forwardauth.go:65`), `ErrDuplicateCookie` (`forwardauth/forwardauth.go:67`), `ErrInvalidCookie` (`forwardauth/forwardauth.go:69`), `ErrExpiredCookie` (`forwardauth/forwardauth.go:71`), `ErrSessionRevoked` (`forwardauth/forwardauth.go:73`), `ErrUnauthorized` (`forwardauth/forwardauth.go:75`), `ErrNilResponseWriter` (`forwardauth/forwardauth.go:77`)
 
 ### `fsm` (6 symbols)
 
@@ -474,7 +488,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1579` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 66-package module (`1659` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)
