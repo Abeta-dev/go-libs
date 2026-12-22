@@ -3,6 +3,7 @@
 package cacheepoch
 
 import (
+	"context"
 	"net/http"
 	"strings"
 )
@@ -19,11 +20,14 @@ type middlewareConfig struct {
 type MiddlewareOption func(*middlewareConfig)
 
 // WithHeaderName overrides the response header name used to emit encoded epochs
-// (default DefaultHeaderName, "X-Cache-Epoch"). Blank or invalid RFC 7230 header
-// token names are ignored.
+// (default DefaultHeaderName, "X-Cache-Epoch"). Blank, control/non-ASCII-tainted,
+// or invalid RFC 9110 header token names are ignored fail-closed.
 func WithHeaderName(name string) MiddlewareOption {
 	return func(c *middlewareConfig) {
-		trimmed := strings.TrimSpace(name)
+		if hasControlOrNonASCII(name) {
+			return
+		}
+		trimmed := strings.Trim(name, " ")
 		if isValidHeaderName(trimmed) {
 			c.headerName = http.CanonicalHeaderKey(trimmed)
 		}
@@ -111,14 +115,15 @@ func (w *epochResponseWriter) Header() http.Header {
 }
 
 func (w *epochResponseWriter) WriteHeader(code int) {
+	if w.headerWritten {
+		return
+	}
 	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
 		w.w.WriteHeader(code)
 		return
 	}
-	if !w.headerWritten {
-		w.headerWritten = true
-		w.stamp()
-	}
+	w.headerWritten = true
+	w.stamp()
 	w.w.WriteHeader(code)
 }
 
@@ -150,11 +155,15 @@ func (w *epochResponseWriter) stamp() {
 		}
 		return
 	}
+	var ctx context.Context
 	var userID string
-	if w.userIDFn != nil {
-		userID = w.userIDFn(w.req)
+	if w.req != nil {
+		ctx = w.req.Context()
+		if w.userIDFn != nil {
+			userID = w.userIDFn(w.req)
+		}
 	}
-	ep, err := w.svc.Epochs(w.req.Context(), userID)
+	ep, err := w.svc.Epochs(ctx, userID)
 	if err != nil {
 		return
 	}
@@ -164,13 +173,22 @@ func (w *epochResponseWriter) stamp() {
 	}
 }
 
+func hasControlOrNonASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] < ' ' || s[i] >= 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func isValidHeaderName(name string) bool {
 	if name == "" {
 		return false
 	}
 	for i := range len(name) {
 		c := name[i]
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("()<>@,;:\\\"/[]?={}", c) >= 0 {
+		if c == ' ' || strings.IndexByte("()<>@,;:\\\"/[]?={}", c) >= 0 {
 			return false
 		}
 	}

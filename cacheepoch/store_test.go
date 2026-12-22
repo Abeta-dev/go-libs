@@ -95,6 +95,51 @@ func TestMemoryStoreErrors(t *testing.T) {
 	if _, err := store.BumpUser(canceled, "u1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled BumpUser err = %v, want context.Canceled", err)
 	}
+	if nilStore.Len() != 0 {
+		t.Fatalf("nilStore.Len() = %d, want 0", nilStore.Len())
+	}
+}
+
+func TestMemoryStoreBoundedLRUAndEvictedFloorMonotonicity(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	store := cacheepoch.NewMemoryStore(
+		nil,
+		cacheepoch.WithStoreMaxUsers(0),
+		cacheepoch.WithStoreMaxUsers(-5),
+		cacheepoch.WithStoreMaxUsers(2),
+	)
+
+	// u1 bumped twice -> epoch 2; u2 bumped once -> epoch 1.
+	if n, err := store.BumpUser(ctx, "u1"); err != nil || n != 1 {
+		t.Fatalf("BumpUser(u1 #1) = (%d, %v), want (1, nil)", n, err)
+	}
+	if n, err := store.BumpUser(ctx, "u1"); err != nil || n != 2 {
+		t.Fatalf("BumpUser(u1 #2) = (%d, %v), want (2, nil)", n, err)
+	}
+	if n, err := store.BumpUser(ctx, "u2"); err != nil || n != 1 {
+		t.Fatalf("BumpUser(u2 #1) = (%d, %v), want (1, nil)", n, err)
+	}
+	if store.Len() != 2 {
+		t.Fatalf("store.Len() = %d, want 2", store.Len())
+	}
+
+	// Inserting u3 evicts LRU u1 (epoch 2), raising evictedFloor to 2,
+	// so u3 starts at 3 (> 2) and reading evicted u1 never regresses below 2.
+	if n, err := store.BumpUser(ctx, "u3"); err != nil || n != 3 {
+		t.Fatalf("BumpUser(u3) = (%d, %v), want (3, nil)", n, err)
+	}
+	if store.Len() != 2 {
+		t.Fatalf("store.Len() after eviction = %d, want 2", store.Len())
+	}
+	if _, u1Epoch, err := store.ReadEpochs(ctx, "u1"); err != nil || u1Epoch != 2 {
+		t.Fatalf("ReadEpochs(evicted u1) = (%d, %v), want (2, nil)", u1Epoch, err)
+	}
+	// Re-bumping u1 starts above evictedFloor (strictly monotonic).
+	if n, err := store.BumpUser(ctx, "u1"); err != nil || n != 3 {
+		t.Fatalf("re-BumpUser(u1) = (%d, %v), want (3, nil)", n, err)
+	}
 }
 
 func TestMemoryStoreConcurrentRace(t *testing.T) {

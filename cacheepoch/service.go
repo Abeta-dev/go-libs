@@ -5,6 +5,7 @@ package cacheepoch
 import (
 	"container/list"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -18,11 +19,18 @@ const (
 	DefaultMaxEntries = 10000
 	// DefaultReadTimeout is the default timeout applied to coalesced backing Store reads.
 	DefaultReadTimeout = 500 * time.Millisecond
+	// DefaultMaxInflight is the default maximum number of concurrent distinct in-flight Store reads.
+	DefaultMaxInflight = 1024
 )
+
+// ErrTooManyInflight is returned when a cache miss arrives while maxInflight
+// distinct backing Store reads are already active and no last-known fallback exists.
+var ErrTooManyInflight = errors.New("cacheepoch: too many concurrent store reads")
 
 type serviceConfig struct {
 	ttl         time.Duration
 	maxEntries  int
+	maxInflight int
 	nowFn       func() time.Time
 	readTimeout time.Duration
 	onError     func(error)
@@ -80,6 +88,17 @@ func WithOnError(fn func(error)) Option {
 	}
 }
 
+// WithMaxInflight bounds the maximum number of concurrent distinct in-flight
+// backing Store reads spawned by Service.Epochs. Existing in-flight keys still
+// coalesce without consuming extra capacity. Non-positive values are ignored.
+func WithMaxInflight(n int) Option {
+	return func(c *serviceConfig) {
+		if n > 0 {
+			c.maxInflight = n
+		}
+	}
+}
+
 type userCacheEntry struct {
 	userID    string
 	userEpoch uint64
@@ -90,7 +109,7 @@ type inflightRead struct {
 	done              chan struct{}
 	cancel            context.CancelFunc
 	waiters           int
-	startGlobalGen    uint64
+	minUserEpoch      uint64
 	userInvalidated   bool
 	canceledByWaiters bool
 	epochs            Epochs
@@ -104,12 +123,12 @@ type Service struct {
 	store       Store
 	ttl         time.Duration
 	maxEntries  int
+	maxInflight int
 	nowFn       func() time.Time
 	readTimeout time.Duration
 	onError     func(error)
 
 	mu          sync.Mutex
-	globalGen   uint64
 	globalEpoch uint64
 	globalAt    time.Time
 	hasGlobal   bool
@@ -126,6 +145,7 @@ func NewService(store Store, opts ...Option) (*Service, error) {
 	cfg := serviceConfig{
 		ttl:         DefaultTTL,
 		maxEntries:  DefaultMaxEntries,
+		maxInflight: DefaultMaxInflight,
 		nowFn:       time.Now,
 		readTimeout: DefaultReadTimeout,
 	}
@@ -138,6 +158,7 @@ func NewService(store Store, opts ...Option) (*Service, error) {
 		store:       store,
 		ttl:         cfg.ttl,
 		maxEntries:  cfg.maxEntries,
+		maxInflight: cfg.maxInflight,
 		nowFn:       cfg.nowFn,
 		readTimeout: cfg.readTimeout,
 		onError:     cfg.onError,
@@ -187,8 +208,16 @@ func (s *Service) Epochs(ctx context.Context, userID string) (Epochs, error) {
 		s.mu.Unlock()
 		return Epochs{}, err
 	}
-	call, readCtx := s.startOrJoinReadLocked(ctx, userID)
+	call, readCtx, ok := s.startOrJoinReadLocked(ctx, userID)
 	s.mu.Unlock()
+
+	if !ok {
+		s.notifyError(ErrTooManyInflight)
+		if fallback, hasFallback := s.lastKnown(userID); hasFallback {
+			return fallback, nil
+		}
+		return Epochs{}, ErrTooManyInflight
+	}
 
 	if readCtx != nil {
 		go s.executeRead(readCtx, userID, call)
@@ -197,7 +226,7 @@ func (s *Service) Epochs(ctx context.Context, userID string) (Epochs, error) {
 }
 
 // BumpGlobal increments the global epoch in the backing Store and immediately
-// updates the cached global epoch for all subsequent reads.
+// updates the cached global epoch for all subsequent reads without ever regressing.
 func (s *Service) BumpGlobal(ctx context.Context) (uint64, error) {
 	if !s.isInitialized() {
 		return 0, ErrNilStore
@@ -209,8 +238,7 @@ func (s *Service) BumpGlobal(ctx context.Context) (uint64, error) {
 
 	now := s.nowFn()
 	s.mu.Lock()
-	s.globalGen++
-	if !s.hasGlobal || next > s.globalEpoch {
+	if !s.hasGlobal || next >= s.globalEpoch {
 		s.globalEpoch = next
 		s.globalAt = now
 		s.hasGlobal = true
@@ -239,9 +267,12 @@ func (s *Service) BumpUser(ctx context.Context, userID string) (uint64, error) {
 	s.mu.Lock()
 	if call, ok := s.inflight[userID]; ok {
 		call.userInvalidated = true
+		if next > call.minUserEpoch {
+			call.minUserEpoch = next
+		}
 		delete(s.inflight, userID)
 	}
-	s.putUserLocked(userID, next, now, true)
+	s.putUserLocked(userID, next, now)
 	s.mu.Unlock()
 	return next, nil
 }
@@ -291,20 +322,22 @@ func (s *Service) lastKnown(userID string) (Epochs, bool) {
 	return Epochs{Global: s.globalEpoch, User: entry.userEpoch}, true
 }
 
-func (s *Service) startOrJoinReadLocked(ctx context.Context, userID string) (*inflightRead, context.Context) {
+func (s *Service) startOrJoinReadLocked(ctx context.Context, userID string) (*inflightRead, context.Context, bool) {
 	if call, ok := s.inflight[userID]; ok {
 		call.waiters++
-		return call, nil
+		return call, nil, true
+	}
+	if len(s.inflight) >= s.maxInflight {
+		return nil, nil, false
 	}
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.readTimeout)
 	call := &inflightRead{
-		done:           make(chan struct{}),
-		cancel:         cancel,
-		waiters:        1,
-		startGlobalGen: s.globalGen,
+		done:    make(chan struct{}),
+		cancel:  cancel,
+		waiters: 1,
 	}
 	s.inflight[userID] = call
-	return call, readCtx
+	return call, readCtx, true
 }
 
 func (s *Service) executeRead(readCtx context.Context, userID string, call *inflightRead) {
@@ -331,7 +364,7 @@ func (s *Service) executeRead(readCtx context.Context, userID string, call *infl
 }
 
 func (s *Service) commitReadLocked(userID string, g, u uint64, now time.Time, call *inflightRead) Epochs {
-	if call.startGlobalGen == s.globalGen || g > s.globalEpoch {
+	if !s.hasGlobal || g >= s.globalEpoch {
 		s.globalEpoch = g
 		s.globalAt = now
 		s.hasGlobal = true
@@ -344,13 +377,14 @@ func (s *Service) commitReadLocked(userID string, g, u uint64, now time.Time, ca
 	}
 
 	if !call.userInvalidated {
-		s.putUserLocked(userID, u, now, false)
+		u = s.putUserLocked(userID, u, now)
 		return Epochs{Global: g, User: u}
 	}
+	best := max(u, call.minUserEpoch)
 	if elem, ok := s.users[userID]; ok {
-		u = elem.Value.(*userCacheEntry).userEpoch
+		best = max(best, elem.Value.(*userCacheEntry).userEpoch)
 	}
-	return Epochs{Global: g, User: u}
+	return Epochs{Global: g, User: best}
 }
 
 func (s *Service) awaitRead(ctx context.Context, userID string, call *inflightRead) (Epochs, error) {
@@ -399,15 +433,15 @@ func (s *Service) notifyError(err error) {
 	s.onError(err)
 }
 
-func (s *Service) putUserLocked(userID string, userEpoch uint64, now time.Time, monotonic bool) {
+func (s *Service) putUserLocked(userID string, userEpoch uint64, now time.Time) uint64 {
 	if elem, ok := s.users[userID]; ok {
 		entry := elem.Value.(*userCacheEntry)
-		if !monotonic || userEpoch > entry.userEpoch {
+		if userEpoch >= entry.userEpoch {
 			entry.userEpoch = userEpoch
 			entry.loadedAt = now
 		}
 		s.lru.MoveToFront(elem)
-		return
+		return entry.userEpoch
 	}
 	elem := s.lru.PushFront(&userCacheEntry{
 		userID:    userID,
@@ -420,4 +454,5 @@ func (s *Service) putUserLocked(userID string, userEpoch uint64, now time.Time, 
 		s.lru.Remove(oldest)
 		delete(s.users, oldest.Value.(*userCacheEntry).userID)
 	}
+	return userEpoch
 }

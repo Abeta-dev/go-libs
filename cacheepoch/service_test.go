@@ -87,6 +87,8 @@ func TestNewServiceValidationAndNilSafety(t *testing.T) {
 		cacheepoch.WithTTL(-time.Second),
 		cacheepoch.WithMaxEntries(0),
 		cacheepoch.WithMaxEntries(-10),
+		cacheepoch.WithMaxInflight(0),
+		cacheepoch.WithMaxInflight(-3),
 		cacheepoch.WithClock(nil),
 		cacheepoch.WithReadTimeout(0),
 		cacheepoch.WithReadTimeout(-time.Millisecond),
@@ -690,8 +692,107 @@ func TestServiceConcurrentBumpDuringInflightRead(t *testing.T) {
 		if err := <-errCh; err != nil {
 			t.Fatalf("Epochs err = %v", err)
 		}
-		if got := <-resCh; got != (cacheepoch.Epochs{Global: 9, User: 3}) {
-			t.Fatalf("inflight Epochs = %+v, want {9 3}", got)
+		if got := <-resCh; got != (cacheepoch.Epochs{Global: 9, User: 5}) {
+			t.Fatalf("inflight Epochs = %+v, want {9 5}", got)
+		}
+	})
+
+	t.Run("lagging_replica_reads_never_regress_global_or_user_epochs", func(t *testing.T) {
+		t.Parallel()
+
+		clk := newFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		var gVal, uVal atomic.Uint64
+		gVal.Store(10)
+		uVal.Store(7)
+
+		store := &hookStore{
+			readFn: func(context.Context, string) (uint64, uint64, error) {
+				return gVal.Load(), uVal.Load(), nil
+			},
+		}
+		svc, err := cacheepoch.NewService(store,
+			cacheepoch.WithTTL(2*time.Second),
+			cacheepoch.WithClock(clk.Now),
+		)
+		if err != nil {
+			t.Fatalf("NewService err = %v", err)
+		}
+		ctx := context.Background()
+		if ep, err := svc.Epochs(ctx, "u1"); err != nil || ep != (cacheepoch.Epochs{Global: 10, User: 7}) {
+			t.Fatalf("warm Epochs = (%+v, %v), want ({10 7}, nil)", ep, err)
+		}
+
+		// Expire TTL and simulate a lagging read replica returning smaller (8, 5).
+		clk.Advance(5 * time.Second)
+		gVal.Store(8)
+		uVal.Store(5)
+		if ep, err := svc.Epochs(ctx, "u1"); err != nil || ep != (cacheepoch.Epochs{Global: 10, User: 7}) {
+			t.Fatalf("lagging replica regressed Epochs = (%+v, %v), want ({10 7}, nil)", ep, err)
+		}
+	})
+
+	t.Run("max_inflight_cap_falls_back_or_fails_fast", func(t *testing.T) {
+		t.Parallel()
+
+		clk := newFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var allowBlock atomic.Bool
+		var observedErr atomic.Int64
+
+		store := &hookStore{
+			readFn: func(_ context.Context, userID string) (uint64, uint64, error) {
+				if allowBlock.Load() && userID == "blocker" {
+					close(started)
+					<-release
+				}
+				return 4, 8, nil
+			},
+		}
+		svc, err := cacheepoch.NewService(store,
+			cacheepoch.WithTTL(time.Second),
+			cacheepoch.WithClock(clk.Now),
+			cacheepoch.WithMaxInflight(1),
+			cacheepoch.WithReadTimeout(2*time.Second),
+			cacheepoch.WithOnError(func(err error) {
+				if errors.Is(err, cacheepoch.ErrTooManyInflight) {
+					observedErr.Add(1)
+				}
+			}),
+		)
+		if err != nil {
+			t.Fatalf("NewService err = %v", err)
+		}
+
+		// Warm u-warm so fallback path is exercised under saturation.
+		if _, err := svc.Epochs(context.Background(), "u-warm"); err != nil {
+			t.Fatalf("warm Epochs err = %v", err)
+		}
+		clk.Advance(5 * time.Second)
+		allowBlock.Store(true)
+
+		doneCh := make(chan error, 1)
+		go func() {
+			_, err := svc.Epochs(context.Background(), "blocker")
+			doneCh <- err
+		}()
+		<-started
+
+		// Cold key fails fast with ErrTooManyInflight.
+		if _, err := svc.Epochs(context.Background(), "u-cold"); !errors.Is(err, cacheepoch.ErrTooManyInflight) {
+			t.Fatalf("saturated cold Epochs err = %v, want ErrTooManyInflight", err)
+		}
+		// Warm key degrades gracefully to last-known epochs.
+		if ep, err := svc.Epochs(context.Background(), "u-warm"); err != nil || ep != (cacheepoch.Epochs{Global: 4, User: 8}) {
+			t.Fatalf("saturated warm fallback = (%+v, %v), want ({4 8}, nil)", ep, err)
+		}
+
+		close(release)
+		if err := <-doneCh; err != nil {
+			t.Fatalf("blocker Epochs err = %v", err)
+		}
+		if observedErr.Load() < 2 {
+			t.Fatalf("observed ErrTooManyInflight = %d, want >= 2", observedErr.Load())
 		}
 	})
 }

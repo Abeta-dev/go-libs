@@ -66,7 +66,9 @@ func TestMiddlewareStampsGlobalAndUserEpochs(t *testing.T) {
 			svc,
 			cacheepoch.WithHeaderName("x-custom-epoch"),
 			cacheepoch.WithHeaderName("   "),
+			cacheepoch.WithHeaderName("X-Evil-Epoch\r\n"),
 			cacheepoch.WithHeaderName("Bad Header\r\n"),
+			cacheepoch.WithHeaderName("Bad Header"),
 			cacheepoch.WithHeaderName("Bad:Header"),
 			cacheepoch.WithUserIDFunc(func(r *http.Request) string {
 				return r.Header.Get("X-Test-User")
@@ -240,16 +242,26 @@ func TestMiddlewareResponseWriterContracts(t *testing.T) {
 	t.Run("1xx_informational_and_duplicate_WriteHeader", func(t *testing.T) {
 		t.Parallel()
 
+		nf := &nonFlusherWriter{header: make(http.Header)}
 		h := cacheepoch.Middleware(svc)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusEarlyHints)
 			w.WriteHeader(http.StatusOK)
 			w.WriteHeader(http.StatusCreated)
 		}))
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hints", nil))
+		h.ServeHTTP(nf, httptest.NewRequest(http.MethodGet, "/hints", nil))
 
-		if got := rec.Header().Get(cacheepoch.DefaultHeaderName); got != "g:1:u:0" {
+		if nf.status != http.StatusOK {
+			t.Fatalf("final status = %d, want 200 (duplicate WriteHeader must not forward)", nf.status)
+		}
+		if got := nf.header.Get(cacheepoch.DefaultHeaderName); got != "g:1:u:0" {
 			t.Fatalf("X-Cache-Epoch = %q, want g:1:u:0", got)
+		}
+
+		// Nil request does not panic during stamp.
+		recNil := httptest.NewRecorder()
+		h.ServeHTTP(recNil, nil)
+		if got := recNil.Header().Get(cacheepoch.DefaultHeaderName); got != "g:1:u:0" {
+			t.Fatalf("nil-req X-Cache-Epoch = %q, want g:1:u:0", got)
 		}
 	})
 
