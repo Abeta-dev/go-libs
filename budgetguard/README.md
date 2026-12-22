@@ -12,8 +12,8 @@ The `budgetguard` package provides a zero-dependency, concurrency-safe UTC daily
 - `MicrosPerUnit`: `1_000_000` micro-units per whole currency unit.
 - `ErrBudgetExceeded`, `ErrInvalidAmount`: Sentinel errors for budget exhaustion and invalid (`< 0`, `NaN`, `±Inf`, or overflowing) amounts.
 - `Guard`, `New`, `Option`, `WithClock`: Construct a `Guard` via `New(dailyLimitMicros int64, opts ...Option)` with optional `WithClock(func() time.Time)` for deterministic UTC testing.
-- `(*Guard).Allow(costMicros int64) bool` and `(*Guard).TrySpend(costMicros int64) (remaining int64, err error)`: Atomically check and reserve budget with overflow-safe arithmetic and automatic UTC midnight rollover.
-- `(*Guard).ReserveUSD(amountUSD float64) error` and `USDToMicros(amountUSD float64) (int64, error)`: Validated USD-to-microdollar helpers rejecting `NaN`, `±Inf`, negative, and overflowing values.
+- `(*Guard).Allow(costMicros int64) bool` and `(*Guard).TrySpend(costMicros int64) (remaining int64, err error)`: Atomically check and reserve budget with overflow-safe arithmetic and monotonic UTC midnight rollover (immune to backward NTP clock skew).
+- `(*Guard).ReserveUSD(amountUSD float64) error` and `USDToMicros(amountUSD float64) (int64, error)`: Validated USD-to-microdollar helpers rejecting `NaN`, `±Inf`, negative, and overflowing values; `ReserveUSD` charges at least `1` micro-unit fail-closed for strictly positive sub-microdollar amounts.
 - `(*Guard).Refund(costMicros int64)`: Clamped refund returning budget without dropping below zero.
 - `Snapshot` & `(*Guard).Snapshot() Snapshot`: Returns `DayUTC`, `SpentMicros`, `LimitMicros`, `RemainingMicros`, and `Exhausted`.
 

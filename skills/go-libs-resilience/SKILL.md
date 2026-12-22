@@ -41,7 +41,7 @@ err := retry.Do(ctx, retry.Config{
 
 ## 2. Stampede-Safe Caching with Tag/Prefix Invalidation & `FetchStatus` (`cache`)
 
-Use `cache.NewTypedCache[T]` with `GetOrFetchWithStatus` / `GetOrFetchWithTags` / `GetOrFetchSWR` to coalesce concurrent cache misses via singleflight, serve stale-while-revalidate hits (`FetchStatusStale`) while running at most one panic-isolated background refresh goroutine drained by `Close()`, return `FetchStatus` (`HIT` / `MISS` / `COALESCED` / `STALE`) for `X-BFF-Cache` headers, sweep expired entries proactively in the background across ALL eviction policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) via `WithEvictionInterval`, and invalidate on write-through mutations via `DeletePrefix(prefix)`, `SetWithTags(...)`, and `InvalidateTag("screen:people")`:
+Use `cache.NewTypedCache[T]` with `GetOrFetchWithStatus` / `GetOrFetchWithTags` / `GetOrFetchSWR` (`WithMaxSWRConcurrency`, `WithSWRRefreshTimeout`) to coalesce concurrent cache misses via singleflight, serve stale-while-revalidate hits (`FetchStatusStale`) while running at most one bounded, timeout-capped, panic-isolated background refresh goroutine drained by `Close()`, return `FetchStatus` (`HIT` / `MISS` / `COALESCED` / `STALE`) for `X-BFF-Cache` headers, sweep expired entries proactively in the background across ALL eviction policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`) via `WithEvictionInterval`, and invalidate on write-through mutations via `DeletePrefix(prefix)`, `SetWithTags(...)`, and `InvalidateTag("screen:people")`:
 
 ```go
 memCache := cache.NewTypedCache[TenantConfig](

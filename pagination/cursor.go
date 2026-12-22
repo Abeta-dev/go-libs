@@ -8,11 +8,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ErrInvalidCursor is returned when an encoded composite cursor is empty,
-// oversized, malformed base64url, missing its delimiter, has a blank ID, or
-// contains an unparseable timestamp.
+// oversized, malformed base64url, missing its delimiter, has a blank or unsafe
+// ID, or contains an unparseable timestamp.
 var ErrInvalidCursor = errors.New("pagination: invalid cursor")
 
 const maxTimeIDCursorLen = 4096
@@ -30,11 +31,16 @@ type CursorParams struct {
 }
 
 // ParseCursor extracts cursor and limit query parameters from an HTTP request.
-// If the limit is missing or invalid, it defaults to DefaultLimit, clamped between 1 and MaxLimit.
+// If r or r.URL is nil, or the limit is missing/invalid, it defaults to DefaultLimit,
+// clamped between 1 and MaxLimit.
 func ParseCursor(r *http.Request) CursorParams {
+	if r == nil || r.URL == nil {
+		return CursorParams{Limit: DefaultLimit}
+	}
+	q := r.URL.Query()
 	return CursorParams{
-		Cursor: r.URL.Query().Get("cursor"),
-		Limit:  parseIntClamp(r.URL.Query().Get("limit"), DefaultLimit, 1, MaxLimit),
+		Cursor: q.Get("cursor"),
+		Limit:  parseIntClamp(q.Get("limit"), DefaultLimit, 1, MaxLimit),
 	}
 }
 
@@ -95,11 +101,12 @@ func EncodeTimeIDCursor(t time.Time, id string) string {
 }
 
 // DecodeTimeIDCursor strictly decodes a cursor produced by EncodeTimeIDCursor.
-// It returns ErrInvalidCursor if raw is empty, oversized, invalid unpadded
-// base64url, missing the "|" delimiter, has a blank ID, or has an unparseable
-// RFC3339Nano timestamp. The returned Time is normalized to UTC.
+// It returns ErrInvalidCursor if raw is empty, oversized, contains embedded
+// whitespace/control bytes, is invalid unpadded base64url, is missing the "|"
+// delimiter, has a blank/unsafe/non-UTF-8 ID, or has an unparseable RFC3339Nano
+// timestamp. The returned Time is normalized to UTC.
 func DecodeTimeIDCursor(raw string) (TimeIDCursor, error) {
-	if raw == "" || len(raw) > maxTimeIDCursorLen {
+	if raw == "" || len(raw) > maxTimeIDCursorLen || !isStrictBase64URL(raw) {
 		return TimeIDCursor{}, ErrInvalidCursor
 	}
 	b, err := base64.RawURLEncoding.Strict().DecodeString(raw)
@@ -107,7 +114,7 @@ func DecodeTimeIDCursor(raw string) (TimeIDCursor, error) {
 		return TimeIDCursor{}, ErrInvalidCursor
 	}
 	tsStr, id, ok := strings.Cut(string(b), "|")
-	if !ok || strings.TrimSpace(id) == "" {
+	if !ok || strings.TrimSpace(id) == "" || hasUnsafeCursorID(id) {
 		return TimeIDCursor{}, ErrInvalidCursor
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, tsStr)
@@ -118,4 +125,33 @@ func DecodeTimeIDCursor(raw string) (TimeIDCursor, error) {
 		Time: parsed.UTC(),
 		ID:   id,
 	}, nil
+}
+
+func isStrictBase64URL(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func hasUnsafeCursorID(id string) bool {
+	if !utf8.ValidString(id) {
+		return true
+	}
+	for _, r := range id {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return true
+		}
+		if (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return true
+		}
+		if r == 0x061c || r == 0x200e || r == 0x200f || r == 0x2028 || r == 0x2029 {
+			return true
+		}
+	}
+	return false
 }

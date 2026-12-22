@@ -218,12 +218,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "cache",
 			document:    "README.md",
-			exports:     []string{"FetchStatusStale"},
+			exports:     []string{"FetchStatusStale", "WithMaxSWRConcurrency", "WithSWRRefreshTimeout"},
 		},
 		{
 			packageName: "cache",
 			document:    "cache/README.md",
-			exports:     []string{"FetchStatusStale"},
+			exports:     []string{"FetchStatusStale", "WithMaxSWRConcurrency", "WithSWRRefreshTimeout"},
 		},
 		{
 			packageName: "fieldcrypto",

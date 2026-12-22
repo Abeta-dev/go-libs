@@ -94,6 +94,6 @@ func ListUsersHandler(w http.ResponseWriter, r *http.Request) {
 ---
 
 ## 🛡️ Edge Cases Handled
-- **Negative & Malformed Parameter Bypassing**: Values like `?limit=-999` or `?page=invalid` are defensively clamped to stable defaults (`page=1`, `limit=20`, `max=100`) with zero panic risks.
-- **Opaque URL-Safe Cursors**: `EncodeCursor` and `DecodeCursor` use URL-safe, unpadded Base64 encoding (`base64.RawURLEncoding`) so cursors can safely be passed in query strings without percent-encoding corruption.
+- **Negative & Malformed Parameter Bypassing**: Values like `?limit=-999`, `?page=5evil`, or `nil` requests are defensively clamped to stable defaults (`page=1`, `limit=20`, `max=100`) with zero panic risks.
+- **Opaque URL-Safe Cursors**: `EncodeCursor` and `DecodeCursor` use URL-safe, unpadded Base64 encoding (`base64.RawURLEncoding`), and `DecodeTimeIDCursor` strictly rejects oversized cursors, embedded CR/LF/whitespace bytes, non-UTF-8 or NUL/control/BiDi IDs, and malformed timestamps.
 - **Zero External Dependencies**: Pure Go standard library.

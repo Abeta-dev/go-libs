@@ -170,6 +170,9 @@ func (rt *resilientTransport) checkRateLimit(req *http.Request) error {
 }
 
 func (rt *resilientTransport) roundTripCircuitBreaker(ctx context.Context, req *http.Request) (*http.Response, error) {
+	if err := checkBatchThrottle(ctx); err != nil {
+		return nil, err
+	}
 	var resp *http.Response
 	var execErr error
 	cbErr := rt.opts.circuitBreaker.Execute(ctx, func() error {

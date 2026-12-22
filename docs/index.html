@@ -1795,8 +1795,8 @@ func main() {
         name: "cache",
         category: "resilience",
         coverage: "100.0%",
-        desc: "Generic singleflight stampede-protected cache with stale-while-revalidate (GetOrFetchSWR), background TTL sweeping across SampledLRU/LRU/LFU/FIFO, prefix/tag invalidation, and FetchStatus.",
-        exports: ["TypedCache", "NewTypedCache", "GetOrFetchWithStatus", "GetOrFetchSWR", "FetchStatusStale", "DeletePrefix", "SetWithTags", "InvalidateTag", "FetchStatus"]
+        desc: "Generic singleflight stampede-protected cache with bounded stale-while-revalidate (GetOrFetchSWR, WithMaxSWRConcurrency, WithSWRRefreshTimeout), background TTL sweeping across SampledLRU/LRU/LFU/FIFO, prefix/tag invalidation, and FetchStatus.",
+        exports: ["TypedCache", "NewTypedCache", "GetOrFetchWithStatus", "GetOrFetchSWR", "FetchStatusStale", "WithMaxSWRConcurrency", "WithSWRRefreshTimeout", "DeletePrefix", "SetWithTags", "InvalidateTag", "FetchStatus"]
       },
       {
         name: "circuitbreaker",

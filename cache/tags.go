@@ -81,11 +81,7 @@ func (c *TypedCache[T]) GetOrFetchWithTags(ctx context.Context, key string, ttl 
 // SetWithTags stores an item with the given TTL (<= 0 means no expiration) and
 // associates the provided invalidation tags with key.
 func (c *TypedCache[T]) SetWithTags(key string, value T, ttl time.Duration, tags ...string) {
-	if ttl > 0 {
-		c.setValue(key, value, ttl)
-	} else {
-		c.setValue(key, value)
-	}
+	c.setAndCancelSWR(key, value, ttl)
 	c.replaceKeyTags(key, tags)
 }
 
@@ -94,20 +90,31 @@ func (c *TypedCache[T]) SetWithTags(key string, value T, ttl time.Duration, tags
 func (c *TypedCache[T]) DeletePrefix(prefix string) int {
 	c.ensureInit()
 	var deleted []string
-	switch c.policy {
-	case EvictionLRU:
-		deleted = c.lru.DeletePrefix(prefix)
-	case EvictionLFU:
-		deleted = c.lfu.DeletePrefix(prefix)
-	case EvictionFIFO:
-		deleted = c.fifo.DeletePrefix(prefix)
-	default:
-		deleted = c.deleteSampledLRUPrefix(prefix)
+	if c.swrActive.Load() > 0 {
+		c.swrMu.Lock()
+		c.cancelSWRPrefixLocked(prefix)
+		deleted = c.deletePrefixBackend(prefix)
+		c.swrMu.Unlock()
+	} else {
+		deleted = c.deletePrefixBackend(prefix)
 	}
 	for _, k := range deleted {
 		c.removeKeyTags(k)
 	}
 	return len(deleted)
+}
+
+func (c *TypedCache[T]) deletePrefixBackend(prefix string) []string {
+	switch c.policy {
+	case EvictionLRU:
+		return c.lru.DeletePrefix(prefix)
+	case EvictionLFU:
+		return c.lfu.DeletePrefix(prefix)
+	case EvictionFIFO:
+		return c.fifo.DeletePrefix(prefix)
+	default:
+		return c.deleteSampledLRUPrefix(prefix)
+	}
 }
 
 func (c *TypedCache[T]) deleteSampledLRUPrefix(prefix string) []string {
@@ -181,14 +188,12 @@ func (c *TypedCache[T]) replaceKeyTags(key string, tags []string) {
 		}
 	}
 	c.tagMu.Unlock()
-	c.clearSWRFresh(key)
 }
 
 func (c *TypedCache[T]) removeKeyTags(key string) {
 	c.tagMu.Lock()
 	c.removeKeyTagsLocked(key)
 	c.tagMu.Unlock()
-	c.clearSWRFresh(key)
 }
 
 func (c *TypedCache[T]) removeKeyTagsLocked(key string) {

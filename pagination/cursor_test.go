@@ -55,10 +55,16 @@ func TestTimeIDCursor_RoundTripAndValidation(t *testing.T) {
 		{"empty", ""},
 		{"oversized", strings.Repeat("A", 4097)},
 		{"malformed_base64", "!!!not-base64!!!"},
+		{"embedded_crlf", pagination.EncodeCursor("2026-12-22T10:00:00Z|abc") + "\r\n"},
 		{"padded_base64", base64.URLEncoding.EncodeToString([]byte("2026-12-22T10:00:00Z|id"))},
+		{"non_canonical_pad_bits", "AB"},
 		{"missing_delimiter", pagination.EncodeCursor("2026-12-22T10:00:00Z")},
 		{"empty_id", pagination.EncodeTimeIDCursor(ts, "")},
 		{"blank_id", pagination.EncodeTimeIDCursor(ts, "   \t\n  ")},
+		{"nul_id", pagination.EncodeTimeIDCursor(ts, "id\x00evil")},
+		{"bidi_override_id", pagination.EncodeTimeIDCursor(ts, "id\u202eevil")},
+		{"bidi_mark_id", pagination.EncodeTimeIDCursor(ts, "id\u200fevil")},
+		{"invalid_utf8_id", pagination.EncodeCursor("2026-12-22T10:00:00Z|bad\xffid")},
 		{"invalid_timestamp", pagination.EncodeCursor("not-a-timestamp|abc")},
 		{"empty_timestamp", pagination.EncodeCursor("|abc")},
 	}
@@ -70,5 +76,13 @@ func TestTimeIDCursor_RoundTripAndValidation(t *testing.T) {
 				t.Fatalf("DecodeTimeIDCursor(%q) err = %v, want ErrInvalidCursor", tc.name, err)
 			}
 		})
+	}
+
+	// Nil request safety on Parse and ParseCursor.
+	if p := pagination.Parse(nil); p.Page != pagination.DefaultPage || p.Limit != pagination.DefaultLimit {
+		t.Fatalf("Parse(nil) = %+v", p)
+	}
+	if cp := pagination.ParseCursor(nil); cp.Cursor != "" || cp.Limit != pagination.DefaultLimit {
+		t.Fatalf("ParseCursor(nil) = %+v", cp)
 	}
 }

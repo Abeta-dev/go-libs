@@ -5,20 +5,33 @@ package cache
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 )
 
+const (
+	defaultMaxSWRConcurrency = 64
+	defaultSWRRefreshTimeout = 30 * time.Second
+)
+
+type swrFlight struct {
+	canceled bool
+	cancel   context.CancelFunc
+}
+
 // GetOrFetchSWR implements stale-while-revalidate caching with singleflight
 // stampede protection across all configured eviction policies.
 //
 // Entries are stored for freshTTL + staleTTL while recording their fresh
-// deadline:
+// deadline atomically on the entry:
 //   - Within freshTTL: returns (value, FetchStatusHit, nil) immediately.
 //   - Past freshTTL and within staleTTL: returns the stale (value, FetchStatusStale, nil)
-//     immediately and ensures at most one background singleflight refresh goroutine
-//     is active for key. Call Close() to cancel and drain any in-flight refreshes.
+//     immediately and ensures at most one bounded, panic-isolated background
+//     singleflight refresh goroutine is active for key (capped by WithMaxSWRConcurrency
+//     and bounded by WithSWRRefreshTimeout). Call Close() to cancel and drain any
+//     in-flight refreshes.
 //   - Missing or expired past freshTTL + staleTTL: blocks on singleflight fetchFn
 //     and returns FetchStatusMiss or FetchStatusCoalesced.
 func (c *TypedCache[T]) GetOrFetchSWR(
@@ -33,12 +46,12 @@ func (c *TypedCache[T]) GetOrFetchSWR(
 		return zero, "", err
 	}
 
-	if val, ok := c.Get(key); ok {
-		if freshUntil, hasFresh := c.getSWRFresh(key); hasFresh && c.clock.Now().UnixNano() >= freshUntil {
-			c.spawnSWRRefresh(ctx, key, freshTTL, staleTTL, fetchFn)
-			return val, FetchStatusStale, nil
+	if meta, ok := c.getEntryMeta(key); ok {
+		if meta.freshUntil > 0 && c.clock.Now().UnixNano() >= meta.freshUntil {
+			c.spawnSWRRefresh(ctx, key, meta.seq, freshTTL, staleTTL, fetchFn)
+			return meta.value, FetchStatusStale, nil
 		}
-		return val, FetchStatusHit, nil
+		return meta.value, FetchStatusHit, nil
 	}
 
 	return doSingleflight(ctx, c.singleflightGroup(), key, fetchFn, func(newValue T) {
@@ -59,7 +72,21 @@ func (c *TypedCache[T]) singleflightGroup() *singleflight.Group {
 	}
 }
 
-func computeSWRDeadlines(now time.Time, freshTTL, staleTTL time.Duration) (totalTTL time.Duration, freshUntil int64) {
+func (c *TypedCache[T]) hasEntrySeq(key string, seq uint64) bool {
+	switch c.policy {
+	case EvictionLRU:
+		return c.lru.hasSeq(key, seq)
+	case EvictionLFU:
+		return c.lfu.hasSeq(key, seq)
+	case EvictionFIFO:
+		return c.fifo.hasSeq(key, seq)
+	default:
+		v, ok := c.data.Load(key)
+		return ok && v.(Item[T]).seq == seq
+	}
+}
+
+func computeSWRDeadlines(nowNano int64, freshTTL, staleTTL time.Duration) (totalTTL time.Duration, freshUntil int64) {
 	if freshTTL <= 0 && staleTTL <= 0 {
 		return 0, 0
 	}
@@ -67,117 +94,147 @@ func computeSWRDeadlines(now time.Time, freshTTL, staleTTL time.Duration) (total
 		return freshTTL, 0
 	}
 	if freshTTL <= 0 {
-		return staleTTL, now.UnixNano()
+		return staleTTL, nowNano
 	}
 	if freshTTL > math.MaxInt64-staleTTL {
 		totalTTL = math.MaxInt64
 	} else {
 		totalTTL = freshTTL + staleTTL
 	}
-	return totalTTL, now.Add(freshTTL).UnixNano()
+	return totalTTL, addDeadlineUnixNano(nowNano, freshTTL)
 }
 
 func (c *TypedCache[T]) storeSWRValue(key string, newValue T, freshTTL, staleTTL time.Duration) {
-	totalTTL, freshUntil := computeSWRDeadlines(c.clock.Now(), freshTTL, staleTTL)
-	c.setSWRFresh(key, freshUntil)
-	if totalTTL > 0 {
-		c.setValue(key, newValue, totalTTL)
-	} else {
-		c.setValue(key, newValue)
+	totalTTL, freshUntil := computeSWRDeadlines(c.clock.Now().UnixNano(), freshTTL, staleTTL)
+	c.setValueWithMeta(key, newValue, totalTTL, freshUntil)
+}
+
+func (c *TypedCache[T]) setAndCancelSWR(key string, value T, ttl time.Duration) {
+	if c.swrActive.Load() > 0 {
+		c.swrMu.Lock()
+		c.cancelSWRFlightLocked(key)
+		c.setValueWithMeta(key, value, ttl, 0)
+		c.swrMu.Unlock()
+		return
+	}
+	c.setValueWithMeta(key, value, ttl, 0)
+}
+
+func (c *TypedCache[T]) cancelSWRFlightLocked(key string) {
+	if flight, running := c.swrInFlight[key]; running {
+		flight.canceled = true
+		flight.cancel()
+		delete(c.swrInFlight, key)
+		c.singleflightGroup().Forget(key)
 	}
 }
 
-func (c *TypedCache[T]) getSWRFresh(key string) (int64, bool) {
-	c.swrMu.Lock()
-	freshUntil, ok := c.swrFresh[key]
-	c.swrMu.Unlock()
-	return freshUntil, ok
-}
-
-func (c *TypedCache[T]) setSWRFresh(key string, freshUntil int64) {
-	c.swrMu.Lock()
-	if freshUntil == 0 {
-		delete(c.swrFresh, key)
-	} else {
-		if c.swrFresh == nil {
-			c.swrFresh = make(map[string]int64)
+func (c *TypedCache[T]) cancelSWRPrefixLocked(prefix string) {
+	for k, flight := range c.swrInFlight {
+		if strings.HasPrefix(k, prefix) {
+			flight.canceled = true
+			flight.cancel()
+			delete(c.swrInFlight, k)
+			c.singleflightGroup().Forget(k)
 		}
-		c.swrFresh[key] = freshUntil
 	}
-	c.swrMu.Unlock()
 }
 
-func (c *TypedCache[T]) clearSWRFresh(key string) {
-	c.swrMu.Lock()
-	delete(c.swrFresh, key)
-	if _, running := c.swrInFlight[key]; running {
-		c.swrInFlight[key]++
+func (c *TypedCache[T]) effectiveSWRMaxConc() int {
+	if c.swrMaxConc > 0 {
+		return c.swrMaxConc
 	}
-	c.swrMu.Unlock()
+	return defaultMaxSWRConcurrency
 }
 
-func (c *TypedCache[T]) isSWRFlightCurrent(key string, gen uint64) bool {
-	c.swrMu.Lock()
-	ok := !c.swrClosed && c.swrInFlight[key] == gen
-	c.swrMu.Unlock()
-	return ok
-}
-
-func (c *TypedCache[T]) finishSWRFlight(key string) {
-	c.swrMu.Lock()
-	delete(c.swrInFlight, key)
-	c.swrMu.Unlock()
-}
-
-func (c *TypedCache[T]) spawnSWRRefresh(
-	ctx context.Context,
-	key string,
-	freshTTL, staleTTL time.Duration,
-	fetchFn func(context.Context) (T, error),
-) {
-	c.swrMu.Lock()
-	if c.swrClosed {
-		c.swrMu.Unlock()
-		return
+func (c *TypedCache[T]) effectiveSWRRefreshTimeout() time.Duration {
+	if c.swrRefreshTimeout > 0 {
+		return c.swrRefreshTimeout
 	}
+	return defaultSWRRefreshTimeout
+}
+
+func (c *TypedCache[T]) initSWRStateLocked() {
 	if c.swrInFlight == nil {
-		c.swrInFlight = make(map[string]uint64)
+		c.swrInFlight = make(map[string]*swrFlight)
 	}
-	if _, running := c.swrInFlight[key]; running {
-		c.swrMu.Unlock()
-		return
+	if c.swrSem == nil {
+		c.swrSem = make(chan struct{}, c.effectiveSWRMaxConc())
 	}
 	if c.swrCtx == nil {
 		//nolint:gosec // G118: c.swrCancel is retained on TypedCache and invoked by Close()
 		c.swrCtx, c.swrCancel = context.WithCancel(context.Background())
 	}
-	const initialGen uint64 = 1
-	c.swrInFlight[key] = initialGen
-	swrCtx := c.swrCtx
-	c.swrWG.Add(1)
-	c.swrMu.Unlock()
-
-	go c.runSWRRefresh(ctx, swrCtx, key, initialGen, freshTTL, staleTTL, fetchFn)
 }
 
-func (c *TypedCache[T]) runSWRRefresh(
-	callerCtx, swrCtx context.Context,
+func (c *TypedCache[T]) spawnSWRRefresh(
+	ctx context.Context,
 	key string,
-	gen uint64,
+	seq uint64,
 	freshTTL, staleTTL time.Duration,
 	fetchFn func(context.Context) (T, error),
 ) {
-	defer c.swrWG.Done()
-	defer c.finishSWRFlight(key)
-	defer func() {
-		_ = recover()
-	}()
+	if fetchFn == nil {
+		return
+	}
+	c.swrMu.Lock()
+	if c.swrClosed {
+		c.swrMu.Unlock()
+		return
+	}
+	if _, running := c.swrInFlight[key]; running {
+		c.swrMu.Unlock()
+		return
+	}
+	if !c.hasEntrySeq(key, seq) {
+		c.swrMu.Unlock()
+		return
+	}
+	c.initSWRStateLocked()
+	select {
+	case c.swrSem <- struct{}{}:
+	default:
+		c.swrMu.Unlock()
+		return
+	}
+	baseCtx := context.WithoutCancel(ctx)
+	//nolint:gosec // G118: cancelRefresh is invoked by runSWRRefresh defer and on invalidation/Close()
+	refreshCtx, cancelRefresh := context.WithTimeout(baseCtx, c.effectiveSWRRefreshTimeout())
+	stopWatch := context.AfterFunc(c.swrCtx, cancelRefresh)
+	flight := &swrFlight{cancel: cancelRefresh}
+	c.swrInFlight[key] = flight
+	c.swrActive.Add(1)
+	c.swrWG.Add(1)
+	c.swrMu.Unlock()
 
-	refreshCtx, cancelRefresh := context.WithCancel(context.WithoutCancel(callerCtx))
-	stopWatch := context.AfterFunc(swrCtx, cancelRefresh)
+	go c.runSWRRefresh(refreshCtx, cancelRefresh, stopWatch, key, flight, freshTTL, staleTTL, fetchFn)
+}
+
+func (c *TypedCache[T]) runSWRRefresh(
+	refreshCtx context.Context,
+	cancelRefresh context.CancelFunc,
+	stopWatch func() bool,
+	key string,
+	flight *swrFlight,
+	freshTTL, staleTTL time.Duration,
+	fetchFn func(context.Context) (T, error),
+) {
+	defer func() {
+		c.swrMu.Lock()
+		if c.swrInFlight[key] == flight {
+			delete(c.swrInFlight, key)
+		}
+		c.swrMu.Unlock()
+		c.swrActive.Add(-1)
+		<-c.swrSem
+		c.swrWG.Done()
+	}()
 	defer func() {
 		stopWatch()
 		cancelRefresh()
+	}()
+	defer func() {
+		_ = recover()
 	}()
 
 	_, _, _ = c.singleflightGroup().Do(key, func() (any, error) {
@@ -185,14 +242,18 @@ func (c *TypedCache[T]) runSWRRefresh(
 		if err != nil {
 			return nil, err
 		}
-		if refreshCtx.Err() != nil {
-			return nil, refreshCtx.Err()
-		}
-		if c.isSWRFlightCurrent(key, gen) {
-			c.storeSWRValue(key, newValue, freshTTL, staleTTL)
-		}
+		c.storeSWRIfCurrent(refreshCtx, key, flight, newValue, freshTTL, staleTTL)
 		return newValue, nil
 	})
+}
+
+func (c *TypedCache[T]) storeSWRIfCurrent(refreshCtx context.Context, key string, flight *swrFlight, newValue T, freshTTL, staleTTL time.Duration) {
+	c.swrMu.Lock()
+	defer c.swrMu.Unlock()
+	if c.swrClosed || flight.canceled || refreshCtx.Err() != nil {
+		return
+	}
+	c.storeSWRValue(key, newValue, freshTTL, staleTTL)
 }
 
 func (c *TypedCache[T]) closeSWR() {

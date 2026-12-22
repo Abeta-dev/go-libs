@@ -17,6 +17,8 @@ type lfuNode[T any] struct {
 	value      T
 	freq       int
 	expiration int64
+	freshUntil int64
+	seq        uint64
 	prev       *lfuNode[T]
 	next       *lfuNode[T]
 }
@@ -110,27 +112,44 @@ func newLFUBackend[T any](capacity int, m Metrics, clk clock.Clock) *lfuBackend[
 
 // Get retrieves an item, increments its access frequency, and returns true if found.
 func (c *lfuBackend[T]) Get(key string) (T, bool) {
-	return getMapEntry(
+	meta, ok := c.getMeta(key)
+	return meta.value, ok
+}
+
+func (c *lfuBackend[T]) getMeta(key string) (entryMeta[T], bool) {
+	return getMapEntryMeta(
 		&c.mu, c.items, key, c.clock, c.metrics,
 		func(n *lfuNode[T]) int64 { return n.expiration },
 		func(n *lfuNode[T]) T { return n.value },
+		func(n *lfuNode[T]) (int64, uint64) { return n.freshUntil, n.seq },
 		c.removeNode, c.incrementFreq, c.onEvict,
 	)
 }
 
+func (c *lfuBackend[T]) hasSeq(key string, seq uint64) bool {
+	return hasMapEntrySeq(&c.mu, c.items, key, seq, func(n *lfuNode[T]) uint64 { return n.seq })
+}
+
 // Set inserts or updates an item in the cache, evicting the least frequently used item if capacity is reached.
 func (c *lfuBackend[T]) Set(key string, value T, ttl ...time.Duration) {
+	var d time.Duration
+	if len(ttl) > 0 {
+		d = ttl[0]
+	}
+	c.setEntry(key, value, d, 0, 0)
+}
+
+func (c *lfuBackend[T]) setEntry(key string, value T, ttl time.Duration, freshUntil int64, seq uint64) {
 	var evictedKey string
 	c.mu.Lock()
 
-	var exp int64
-	if len(ttl) > 0 && ttl[0] > 0 {
-		exp = c.clock.Now().Add(ttl[0]).UnixNano()
-	}
+	exp := addDeadlineUnixNano(c.clock.Now().UnixNano(), ttl)
 
 	if node, exists := c.items[key]; exists {
 		node.value = value
 		node.expiration = exp
+		node.freshUntil = freshUntil
+		node.seq = seq
 		c.incrementFreq(node)
 		c.mu.Unlock()
 		return
@@ -145,6 +164,8 @@ func (c *lfuBackend[T]) Set(key string, value T, ttl ...time.Duration) {
 		value:      value,
 		freq:       1,
 		expiration: exp,
+		freshUntil: freshUntil,
+		seq:        seq,
 	}
 	c.items[key] = newNode
 	c.getBucket(1).pushFront(newNode)

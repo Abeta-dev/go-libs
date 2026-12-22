@@ -158,6 +158,38 @@ func TestGuard_TrySpendAllowReserveRefundAndRollover(t *testing.T) {
 	if snap.DayUTC != "2026-12-23" || snap.SpentMicros != 0 || snap.RemainingMicros != 10_000_000 || snap.Exhausted {
 		t.Fatalf("UTC midnight rollover failed: %+v", snap)
 	}
+
+	// Spend on new day, then simulate backward NTP clock skew across midnight: MUST NOT reset spend!
+	if !g.Allow(4_000_000) {
+		t.Fatal("Allow(4M) on new day failed")
+	}
+	mu.Lock()
+	now = time.Date(2026, 12, 22, 23, 59, 55, 0, time.UTC)
+	mu.Unlock()
+	if snap := g.Snapshot(); snap.DayUTC != "2026-12-23" || snap.SpentMicros != 4_000_000 {
+		t.Fatalf("backward clock skew must not reset daily spend: %+v", snap)
+	}
+
+	// Sub-microdollar positive ReserveUSD charges 1 micro fail-closed (no zero-cost bypass).
+	if err := g.ReserveUSD(0.0000004); err != nil {
+		t.Fatalf("ReserveUSD(0.0000004) err = %v", err)
+	}
+	if snap := g.Snapshot(); snap.SpentMicros != 4_000_001 {
+		t.Fatalf("sub-microdollar ReserveUSD must charge 1 micro fail-closed, got spent=%d", snap.SpentMicros)
+	}
+
+	// Pre-epoch negative timestamp day rollover & math.MaxInt64 limit accumulation overflow safety.
+	preEpoch := time.Date(1969, 12, 31, 23, 59, 0, 0, time.UTC)
+	maxGuard := budgetguard.New(math.MaxInt64, budgetguard.WithClock(func() time.Time { return preEpoch }))
+	if snap := maxGuard.Snapshot(); snap.DayUTC != "1969-12-31" || snap.RemainingMicros != math.MaxInt64 {
+		t.Fatalf("pre-epoch MaxInt64 snapshot unexpected: %+v", snap)
+	}
+	if rem, err := maxGuard.TrySpend(math.MaxInt64 - 1); err != nil || rem != 1 {
+		t.Fatalf("MaxInt64-1 spend got (%d, %v), want (1, nil)", rem, err)
+	}
+	if rem, err := maxGuard.TrySpend(2); !errors.Is(err, budgetguard.ErrBudgetExceeded) || rem != 1 {
+		t.Fatalf("overflow attempt got (%d, %v), want (1, ErrBudgetExceeded)", rem, err)
+	}
 }
 
 func TestGuard_NegativeLimitZeroValueAndNilSafety(t *testing.T) {

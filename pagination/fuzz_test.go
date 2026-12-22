@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/abeta-dev/go-libs/pagination"
 )
@@ -85,8 +86,8 @@ func FuzzDecodeTimeIDCursor(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if cur.ID == "" {
-			t.Fatalf("decoded empty ID from %q", raw)
+		if cur.ID == "" || !utf8.ValidString(cur.ID) {
+			t.Fatalf("decoded empty or non-UTF8 ID from %q", raw)
 		}
 		reencoded := pagination.EncodeTimeIDCursor(cur.Time, cur.ID)
 		roundTrip, err := pagination.DecodeTimeIDCursor(reencoded)

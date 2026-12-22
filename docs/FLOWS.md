@@ -67,7 +67,7 @@ sequenceDiagram
 ```
 
 - Use `SetWithTags` / `GetOrFetchWithTags` + `InvalidateTag` / `InvalidateTags` or `DeletePrefix` on mutation paths to drop dependent view keys atomically.
-- Use `GetOrFetchSWR(ctx, key, freshTTL, staleTTL, fetchFn)` for stale-while-revalidate endpoints: hits within `freshTTL` return `FetchStatusHit`, hits in the `staleTTL` window immediately return `FetchStatusStale` while ensuring at most one panic-isolated background singleflight refresh goroutine (canceled and drained by `Close()`), and expired misses block on singleflight.
+- Use `GetOrFetchSWR(ctx, key, freshTTL, staleTTL, fetchFn)` (bounded by `WithMaxSWRConcurrency` and `WithSWRRefreshTimeout`) for stale-while-revalidate endpoints: hits within `freshTTL` return `FetchStatusHit`, hits in the `staleTTL` window immediately return `FetchStatusStale` while ensuring at most one bounded, timeout-capped, panic-isolated background singleflight refresh goroutine (canceled and drained by `Close()` and atomically detached on `Delete`/`Set`/`DeletePrefix`), and expired misses block on singleflight.
 - Emit `FetchStatus` (`HIT`, `MISS`, `COALESCED`, `STALE`) directly into diagnostic headers (e.g., `X-BFF-Cache`).
 
 ---

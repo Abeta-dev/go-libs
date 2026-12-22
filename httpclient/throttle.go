@@ -10,13 +10,16 @@ import (
 
 type batchThrottleGuardKey struct{}
 
+type throttleState struct {
+	reason string
+}
+
 // BatchThrottleGuard is a context-scoped, lock-free atomic abort guard shared
 // across sibling HTTP requests in a batch. Once tripped (explicitly via Trip or
 // automatically on HTTP 429 Too Many Requests), subsequent requests carrying
 // the guard fail fast with ErrBatchThrottled before dialing.
 type BatchThrottleGuard struct {
-	tripped atomic.Bool
-	reason  atomic.Pointer[string]
+	state atomic.Pointer[throttleState]
 }
 
 // NewBatchThrottleGuard constructs a new untripped BatchThrottleGuard.
@@ -47,51 +50,61 @@ func BatchThrottleGuardFromContext(ctx context.Context) *BatchThrottleGuard {
 	return g
 }
 
-// Trip marks the guard as tripped with an optional diagnostic reason.
-// If a non-empty reason was already recorded, it is preserved until Reset.
+// Trip marks the guard as tripped with an optional diagnostic reason using
+// single-pointer atomic CAS transitions so tripped state and reason are always
+// observed atomically. If a non-empty reason was already recorded, it is
+// preserved until Reset.
 func (g *BatchThrottleGuard) Trip(reason string) {
 	if g == nil {
 		return
 	}
-	if reason != "" {
-		r := reason
-		g.reason.CompareAndSwap(nil, &r)
+	next := &throttleState{reason: reason}
+	for {
+		cur := g.state.Load()
+		if cur != nil && (cur.reason != "" || reason == "") {
+			return
+		}
+		if g.state.CompareAndSwap(cur, next) {
+			return
+		}
 	}
-	g.tripped.Store(true)
 }
 
 // Tripped reports whether the guard has been tripped. A nil guard is never tripped.
 func (g *BatchThrottleGuard) Tripped() bool {
-	return g != nil && g.tripped.Load()
+	return g != nil && g.state.Load() != nil
 }
 
 // Reason returns the trip reason when the guard is tripped, or "" otherwise.
 func (g *BatchThrottleGuard) Reason() string {
-	if g == nil || !g.tripped.Load() {
+	if g == nil {
 		return ""
 	}
-	if p := g.reason.Load(); p != nil {
-		return *p
+	if st := g.state.Load(); st != nil {
+		return st.reason
 	}
 	return ""
 }
 
-// Reset clears the tripped state and stored reason so the guard can be reused.
+// Reset atomically clears the tripped state and stored reason so the guard can be reused.
 func (g *BatchThrottleGuard) Reset() {
 	if g == nil {
 		return
 	}
-	g.tripped.Store(false)
-	g.reason.Store(nil)
+	g.state.Store(nil)
 }
 
 func checkBatchThrottle(ctx context.Context) error {
 	g := BatchThrottleGuardFromContext(ctx)
-	if !g.Tripped() {
+	if g == nil {
 		return nil
 	}
-	if reason := g.Reason(); reason != "" {
-		return fmt.Errorf("%w: %s", ErrBatchThrottled, reason)
+	st := g.state.Load()
+	if st == nil {
+		return nil
+	}
+	if st.reason != "" {
+		return fmt.Errorf("%w: %s", ErrBatchThrottled, st.reason)
 	}
 	return ErrBatchThrottled
 }

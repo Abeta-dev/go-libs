@@ -270,7 +270,29 @@ func TestResilientTransport_BatchThrottleGuard_AbortsMidRetryAndConcurrentBatch(
 		t.Fatalf("expected 32 aborted siblings & 1 dial, got throttled=%d dials=%d", throttled.Load(), batchDials.Load())
 	}
 
-	// 3. Concurrent Trip / Reason / Tripped / Reset stress under -race.
+	// 3. Trip during request body buffering before circuit breaker must abort cleanly without tripping CB.
+	gBuf := httpclient.NewBatchThrottleGuard()
+	cbBuf := circuitbreaker.NewConsecutiveBreaker(1, time.Minute)
+	var bufDials atomic.Int32
+	clientBuf := httpclient.New(
+		httpclient.WithTransport(throttleRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			bufDials.Add(1)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+		})),
+		httpclient.WithRetry(retry.Config{Attempts: 2, InitialWait: time.Millisecond, Strategy: retry.Constant}),
+		httpclient.WithCircuitBreaker(cbBuf),
+	)
+	trippingBody := io.NopCloser(tripOnRead{guard: gBuf, data: strings.NewReader("payload")})
+	reqBuf, _ := http.NewRequestWithContext(httpclient.WithBatchThrottleGuard(context.Background(), gBuf), http.MethodPost, "https://api.example.com/buf", trippingBody)
+	reqBuf.GetBody = nil
+	if _, err := clientBuf.Do(reqBuf); !errors.Is(err, httpclient.ErrBatchThrottled) {
+		t.Fatalf("post-buffer throttle err = %v, want ErrBatchThrottled", err)
+	}
+	if bufDials.Load() != 0 || cbBuf.State() != circuitbreaker.StateClosed {
+		t.Fatalf("post-buffer throttle must not dial or trip CB: dials=%d cb=%v", bufDials.Load(), cbBuf.State())
+	}
+
+	// 4. Concurrent Trip / Reason / Tripped / Reset stress under -race.
 	stressGuard := httpclient.NewBatchThrottleGuard()
 	var stressWG sync.WaitGroup
 	for i := range 16 {
@@ -278,9 +300,12 @@ func TestResilientTransport_BatchThrottleGuard_AbortsMidRetryAndConcurrentBatch(
 		go func(id int) {
 			defer stressWG.Done()
 			for range 100 {
-				if id%4 == 0 {
+				switch id % 4 {
+				case 0:
 					stressGuard.Reset()
-				} else {
+				case 1:
+					stressGuard.Trip("")
+				default:
 					stressGuard.Trip("rate limited")
 				}
 				_ = stressGuard.Tripped()
@@ -289,4 +314,14 @@ func TestResilientTransport_BatchThrottleGuard_AbortsMidRetryAndConcurrentBatch(
 		}(i)
 	}
 	stressWG.Wait()
+}
+
+type tripOnRead struct {
+	guard *httpclient.BatchThrottleGuard
+	data  io.Reader
+}
+
+func (t tripOnRead) Read(p []byte) (int, error) {
+	t.guard.Trip("tripped during body read")
+	return t.data.Read(p)
 }

@@ -159,19 +159,19 @@ func TestTypedCache_GetOrFetchSWR_EdgeTTLsAndErrors(t *testing.T) {
 	}
 
 	// Both TTLs <= 0 -> never expires, always fresh HIT.
-	v, st, err := c.GetOrFetchSWR(context.Background(), "eternal", 0, 0, func(context.Context) (string, error) {
+	v, st, err := c.GetOrFetchSWR(context.Background(), "no-expiry", 0, 0, func(context.Context) (string, error) {
 		return "forever", nil
 	})
 	if err != nil || v != "forever" || st != cache.FetchStatusMiss {
-		t.Fatalf("eternal miss got (%q, %q, %v)", v, st, err)
+		t.Fatalf("no-expiry miss got (%q, %q, %v)", v, st, err)
 	}
 	fc.Add(24 * time.Hour)
-	v, st, err = c.GetOrFetchSWR(context.Background(), "eternal", 0, 0, func(context.Context) (string, error) {
-		t.Fatal("eternal key must stay fresh")
+	v, st, err = c.GetOrFetchSWR(context.Background(), "no-expiry", 0, 0, func(context.Context) (string, error) {
+		t.Fatal("no-expiry key must stay fresh")
 		return "", nil
 	})
 	if err != nil || v != "forever" || st != cache.FetchStatusHit {
-		t.Fatalf("eternal hit got (%q, %q, %v)", v, st, err)
+		t.Fatalf("no-expiry hit got (%q, %q, %v)", v, st, err)
 	}
 
 	// freshTTL > 0 && staleTTL <= 0 -> no stale window, standard TTL expiry.
@@ -206,12 +206,19 @@ func TestTypedCache_GetOrFetchSWR_EdgeTTLsAndErrors(t *testing.T) {
 	}
 	<-refreshed
 
-	// Overflow guard when freshTTL + staleTTL exceeds math.MaxInt64.
+	// Overflow guard when freshTTL + staleTTL exceeds math.MaxInt64 must saturate (never wrap negative/stale).
 	v, st, err = c.GetOrFetchSWR(context.Background(), "overflow", math.MaxInt64, time.Hour, func(context.Context) (string, error) {
 		return "clamped", nil
 	})
 	if err != nil || v != "clamped" || st != cache.FetchStatusMiss {
 		t.Fatalf("overflow clamp got (%q, %q, %v)", v, st, err)
+	}
+	v, st, err = c.GetOrFetchSWR(context.Background(), "overflow", math.MaxInt64, time.Hour, func(context.Context) (string, error) {
+		t.Fatal("saturated max-TTL key must remain fresh HIT, not stale")
+		return "", nil
+	})
+	if err != nil || v != "clamped" || st != cache.FetchStatusHit {
+		t.Fatalf("overflow post-read got (%q, %q, %v), want (clamped, HIT, nil)", v, st, err)
 	}
 
 	// Background refresh error preserves existing stale entry and clears in-flight state.
@@ -306,13 +313,127 @@ func TestTypedCache_GetOrFetchSWR_DeleteDuringRefreshDoesNotResurrect(t *testing
 	}
 	<-started
 
-	// Invalidate key while background refresh is in flight.
+	// Invalidate key while background refresh is in flight; subsequent foreground GetOrFetchSWR must NOT coalesce onto zombie!
 	c.Delete("k")
+	freshVal, freshSt, freshErr := c.GetOrFetchSWR(context.Background(), "k", 5*time.Second, 20*time.Second, func(context.Context) (string, error) {
+		return "fresh-after-delete", nil
+	})
+	if freshErr != nil || freshVal != "fresh-after-delete" || freshSt != cache.FetchStatusMiss {
+		t.Fatalf("post-delete foreground fetch got (%q, %q, %v), want (fresh-after-delete, MISS, nil)", freshVal, freshSt, freshErr)
+	}
 	close(release)
 	c.Close()
 
-	if val, ok := c.Get("k"); ok {
-		t.Fatalf("deleted key was resurrected with %q", val)
+	if val, ok := c.Get("k"); !ok || val != "fresh-after-delete" {
+		t.Fatalf("deleted/repopulated key corrupted with (%q, %v)", val, ok)
+	}
+}
+
+func TestTypedCache_GetOrFetchSWR_SetDeletePrefixConcurrencyTimeoutAndNilFn(t *testing.T) {
+	// 1. WithMaxSWRConcurrency bounds simultaneous background refreshes non-blockingly.
+	fc := clock.NewFake()
+	c := cache.NewTypedCache[string](
+		cache.WithClock[string](fc),
+		cache.WithMaxSWRConcurrency[string](1),
+		cache.WithSWRRefreshTimeout[string](5*time.Second),
+	)
+
+	for _, k := range []string{"pfx:1", "pfx:2"} {
+		if _, _, err := c.GetOrFetchSWR(context.Background(), k, time.Second, 20*time.Second, func(context.Context) (string, error) {
+			return "v1-" + k, nil
+		}); err != nil {
+			t.Fatalf("seed %s err: %v", k, err)
+		}
+	}
+	fc.Add(2 * time.Second)
+
+	// Nil fetchFn on stale hit serves stale safely without spawning.
+	if v, st, err := c.GetOrFetchSWR(context.Background(), "pfx:1", time.Second, 20*time.Second, nil); err != nil || v != "v1-pfx:1" || st != cache.FetchStatusStale {
+		t.Fatalf("nil fetchFn stale got (%q, %q, %v)", v, st, err)
+	}
+
+	started1 := make(chan struct{})
+	release1 := make(chan struct{})
+	var secondCalled atomic.Bool
+
+	v1, st1, err1 := c.GetOrFetchSWR(context.Background(), "pfx:1", time.Second, 20*time.Second, func(context.Context) (string, error) {
+		close(started1)
+		<-release1
+		return "v2-pfx:1", nil
+	})
+	if err1 != nil || v1 != "v1-pfx:1" || st1 != cache.FetchStatusStale {
+		t.Fatalf("pfx:1 stale got (%q, %q, %v)", v1, st1, err1)
+	}
+	<-started1
+
+	// Concurrency slot (1) is saturated: pfx:2 returns stale immediately without spawning.
+	v2, st2, err2 := c.GetOrFetchSWR(context.Background(), "pfx:2", time.Second, 20*time.Second, func(context.Context) (string, error) {
+		secondCalled.Store(true)
+		return "v2-pfx:2", nil
+	})
+	if err2 != nil || v2 != "v1-pfx:2" || st2 != cache.FetchStatusStale {
+		t.Fatalf("pfx:2 saturated stale got (%q, %q, %v)", v2, st2, err2)
+	}
+	if secondCalled.Load() {
+		t.Fatal("second background refresh must not spawn when concurrency limit is saturated")
+	}
+
+	// DeletePrefix cancels in-flight matching refresh and removes entries without resurrection.
+	if removed := c.DeletePrefix("pfx:"); removed != 2 {
+		t.Fatalf("DeletePrefix removed %d, want 2", removed)
+	}
+	close(release1)
+	c.Close()
+	if _, ok := c.Get("pfx:1"); ok {
+		t.Fatal("pfx:1 resurrected after DeletePrefix")
+	}
+
+	// 2. Manual Set while background SWR refresh is in flight cancels the refresh and preserves the Set value.
+	fc2 := clock.NewFake()
+	c2 := cache.NewTypedCache[string](cache.WithClock[string](fc2))
+	_, _, _ = c2.GetOrFetchSWR(context.Background(), "kset", time.Second, 20*time.Second, func(context.Context) (string, error) {
+		return "old", nil
+	})
+	fc2.Add(2 * time.Second)
+	s2 := make(chan struct{})
+	r2 := make(chan struct{})
+	_, _, _ = c2.GetOrFetchSWR(context.Background(), "kset", time.Second, 20*time.Second, func(context.Context) (string, error) {
+		close(s2)
+		<-r2
+		return "stale-bg", nil
+	})
+	<-s2
+	c2.Set("kset", "manual-override", time.Minute)
+	close(r2)
+	c2.Close()
+	if got, ok := c2.Get("kset"); !ok || got != "manual-override" {
+		t.Fatalf("manual Set overwritten by background refresh: (%q, %v)", got, ok)
+	}
+
+	// 3. WithSWRRefreshTimeout bounds hung background refreshes cleanly.
+	fc3 := clock.NewFake()
+	c3 := cache.NewTypedCache[string](
+		cache.WithClock[string](fc3),
+		cache.WithSWRRefreshTimeout[string](20*time.Millisecond),
+	)
+	defer c3.Close()
+	_, _, _ = c3.GetOrFetchSWR(context.Background(), "slow", time.Second, 20*time.Second, func(context.Context) (string, error) {
+		return "cached", nil
+	})
+	fc3.Add(2 * time.Second)
+	timedOut := make(chan struct{})
+	_, st3, err3 := c3.GetOrFetchSWR(context.Background(), "slow", time.Second, 20*time.Second, func(bgCtx context.Context) (string, error) {
+		<-bgCtx.Done()
+		close(timedOut)
+		return "too-late", nil
+	})
+	if err3 != nil || st3 != cache.FetchStatusStale {
+		t.Fatalf("slow stale got (%q, %v)", st3, err3)
+	}
+	select {
+	case <-timedOut:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background SWR refresh did not time out within WithSWRRefreshTimeout")
 	}
 }
 

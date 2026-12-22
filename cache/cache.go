@@ -37,6 +37,8 @@ type Item[T any] struct {
 	Value      T
 	Expiration int64
 	CreatedAt  int64
+	freshUntil int64
+	seq        uint64
 }
 
 // Metrics holds optional metrics instrumentation for cache observability.
@@ -105,6 +107,28 @@ func WithCapacity[T any](maxEntries int) Option[T] {
 	}
 }
 
+// WithMaxSWRConcurrency bounds the maximum number of concurrent background
+// stale-while-revalidate refresh goroutines across the cache. Defaults to 64
+// when unset or <= 0.
+func WithMaxSWRConcurrency[T any](maxConcurrent int) Option[T] {
+	return func(c *TypedCache[T]) {
+		if maxConcurrent > 0 {
+			c.swrMaxConc = maxConcurrent
+		}
+	}
+}
+
+// WithSWRRefreshTimeout bounds the execution lifetime of each detached
+// background stale-while-revalidate refresh goroutine. Defaults to 30s when
+// unset or <= 0.
+func WithSWRRefreshTimeout[T any](timeout time.Duration) Option[T] {
+	return func(c *TypedCache[T]) {
+		if timeout > 0 {
+			c.swrRefreshTimeout = timeout
+		}
+	}
+}
+
 // Cache defines a generic type-safe cache interface with stampede protection.
 type Cache[T any] interface {
 	// Get retrieves an item from the cache. Returns false if not found or expired.
@@ -131,6 +155,7 @@ type TypedCache[T any] struct {
 	stripes       [numStripes]sync.Mutex
 	size          atomic.Int64
 	evictOffset   atomic.Uint64
+	entrySeq      atomic.Uint64
 	clock         clock.Clock
 	evictInterval time.Duration
 
@@ -143,13 +168,16 @@ type TypedCache[T any] struct {
 	tagToKeys map[string]map[string]struct{}
 	keyToTags map[string]map[string]struct{}
 
-	swrMu       sync.Mutex
-	swrFresh    map[string]int64
-	swrInFlight map[string]uint64
-	swrCtx      context.Context
-	swrCancel   context.CancelFunc
-	swrClosed   bool
-	swrWG       sync.WaitGroup
+	swrMaxConc        int
+	swrRefreshTimeout time.Duration
+	swrActive         atomic.Int64
+	swrMu             sync.Mutex
+	swrInFlight       map[string]*swrFlight
+	swrSem            chan struct{}
+	swrCtx            context.Context
+	swrCancel         context.CancelFunc
+	swrClosed         bool
+	swrWG             sync.WaitGroup
 }
 
 func (c *TypedCache[T]) ensureInit() {
@@ -457,15 +485,12 @@ func (c *TypedCache[T]) putSampledItem(key string, item Item[T]) {
 }
 
 func (c *TypedCache[T]) storeSampledItem(key string, newValue T, ttl time.Duration, tags []string) {
-	var exp int64
-	now := c.clock.Now()
-	if ttl > 0 {
-		exp = now.Add(ttl).UnixNano()
-	}
+	nowNano := c.clock.Now().UnixNano()
 	item := Item[T]{
 		Value:      newValue,
-		Expiration: exp,
-		CreatedAt:  now.UnixNano(),
+		Expiration: addDeadlineUnixNano(nowNano, ttl),
+		CreatedAt:  nowNano,
+		seq:        c.entrySeq.Add(1),
 	}
 	c.putSampledItem(key, item)
 	c.replaceKeyTags(key, tags)
@@ -503,21 +528,26 @@ func (c *TypedCache[T]) GetOrFetch(ctx context.Context, key string, ttl time.Dur
 
 // Get retrieves an item from the cache. Returns false if missing or expired.
 func (c *TypedCache[T]) Get(key string) (T, bool) {
+	meta, ok := c.getEntryMeta(key)
+	return meta.value, ok
+}
+
+func (c *TypedCache[T]) getEntryMeta(key string) (entryMeta[T], bool) {
 	c.ensureInit()
 	switch c.policy {
 	case EvictionLRU:
-		return c.lru.Get(key)
+		return c.lru.getMeta(key)
 	case EvictionLFU:
-		return c.lfu.Get(key)
+		return c.lfu.getMeta(key)
 	case EvictionFIFO:
-		return c.fifo.Get(key)
+		return c.fifo.getMeta(key)
 	}
 
 	if val, ok := c.data.Load(key); ok {
 		item := val.(Item[T])
 		if item.Expiration == 0 || item.Expiration > c.clock.Now().UnixNano() {
 			c.metrics.Hits.Inc()
-			return item.Value, true
+			return entryMeta[T]{value: item.Value, freshUntil: item.freshUntil, seq: item.seq}, true
 		}
 		// Expired entry cleanup under stripe lock
 		stripe := c.getStripe(key)
@@ -539,39 +569,41 @@ func (c *TypedCache[T]) Get(key string) (T, bool) {
 		}
 	}
 	c.metrics.Misses.Inc()
-	var zero T
-	return zero, false
+	return entryMeta[T]{}, false
 }
 
 // Set stores an item in the cache with an optional TTL. If no TTL is passed, it does not expire.
 func (c *TypedCache[T]) Set(key string, value T, ttl ...time.Duration) {
-	c.setValue(key, value, ttl...)
+	var d time.Duration
+	if len(ttl) > 0 {
+		d = ttl[0]
+	}
+	c.setAndCancelSWR(key, value, d)
 	c.removeKeyTags(key)
 }
 
-func (c *TypedCache[T]) setValue(key string, value T, ttl ...time.Duration) {
+func (c *TypedCache[T]) setValueWithMeta(key string, value T, ttl time.Duration, freshUntil int64) {
 	c.ensureInit()
+	seq := c.entrySeq.Add(1)
 	switch c.policy {
 	case EvictionLRU:
-		c.lru.Set(key, value, ttl...)
+		c.lru.setEntry(key, value, ttl, freshUntil, seq)
 		return
 	case EvictionLFU:
-		c.lfu.Set(key, value, ttl...)
+		c.lfu.setEntry(key, value, ttl, freshUntil, seq)
 		return
 	case EvictionFIFO:
-		c.fifo.Set(key, value, ttl...)
+		c.fifo.setEntry(key, value, ttl, freshUntil, seq)
 		return
 	}
 
-	var exp int64
-	now := c.clock.Now()
-	if len(ttl) > 0 && ttl[0] > 0 {
-		exp = now.Add(ttl[0]).UnixNano()
-	}
+	nowNano := c.clock.Now().UnixNano()
 	item := Item[T]{
 		Value:      value,
-		Expiration: exp,
-		CreatedAt:  now.UnixNano(),
+		Expiration: addDeadlineUnixNano(nowNano, ttl),
+		CreatedAt:  nowNano,
+		freshUntil: freshUntil,
+		seq:        seq,
 	}
 	c.putSampledItem(key, item)
 }
@@ -603,27 +635,41 @@ func (c *TypedCache[T]) Delete(key string) {
 func (c *TypedCache[T]) deleteKey(key string) bool {
 	c.ensureInit()
 	var deleted bool
+	if c.swrActive.Load() > 0 {
+		c.swrMu.Lock()
+		c.cancelSWRFlightLocked(key)
+		deleted = c.deleteKeyBackend(key)
+		c.swrMu.Unlock()
+	} else {
+		deleted = c.deleteKeyBackend(key)
+	}
+	c.removeKeyTags(key)
+	return deleted
+}
+
+func (c *TypedCache[T]) deleteKeyBackend(key string) bool {
 	switch c.policy {
 	case EvictionLRU:
-		deleted = c.lru.Delete(key)
+		return c.lru.Delete(key)
 	case EvictionLFU:
-		deleted = c.lfu.Delete(key)
+		return c.lfu.Delete(key)
 	case EvictionFIFO:
-		deleted = c.fifo.Delete(key)
+		return c.fifo.Delete(key)
 	default:
 		if c.capacity > 0 {
 			stripe := c.getStripe(key)
 			stripe.Lock()
-			if _, loaded := c.data.LoadAndDelete(key); loaded {
+			_, loaded := c.data.LoadAndDelete(key)
+			if loaded {
 				c.size.Add(-1)
-				deleted = true
 			}
 			stripe.Unlock()
-		} else if _, loaded := c.data.LoadAndDelete(key); loaded {
-			c.size.Add(-1)
-			deleted = true
+			return loaded
 		}
+		if _, loaded := c.data.LoadAndDelete(key); loaded {
+			c.size.Add(-1)
+			return true
+		}
+		return false
 	}
-	c.removeKeyTags(key)
-	return deleted
 }

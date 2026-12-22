@@ -18,6 +18,8 @@ const MicrosPerUnit int64 = 1_000_000
 // maxSafeMicrosFloat is the largest exact float64 value safely convertible to int64 without signed overflow.
 const maxSafeMicrosFloat = float64(1<<63 - 1024)
 
+const secondsPerDay int64 = 86400
+
 var (
 	// ErrBudgetExceeded is returned when a spend attempt exceeds the remaining UTC daily budget.
 	ErrBudgetExceeded = errors.New("budgetguard: daily budget exceeded")
@@ -59,7 +61,8 @@ type Guard struct {
 	mu          sync.Mutex
 	limitMicros int64
 	spentMicros int64
-	dayKey      int
+	initialized bool
+	dayKey      int64
 	dayUTC      string
 	nowFn       func() time.Time
 }
@@ -103,7 +106,7 @@ func (g *Guard) Allow(costMicros int64) bool {
 }
 
 // TrySpend atomically checks and reserves costMicros from today's UTC budget,
-// rolling over automatically at UTC midnight. It returns the remaining budget in
+// rolling over monotonically at UTC midnight. It returns the remaining budget in
 // micro-units on both success and ErrBudgetExceeded.
 func (g *Guard) TrySpend(costMicros int64) (remaining int64, err error) {
 	if costMicros < 0 {
@@ -125,12 +128,17 @@ func (g *Guard) TrySpend(costMicros int64) (remaining int64, err error) {
 	return g.limitMicros - g.spentMicros, nil
 }
 
-// ReserveUSD converts amountUSD to rounded microdollars via USDToMicros and
-// reserves it atomically from today's UTC budget.
+// ReserveUSD converts amountUSD to microdollars via USDToMicros and reserves it
+// atomically from today's UTC budget. Strictly positive sub-microdollar amounts
+// that round to 0 are conservatively charged 1 micro-unit fail-closed so repeated
+// tiny charges cannot bypass the daily limit.
 func (g *Guard) ReserveUSD(amountUSD float64) error {
 	micros, err := USDToMicros(amountUSD)
 	if err != nil {
 		return err
+	}
+	if amountUSD > 0 && micros == 0 {
+		micros = 1
 	}
 	_, err = g.TrySpend(micros)
 	return err
@@ -187,11 +195,20 @@ func (g *Guard) nowUTC() time.Time {
 
 func (g *Guard) rolloverLocked() {
 	now := g.nowUTC()
-	y, m, d := now.Date()
-	key := y*10000 + int(m)*100 + d
-	if g.dayKey != key {
-		g.dayKey = key
+	day := utcEpochDay(now)
+	if !g.initialized || day > g.dayKey {
+		g.initialized = true
+		g.dayKey = day
 		g.dayUTC = now.Format(time.DateOnly)
 		g.spentMicros = 0
 	}
+}
+
+func utcEpochDay(t time.Time) int64 {
+	sec := t.Unix()
+	day := sec / secondsPerDay
+	if sec < 0 && sec%secondsPerDay != 0 {
+		day--
+	}
+	return day
 }
