@@ -877,12 +877,12 @@ func TestLogExporterInternalEncodingAndTransportErrors(t *testing.T) {
 	}
 
 	// drain with empty queue stops cleanly; drain with canceled ctx records cancellation.
-	if err := e.drain(context.Background(), 5); err != nil {
+	if err := e.drain(context.Background(), 5, false); err != nil {
 		t.Fatalf("drain on empty queue must return nil, got %v", err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := e.drain(canceled, 1); !errors.Is(err, context.Canceled) {
+	if err := e.drain(canceled, 1, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled from drain, got %v", err)
 	}
 }

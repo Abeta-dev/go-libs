@@ -3,16 +3,14 @@
 package otlp
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,8 +25,21 @@ const (
 	DefaultLogFlushInterval = 2 * time.Second
 	// DefaultLogQueueSize is the default bounded capacity of the asynchronous log queue.
 	DefaultLogQueueSize = 2048
+	// DefaultLogMaxPayloadBytes is the default maximum serialized OTLP/HTTP JSON payload size (1 MiB).
+	DefaultLogMaxPayloadBytes = 1 << 20
+	// DefaultLogMaxRetries is the default maximum retry count for transient 429/5xx/network errors.
+	DefaultLogMaxRetries = 3
+	// DefaultLogMaxAttributes is the default per-record attribute limit (OTel spec default: 128).
+	DefaultLogMaxAttributes = 128
+	// DefaultLogMaxAttributeDepth is the default maximum nesting depth for maps, arrays, and slog groups.
+	DefaultLogMaxAttributeDepth = 8
 
-	maxLogErrorBodyDrain = 4096
+	maxLogRetriesCap        = 10
+	defaultLogMaxArrayItems = 128
+	maxLogErrorBodyDrain    = 4096
+	defaultLogRetryBase     = 50 * time.Millisecond
+	defaultLogRetryMax      = 5 * time.Second
+	defaultLogMaxRetryAfter = 30 * time.Second
 )
 
 // LogRecord represents a single structured log event exported via OTLP/HTTP JSON (/v1/logs).
@@ -43,13 +54,19 @@ type LogRecord struct {
 }
 
 type logConfig struct {
-	base          config
-	batchSize     int
-	flushInterval time.Duration
-	queueSize     int
-	onError       func(error)
-	nowFn         func() time.Time
-	tickerFn      func(time.Duration) (<-chan time.Time, func())
+	base            config
+	batchSize       int
+	flushInterval   time.Duration
+	queueSize       int
+	maxPayloadBytes int
+	maxRetries      int
+	maxAttributes   int
+	maxAttrDepth    int
+	redactedKeys    []string
+	scrubbers       []func(string) string
+	onError         func(error)
+	nowFn           func() time.Time
+	tickerFn        func(time.Duration) (<-chan time.Time, func())
 }
 
 // LogOption configures a LogExporter created by NewLogExporter.
@@ -141,6 +158,72 @@ func WithLogQueueSize(n int) LogOption {
 	}
 }
 
+// WithLogMaxPayloadBytes sets the maximum serialized OTLP/HTTP JSON payload size per POST request.
+// Multi-record batches exceeding this cap are automatically split; a single record exceeding it is
+// dropped (incrementing Dropped()) and reported as an error. Non-positive values are ignored.
+func WithLogMaxPayloadBytes(n int) LogOption {
+	return func(c *logConfig) {
+		if n > 0 {
+			c.maxPayloadBytes = n
+		}
+	}
+}
+
+// WithLogMaxRetries sets the maximum retry attempts for transient 429, 5xx, and network errors
+// using bounded exponential backoff with jitter and capped Retry-After support.
+// Pass 0 to disable retries; negative values are ignored; values above 10 are clamped to 10.
+func WithLogMaxRetries(n int) LogOption {
+	return func(c *logConfig) {
+		if n >= 0 {
+			c.maxRetries = min(n, maxLogRetriesCap)
+		}
+	}
+}
+
+// WithLogMaxAttributes sets the maximum number of attributes exported per log record (default 128).
+// Excess attributes are dropped deterministically and counted in droppedAttributesCount.
+// Non-positive values are ignored.
+func WithLogMaxAttributes(n int) LogOption {
+	return func(c *logConfig) {
+		if n > 0 {
+			c.maxAttributes = n
+		}
+	}
+}
+
+// WithLogMaxAttributeDepth sets the maximum nesting depth for maps, slices, and slog groups
+// (default 8) to prevent stack exhaustion on cyclic or deeply nested payloads.
+// Non-positive values are ignored.
+func WithLogMaxAttributeDepth(n int) LogOption {
+	return func(c *logConfig) {
+		if n > 0 {
+			c.maxAttrDepth = n
+		}
+	}
+}
+
+// WithLogRedactedKeys appends additional case-insensitive sensitive attribute key substrings
+// whose values are replaced with "[REDACTED]" in addition to the built-in sensitive key defaults.
+func WithLogRedactedKeys(keys ...string) LogOption {
+	return func(c *logConfig) {
+		for _, k := range keys {
+			if trimmed := strings.ToLower(strings.TrimSpace(k)); trimmed != "" {
+				c.redactedKeys = append(c.redactedKeys, trimmed)
+			}
+		}
+	}
+}
+
+// WithLogValueScrubber registers a string scrubbing callback (for example piimask.ScrubOTPsAndSecrets)
+// applied to log bodies and string attribute values. Nil callbacks are ignored and panics are recovered.
+func WithLogValueScrubber(fn func(string) string) LogOption {
+	return func(c *logConfig) {
+		if fn != nil {
+			c.scrubbers = append(c.scrubbers, fn)
+		}
+	}
+}
+
 // WithLogHTTPClient injects a custom *http.Client for OTLP/HTTP log delivery. Nil is ignored.
 // Takes precedence over WithLogTimeout and WithLogTLSConfig.
 func WithLogHTTPClient(client *http.Client) LogOption {
@@ -197,20 +280,29 @@ type logFlushRequest struct {
 // to /v1/logs. When no endpoint is configured (or OTEL_SDK_DISABLED=true / OTEL_LOGS_EXPORTER=none),
 // NewLogExporter returns a zero-goroutine no-op exporter whose methods are safe to call.
 type LogExporter struct {
-	enabled       bool
-	endpoint      string
-	headers       map[string]string
-	gzip          bool
-	timeout       time.Duration
-	batchSize     int
-	flushInterval time.Duration
-	client        *http.Client
-	resourceAttrs []otlpKeyValue
-	onError       func(error)
-	nowFn         func() time.Time
-	tickerFn      func(time.Duration) (<-chan time.Time, func())
-	marshalFn     func(any) ([]byte, error)
-	compressFn    func(io.Writer, []byte) error
+	enabled         bool
+	endpoint        string
+	headers         map[string]string
+	gzip            bool
+	timeout         time.Duration
+	batchSize       int
+	flushInterval   time.Duration
+	maxPayloadBytes int
+	maxRetries      int
+	retryBaseDelay  time.Duration
+	retryMaxDelay   time.Duration
+	maxRetryAfter   time.Duration
+	client          *http.Client
+	ownsClient      bool
+	resourceAttrs   []otlpKeyValue
+	encodePolicy    logEncodePolicy
+	onError         func(error)
+	nowFn           func() time.Time
+	tickerFn        func(time.Duration) (<-chan time.Time, func())
+	marshalFn       func(any) ([]byte, error)
+	compressFn      func(io.Writer, []byte) error
+	sleepFn         func(context.Context, time.Duration) error
+	jitterFn        func(time.Duration) time.Duration
 
 	mu     sync.Mutex
 	buf    []otlpLogRecord
@@ -267,12 +359,16 @@ func NewLogExporter(opts ...LogOption) (*LogExporter, error) {
 
 func newLogConfig(opts []LogOption) *logConfig {
 	c := &logConfig{
-		base:          config{lookup: os.Getenv},
-		batchSize:     DefaultLogBatchSize,
-		flushInterval: DefaultLogFlushInterval,
-		queueSize:     DefaultLogQueueSize,
-		nowFn:         time.Now,
-		tickerFn:      defaultLogTicker,
+		base:            config{lookup: os.Getenv},
+		batchSize:       DefaultLogBatchSize,
+		flushInterval:   DefaultLogFlushInterval,
+		queueSize:       DefaultLogQueueSize,
+		maxPayloadBytes: DefaultLogMaxPayloadBytes,
+		maxRetries:      DefaultLogMaxRetries,
+		maxAttributes:   DefaultLogMaxAttributes,
+		maxAttrDepth:    DefaultLogMaxAttributeDepth,
+		nowFn:           time.Now,
+		tickerFn:        defaultLogTicker,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -287,45 +383,41 @@ func newLogConfig(opts []LogOption) *logConfig {
 
 func startLogExporter(cfg *logConfig, hs httpSettings, resAttrs []otlpKeyValue) *LogExporter {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
+	client, ownsClient := buildLogHTTPClient(hs)
 	e := &LogExporter{
-		enabled:       true,
-		endpoint:      hs.url,
-		headers:       hs.headers,
-		gzip:          hs.gzip,
-		timeout:       hs.timeout,
-		batchSize:     cfg.batchSize,
-		flushInterval: cfg.flushInterval,
-		client:        buildLogHTTPClient(hs),
-		resourceAttrs: resAttrs,
-		onError:       cfg.onError,
-		nowFn:         cfg.nowFn,
-		tickerFn:      cfg.tickerFn,
-		marshalFn:     json.Marshal,
-		compressFn:    compressGzip,
-		buf:           make([]otlpLogRecord, cfg.queueSize),
-		notifyCh:      make(chan struct{}, 1),
-		flushCh:       make(chan logFlushRequest),
-		shutdownCh:    make(chan logFlushRequest, 1),
-		doneCh:        make(chan struct{}),
-		bgCtx:         bgCtx,
-		bgCancel:      bgCancel,
+		enabled:         true,
+		endpoint:        hs.url,
+		headers:         hs.headers,
+		gzip:            hs.gzip,
+		timeout:         hs.timeout,
+		batchSize:       cfg.batchSize,
+		flushInterval:   cfg.flushInterval,
+		maxPayloadBytes: cfg.maxPayloadBytes,
+		maxRetries:      cfg.maxRetries,
+		retryBaseDelay:  defaultLogRetryBase,
+		retryMaxDelay:   defaultLogRetryMax,
+		maxRetryAfter:   defaultLogMaxRetryAfter,
+		client:          client,
+		ownsClient:      ownsClient,
+		resourceAttrs:   resAttrs,
+		encodePolicy:    newLogEncodePolicy(cfg.maxAttributes, cfg.maxAttrDepth, cfg.redactedKeys, cfg.scrubbers),
+		onError:         cfg.onError,
+		nowFn:           cfg.nowFn,
+		tickerFn:        cfg.tickerFn,
+		marshalFn:       json.Marshal,
+		compressFn:      compressGzip,
+		sleepFn:         sleepWithContext,
+		jitterFn:        equalJitterDuration,
+		buf:             make([]otlpLogRecord, cfg.queueSize),
+		notifyCh:        make(chan struct{}, 1),
+		flushCh:         make(chan logFlushRequest),
+		shutdownCh:      make(chan logFlushRequest, 1),
+		doneCh:          make(chan struct{}),
+		bgCtx:           bgCtx,
+		bgCancel:        bgCancel,
 	}
 	go e.run()
 	return e
-}
-
-func buildLogHTTPClient(hs httpSettings) *http.Client {
-	if hs.httpClient != nil {
-		return hs.httpClient
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if hs.tlsConfig != nil {
-		tr.TLSClientConfig = hs.tlsConfig.Clone()
-	}
-	return &http.Client{
-		Timeout:   hs.timeout,
-		Transport: tr,
-	}
 }
 
 func defaultLogTicker(d time.Duration) (ch <-chan time.Time, stop func()) {
@@ -336,8 +428,9 @@ func defaultLogTicker(d time.Duration) (ch <-chan time.Time, stop func()) {
 // Enabled reports whether the exporter has an active OTLP/HTTP logs pipeline.
 func (e *LogExporter) Enabled() bool { return e != nil && e.enabled }
 
-// Dropped returns the cumulative count of log records dropped because the queue was full
-// or Shutdown had already been initiated. Safe to call on a nil receiver.
+// Dropped returns the cumulative count of log records dropped because the queue was full,
+// Shutdown had already been initiated, or a single record exceeded the max payload limit.
+// Safe to call on a nil receiver.
 func (e *LogExporter) Dropped() uint64 {
 	if e == nil {
 		return 0
@@ -352,7 +445,7 @@ func (e *LogExporter) Emit(rec LogRecord) bool {
 	if e == nil || !e.enabled {
 		return false
 	}
-	encoded := toOTLPLogRecord(rec, e.nowFn().UTC())
+	encoded := toOTLPLogRecord(rec, e.nowFn().UTC(), e.encodePolicy)
 	e.mu.Lock()
 	if e.closed || e.count >= len(e.buf) {
 		e.mu.Unlock()
@@ -430,6 +523,9 @@ func (e *LogExporter) Shutdown(ctx context.Context) error {
 		}
 		<-e.doneCh
 		e.bgCancel()
+		if e.ownsClient {
+			e.client.CloseIdleConnections()
+		}
 	})
 	return e.shutdownErr
 }
@@ -439,15 +535,23 @@ func (e *LogExporter) run() {
 	tickCh, stopTick := e.tickerFn(e.flushInterval)
 	defer stopTick()
 	for {
+		// Prioritize shutdown over background signals so pending ticks/notifications
+		// cannot start new background flushes after Shutdown has been requested.
 		select {
 		case req := <-e.shutdownCh:
-			req.done <- e.drain(req.ctx, e.queuedCount())
+			req.done <- e.drain(req.ctx, e.queuedCount(), false)
+			return
+		default:
+		}
+		select {
+		case req := <-e.shutdownCh:
+			req.done <- e.drain(req.ctx, e.queuedCount(), false)
 			return
 		case req := <-e.flushCh:
-			req.done <- e.drain(req.ctx, e.queuedCount())
+			e.handleFlushRequest(req)
 		case <-e.notifyCh:
 			e.flushBackground(e.batchSize)
-			if e.queuedCount() >= e.batchSize && e.bgCtx.Err() == nil {
+			if e.queuedCount() >= e.batchSize && !e.isClosed() && e.bgCtx.Err() == nil {
 				e.signalNotify()
 			}
 		case <-tickCh:
@@ -456,20 +560,34 @@ func (e *LogExporter) run() {
 	}
 }
 
+func (e *LogExporter) handleFlushRequest(req logFlushRequest) {
+	// Link flush context to bgCtx so a Shutdown timeout calling bgCancel unblocks
+	// any stalled Flush immediately instead of hanging Shutdown on <-doneCh.
+	flushCtx, cancel := context.WithCancel(req.ctx)
+	stop := context.AfterFunc(e.bgCtx, cancel)
+	err := e.drain(flushCtx, e.queuedCount(), false)
+	stop()
+	cancel()
+	req.done <- err
+}
+
 func (e *LogExporter) flushBackground(limit int) {
-	if limit <= 0 {
+	if limit <= 0 || e.isClosed() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(e.bgCtx, e.timeout)
 	defer cancel()
-	if err := e.drain(ctx, limit); err != nil {
+	if err := e.drain(ctx, limit, true); err != nil {
 		e.reportError(err)
 	}
 }
 
-func (e *LogExporter) drain(ctx context.Context, limit int) error {
+func (e *LogExporter) drain(ctx context.Context, limit int, stopOnClose bool) error {
 	var errs []error
 	for remaining := limit; remaining > 0; {
+		if stopOnClose && e.isClosed() {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
@@ -484,6 +602,13 @@ func (e *LogExporter) drain(ctx context.Context, limit int) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (e *LogExporter) isClosed() bool {
+	e.mu.Lock()
+	closed := e.closed
+	e.mu.Unlock()
+	return closed
 }
 
 func (e *LogExporter) queuedCount() int {
@@ -511,66 +636,10 @@ func (e *LogExporter) popBatch(maxItems int) []otlpLogRecord {
 	return batch
 }
 
-func (e *LogExporter) sendBatch(ctx context.Context, batch []otlpLogRecord) error {
-	payload := otlpExportLogsRequest{
-		ResourceLogs: []otlpResourceLogs{{
-			Resource: otlpResource{Attributes: e.resourceAttrs},
-			ScopeLogs: []otlpScopeLogs{{
-				Scope:      otlpScope{Name: logScopeName},
-				LogRecords: batch,
-			}},
-		}},
-	}
-	raw, err := e.marshalFn(payload)
-	if err != nil {
-		return fmt.Errorf("otlp: marshal logs payload: %w", err)
-	}
-	body := raw
-	if e.gzip {
-		var buf bytes.Buffer
-		if err := e.compressFn(&buf, raw); err != nil {
-			return fmt.Errorf("otlp: compress logs payload: %w", err)
-		}
-		body = buf.Bytes()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("otlp: build logs request: %w", err)
-	}
-	for k, v := range e.headers {
-		req.Header.Set(k, v)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if e.gzip {
-		req.Header.Set("Content-Encoding", "gzip")
-	}
-	resp, err := e.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("otlp: post logs: %w", err)
-	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxLogErrorBodyDrain))
-		_ = resp.Body.Close()
-	}()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("otlp: logs endpoint returned HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
-
 func (e *LogExporter) reportError(err error) {
 	if e.onError == nil {
 		return
 	}
 	defer func() { _ = recover() }()
 	e.onError(err)
-}
-
-func compressGzip(dst io.Writer, raw []byte) error {
-	zw := gzip.NewWriter(dst)
-	if _, err := zw.Write(raw); err != nil {
-		_ = zw.Close()
-		return err
-	}
-	return zw.Close()
 }

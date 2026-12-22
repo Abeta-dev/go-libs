@@ -43,7 +43,11 @@ func (h *SlogHandler) Enabled(_ context.Context, level slog.Level) bool {
 	if h == nil || !h.exp.Enabled() {
 		return false
 	}
-	return level >= h.minLevel.Level()
+	minLvl := slog.LevelInfo
+	if h.minLevel != nil {
+		minLvl = h.minLevel.Level()
+	}
+	return level >= minLvl
 }
 
 // Handle converts r into a LogRecord (extracting active W3C TraceID and SpanID from ctx)
@@ -67,12 +71,13 @@ func (h *SlogHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 	totalAttrs := len(h.attrs) + r.NumAttrs()
 	if totalAttrs > 0 {
+		maxDepth := h.exp.encodePolicy.effectiveMaxDepth()
 		attrs := make(map[string]any, totalAttrs)
 		for _, pre := range h.attrs {
-			appendSlogAttr(attrs, pre.prefix, pre.attr)
+			appendSlogAttr(attrs, pre.prefix, pre.attr, 0, maxDepth)
 		}
 		r.Attrs(func(a slog.Attr) bool {
-			appendSlogAttr(attrs, h.groupPrefix, a)
+			appendSlogAttr(attrs, h.groupPrefix, a, 0, maxDepth)
 			return true
 		})
 		if len(attrs) > 0 {
@@ -131,27 +136,29 @@ func slogLevelToOTLP(level slog.Level) (sevNum int, sevText string) {
 	}
 }
 
-func appendSlogAttr(dst map[string]any, prefix string, a slog.Attr) {
+func appendSlogAttr(dst map[string]any, prefix string, a slog.Attr, depth, maxDepth int) {
 	a.Value = a.Value.Resolve()
 	if a.Equal(slog.Attr{}) {
 		return
 	}
 	if a.Value.Kind() == slog.KindGroup {
+		if depth >= maxDepth {
+			return
+		}
 		children := a.Value.Group()
 		if len(children) == 0 {
 			return
 		}
 		nextPrefix := joinAttrKey(prefix, a.Key)
 		for _, child := range children {
-			appendSlogAttr(dst, nextPrefix, child)
+			appendSlogAttr(dst, nextPrefix, child, depth+1, maxDepth)
 		}
 		return
 	}
-	key := joinAttrKey(prefix, a.Key)
-	if key == "" {
+	if a.Key == "" {
 		return
 	}
-	dst[key] = slogValueToAny(a.Value)
+	dst[joinAttrKey(prefix, a.Key)] = slogValueToAny(a.Value)
 }
 
 func joinAttrKey(prefix, key string) string {
