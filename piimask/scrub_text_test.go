@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -233,6 +234,7 @@ func TestScrubTextWithOptions_WhatsAppShortAndInviteLinks(t *testing.T) {
 		"or (chat.whatsapp.com/GroupInvite99?mode=ems_copy_t)",
 		"or HTTPS://CHAT.WHATSAPP.COM/MixCase123?!",
 		"or [group](https://Chat.WhatsApp.Com/InviteLink456/)",
+		"code `https://wa.link/codeSpan9` and {https://chat.whatsapp.com/Brace42#sec}",
 		"digits https://wa.link/9876543210 and https://chat.whatsapp.com/123456789012.",
 	}, " ")
 
@@ -246,6 +248,7 @@ func TestScrubTextWithOptions_WhatsAppShortAndInviteLinks(t *testing.T) {
 		"or ([REDACTED_CONTACT_LINK])",
 		"or [REDACTED_CONTACT_LINK]?!",
 		"or [group]([REDACTED_CONTACT_LINK])",
+		"code `[REDACTED_CONTACT_LINK]` and {[REDACTED_CONTACT_LINK]}",
 		"digits [REDACTED_CONTACT_LINK] and [REDACTED_CONTACT_LINK].",
 	}, " ")
 	if got != want {
@@ -267,7 +270,9 @@ func TestScrubTextWithOptions_WhatsAppShortAndInviteLinks(t *testing.T) {
 		"Mentioning wa.link and chat.whatsapp.com without paths is safe.",
 		"Bare trailing slashes wa.link/ and chat.whatsapp.com/ stay intact.",
 		"Punctuation-only paths wa.link/. and https://chat.whatsapp.com/! and wa.link/// stay intact.",
-		"Lookalikes https://not-wa.link/abc123 https://sub.wa.link/abc123 https://sub.chat.whatsapp.com/Invite123",
+		"Fragment-only and bare send links https://wa.link/# https://chat.whatsapp.com/# https://api.whatsapp.com/send? https://api.whatsapp.com/send/ stay intact.",
+		"Non-ASCII prefixes caféwa.link/abc123 and 日本語chat.whatsapp.com/Invite123 stay intact.",
+		"Lookalikes https://not-wa.link/abc123 https://sub.wa.link/abc123 https://sub.chat.whatsapp.com/Invite123 https://mywa.link.example.com/abc",
 		"Embedded https://example.com/wa.link/abc123 https://example.com/chat.whatsapp.com/Invite123",
 		"Prefixed https://mywa.link/abc123 https://mychat.whatsapp.com/Invite123 https://www.whatsapp.com/about",
 	}
@@ -400,19 +405,60 @@ func TestScrubTextWithOptions_CategoryPlaceholders(t *testing.T) {
 	}
 
 	// 6. Cross-category sentinel isolation: PII-like placeholders, regex-like $1 sequences, and sentinel-like placeholders
-	//    must NOT trigger later passes, fabricate categories, or corrupt each other even on PUA-poisoned input.
-	poisonedIn := "\uE000\uE001\uE001\uE001\uE001\uE001\uE001\uE001 DM wa.link/abc123 or email bob@example.com"
+	//    must NOT trigger later passes, fabricate categories, or corrupt each other even on PUA-poisoned input or trailing \uE000.
+	poisonedIn := "\uE000\uE001\uE001\uE001\uE001\uE001\uE001\uE001 DM wa.link/abc123 or email bob@example.com tail \uE000"
 	gotIsolated, catsIsolated := piimask.ScrubTextWithOptions(
 		poisonedIn,
 		piimask.WithRedactContactLinks(true),
 		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "alice@invalid.local \uE000\uE002"),
 		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "$1 +1-202-555-0199"),
 	)
-	wantIsolated := "\uE000\uE001\uE001\uE001\uE001\uE001\uE001\uE001 DM alice@invalid.local \uE000\uE002 or email $1 +1-202-555-0199"
+	wantIsolated := "\uE000\uE001\uE001\uE001\uE001\uE001\uE001\uE001 DM alice@invalid.local \uE000\uE002 or email $1 +1-202-555-0199 tail \uE000"
 	wantIsoCats := []string{string(piimask.CategoryContactLink), string(piimask.CategoryEmail)}
 	if gotIsolated != wantIsolated || !slices.Equal(catsIsolated, wantIsoCats) {
 		t.Fatalf("sentinel isolation =\n  %q (%v)\nwant:\n  %q (%v)", gotIsolated, catsIsolated, wantIsolated, wantIsoCats)
 	}
+
+	// 7. Simultaneous single-pass restoration on clean (non-PUA) input: placeholder 1 embedding default sentinel 2 is never re-scanned.
+	gotSimul, catsSimul := piimask.ScrubTextWithOptions(
+		"DM wa.link/abc123 or email bob@example.com",
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "keep \uE000\uE002 intact"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+	)
+	wantSimul := "DM keep \uE000\uE002 intact or email [EMAIL]"
+	if gotSimul != wantSimul || !slices.Equal(catsSimul, wantIsoCats) {
+		t.Fatalf("simultaneous restore = (%q, %v), want (%q, %v)", gotSimul, catsSimul, wantSimul, wantIsoCats)
+	}
+
+	// 8. Customized category that did not match skips restore cleanly while non-customized matched category uses default.
+	gotSkipRestore, catsSkipRestore := piimask.ScrubTextWithOptions(
+		"OTP is 482910",
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+	)
+	if gotSkipRestore != "OTP is [REDACTED_OTP]" || !slices.Equal(catsSkipRestore, []string{string(piimask.CategoryOTPOrSecret)}) {
+		t.Fatalf("skip restore = (%q, %v)", gotSkipRestore, catsSkipRestore)
+	}
+
+	// 9. Reusable ScrubOption slice is concurrency-safe under -race with zero shared mutable map state.
+	sharedOpts := []piimask.ScrubOption{
+		piimask.WithRedactContactLinks(true),
+		piimask.WithCategoryPlaceholder(piimask.CategoryContactLink, "[LINK]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryEmail, "[EMAIL]"),
+		piimask.WithCategoryPlaceholder(piimask.CategoryPhone, "[PHONE]"),
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 15 {
+				out, cats := piimask.ScrubTextWithOptions("wa.link/abc123 alice@example.com 9876543210", sharedOpts...)
+				if out != "[LINK] [EMAIL] [PHONE]" || !slices.Equal(cats, []string{"contact_link", "email", "phone"}) {
+					t.Errorf("concurrent scrub = (%q, %v)", out, cats)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func ExampleWithCategoryPlaceholder() {

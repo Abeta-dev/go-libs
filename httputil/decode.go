@@ -129,7 +129,7 @@ func DecodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any, opts ..
 		}
 		return true, nil
 	}
-	return false, classifyInvalidJSON(trimmed, cfg.RejectNull)
+	return false, classifyInvalidJSON(trimmed)
 }
 
 func validateDecodeTarget(dst any) error {
@@ -177,7 +177,7 @@ func decodeValidJSON(data []byte, dst any, disallowUnknown bool) error {
 	return nil
 }
 
-func classifyInvalidJSON(data []byte, rejectNull bool) error {
+func classifyInvalidJSON(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	var first json.RawMessage
 	if err := dec.Decode(&first); err != nil {
@@ -187,9 +187,6 @@ func classifyInvalidJSON(data []byte, rejectNull bool) error {
 		var discard any
 		err := json.Unmarshal(data, &discard)
 		return fmt.Errorf("%w: %w", ErrInvalidJSON, err)
-	}
-	if rejectNull && bytes.Equal(first, []byte("null")) {
-		return ErrNullBody
 	}
 	if _, err := dec.Token(); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w: %w", ErrTrailingData, err)

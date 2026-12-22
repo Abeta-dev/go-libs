@@ -48,12 +48,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "ratelimit",
 			document:    "README.md",
-			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithServerlessPlatformHeader", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "MaxKeysSetter", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "ratelimit",
 			document:    "ratelimit/README.md",
-			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
+			exports:     []string{"RealIPStrict", "StrictRealIPOptions", "RealIPWithOptions", "WithTrustedPlatformHeader", "WithServerlessPlatformHeader", "WithStrictXFFSuffix", "WithIgnoreXRealIP", "WithIPv6PrefixMask", "WithMaxKeys", "MaxKeysSetter", "WithKeyFunc", "WithOnLimitHandler", "WithLimitHeaders", "NewWithLimiterOptions"},
 		},
 		{
 			packageName: "recovery",
@@ -323,12 +323,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fileguard",
 			document:    "README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
 		},
 		{
 			packageName: "fileguard",
 			document:    "fileguard/README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
 		},
 		{
 			packageName: "oauthstate",

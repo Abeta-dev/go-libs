@@ -324,3 +324,22 @@ func TestRateLimitWithLimiter_NilLimiterFailsClosed(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "RATE_LIMITED")
 	}
 }
+
+func TestRateLimitWithLimiterOptions_HonoursWithMaxKeysAndServerlessHeader(t *testing.T) {
+	limiter := ratelimit.NewTokenBucket(1, time.Minute)
+	r := newRouter(ginmw.RateLimitWithLimiterOptions(
+		limiter,
+		ratelimit.WithMaxKeys(2),
+		ratelimit.WithServerlessPlatformHeader("X-Vercel-Forwarded-For"),
+	))
+
+	// Populate 2 keys (k1, k2) via serverless platform header.
+	assert.Equal(t, http.StatusOK, serve(t, r, "198.51.100.1:1000", map[string]string{"X-Vercel-Forwarded-For": "203.0.113.1, 10.0.0.1"}))
+	assert.Equal(t, http.StatusOK, serve(t, r, "198.51.100.1:1000", map[string]string{"X-Vercel-Forwarded-For": "203.0.113.2, 10.0.0.1"}))
+	// Adding k3 evicts oldest key k1 because WithMaxKeys(2) was wired through RateLimitWithLimiterOptions.
+	assert.Equal(t, http.StatusOK, serve(t, r, "198.51.100.1:1000", map[string]string{"X-Vercel-Forwarded-For": "203.0.113.3, 10.0.0.1"}))
+	// k2 is still present and rate-limited.
+	assert.Equal(t, http.StatusTooManyRequests, serve(t, r, "198.51.100.1:1000", map[string]string{"X-Vercel-Forwarded-For": "203.0.113.2, 10.0.0.1"}))
+	// Evicted k1 gets a fresh bucket.
+	assert.Equal(t, http.StatusOK, serve(t, r, "198.51.100.1:1000", map[string]string{"X-Vercel-Forwarded-For": "203.0.113.1, 10.0.0.1"}))
+}

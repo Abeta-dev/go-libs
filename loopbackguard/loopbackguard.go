@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -216,12 +217,14 @@ func WithSafeMethods(methods ...string) Option {
 }
 
 // WithExemptPaths configures URL path prefixes exempt from CSRF token verification
-// (DNS-rebinding Host and Same-Origin checks still apply).
+// (DNS-rebinding Host and Same-Origin checks still apply). Prefixes are normalized
+// with path.Clean and matched strictly on path segment boundaries so "/health"
+// exempts "/health" and "/health/live", never "/health-admin" or "/health/../admin".
 func WithExemptPaths(prefixes ...string) Option {
 	return func(c *config) {
 		for _, p := range prefixes {
-			if trimmed := strings.TrimSpace(p); trimmed != "" {
-				c.exemptPrefixes = append(c.exemptPrefixes, trimmed)
+			if norm := normalizeExemptPath(p); norm != "" {
+				c.exemptPrefixes = append(c.exemptPrefixes, norm)
 			}
 		}
 	}
@@ -341,6 +344,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 
 func writeForbidden(w http.ResponseWriter, code, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusForbidden)
 	_, _ = w.Write([]byte(`{"error":"` + msg + `","code":"` + code + `"}`))
 }
@@ -520,13 +524,82 @@ func (g *Guard) requiresCSRF(r *http.Request) bool {
 	if _, safe := g.cfg.safeMethods[r.Method]; safe {
 		return false
 	}
-	for _, prefix := range g.cfg.exemptPrefixes {
-		if strings.HasPrefix(r.URL.Path, prefix) {
-			return false
-		}
+	if g.isExemptPath(r.URL) {
+		return false
 	}
 	if g.cfg.autoNativeBypass && !isBrowserRequest(r) {
 		return false
 	}
 	return true
+}
+
+func (g *Guard) isExemptPath(u *url.URL) bool {
+	if len(g.cfg.exemptPrefixes) == 0 || u == nil || u.Path == "" {
+		return false
+	}
+	if !isSafeExemptRequestURL(u) {
+		return false
+	}
+	cleanPath := normalizeExemptPath(u.Path)
+	for _, prefix := range g.cfg.exemptPrefixes {
+		if prefix == "/" || cleanPath == prefix || strings.HasPrefix(cleanPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSafeExemptRequestURL(u *url.URL) bool {
+	if hasUnsafeExemptPathChars(u.Path) || hasResidualPercentEscape(u.Path) {
+		return false
+	}
+	if u.RawPath == "" {
+		return true
+	}
+	if hasUnsafeExemptPathChars(u.RawPath) {
+		return false
+	}
+	decoded, err := url.PathUnescape(u.RawPath)
+	if err != nil {
+		return false
+	}
+	return !hasUnsafeExemptPathChars(decoded) && !hasResidualPercentEscape(decoded)
+}
+
+func normalizeExemptPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || hasUnsafeExemptPathChars(trimmed) {
+		return ""
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	return path.Clean(trimmed)
+}
+
+func hasUnsafeExemptPathChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' || s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	for seg := range strings.SplitSeq(s, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func hasResidualPercentEscape(s string) bool {
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] == '%' && isASCIIHexByte(s[i+1]) && isASCIIHexByte(s[i+2]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }

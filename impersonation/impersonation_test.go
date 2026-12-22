@@ -678,3 +678,233 @@ func TestEvaluateRequest_SuffixesMatcherAndReadOnlyPostPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateRequest_BlockedMethodPathMatcherAndPrefixScopedPostAllowlist(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	readSess := impersonation.Session{
+		SessionID: "s-ro",
+		ActorID:   "a1",
+		SubjectID: "u1",
+		Mode:      impersonation.ModeReadOnly,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	fullSess := readSess
+	fullSess.Mode = impersonation.ModeFull
+
+	pol := impersonation.ResolvePolicy(impersonation.Policy{
+		AllowFullMode:       true,
+		BlockedPathPrefixes: []string{"/api/v1/admin", "/api/v1/admin/impersonate"},
+		BlockedMethodPathMatcher: func(method, p string) bool {
+			if method == "DELETE" && (p == "/api/v1/users" || len(p) > len("/api/v1/users/") && p[:len("/api/v1/users/")] == "/api/v1/users/") {
+				return true
+			}
+			return method == "POST" && p == "/api/v1/admin/impersonate/hard-blocked"
+		},
+		AllowedReadOnlyPostPaths: []string{
+			"/api/v1/admin/impersonate/stop",
+			"/api/v1/admin/impersonate/{id}/stop",
+			"/api/v1/admin/impersonate/hard-blocked",
+			"/api/v1/{section}/{resource}/query",
+			"/*/*/search",
+			"/api/v1/admin",
+		},
+	})
+
+	cases := []struct {
+		name        string
+		method      string
+		path        string
+		session     impersonation.Session
+		policy      impersonation.Policy
+		wantAllowed bool
+		wantErr     error
+	}{
+		{
+			name:        "method_path_matcher_blocks_DELETE_even_in_full_mode",
+			method:      "DELETE",
+			path:        "/api/v1/users/42",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "method_path_matcher_normalizes_case_and_percent_encoding",
+			method:      "  delete  ",
+			path:        "/API/V1/USERS/%34%32",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "method_path_matcher_allows_GET_on_same_path",
+			method:      "GET",
+			path:        "/api/v1/users/42",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "method_path_matcher_beats_AllowedReadOnlyPostPaths",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/hard-blocked",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "allowlisted_stop_POST_under_blocked_prefix_allowed_in_read_only",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "allowlisted_stop_POST_under_blocked_prefix_allowed_in_full_mode",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "allowlisted_param_POST_with_literal_blocked_prefix_allowed",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/sess-99/stop",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: true,
+		},
+		{
+			name:        "wildcard_allowlisted_POST_cannot_bypass_blocked_prefix",
+			method:      "POST",
+			path:        "/api/v1/admin/secrets/query",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "wildcard_allowlisted_POST_cannot_bypass_blocked_prefix_in_full_mode",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/query",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "wildcard_star_POST_cannot_bypass_default_blocked_prefix",
+			method:      "POST",
+			path:        "/auth/password/search",
+			session:     readSess,
+			policy:      impersonation.ResolvePolicy(impersonation.Policy{AllowedReadOnlyPostPaths: []string{"/*/*/search"}}),
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "empty_allowlist_under_blocked_prefix_stays_blocked",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     readSess,
+			policy:      impersonation.Policy{BlockedPathPrefixes: []string{"/api/v1/admin"}},
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "malformed_allowlist_entry_skipped_before_literal_prefix_override",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     readSess,
+			policy:      impersonation.Policy{BlockedPathPrefixes: []string{"/api/v1/admin"}, AllowedReadOnlyPostPaths: []string{" ", "/bad/../pat", "/api/v1/admin/impersonate/stop"}},
+			wantAllowed: true,
+		},
+		{
+			name:        "GET_on_allowlisted_stop_path_under_blocked_prefix_stays_blocked",
+			method:      "GET",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "DELETE_on_allowlisted_stop_path_under_blocked_prefix_stays_blocked",
+			method:      "DELETE",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "other_POST_under_blocked_prefix_stays_blocked",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/start",
+			session:     fullSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "exact_blocked_prefix_not_overridden_by_AllowedReadOnlyPostPaths",
+			method:      "POST",
+			path:        "/api/v1/admin",
+			session:     readSess,
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "malformed_blocked_prefix_fails_closed_even_on_allowlisted_POST",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     readSess,
+			policy:      impersonation.Policy{BlockedPathPrefixes: []string{"/api/v1/admin", "/bad/../prefix"}, AllowedReadOnlyPostPaths: []string{"/api/v1/admin/impersonate/stop"}},
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "root_blocked_prefix_fails_closed_even_on_allowlisted_POST",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     readSess,
+			policy:      impersonation.Policy{BlockedPathPrefixes: []string{"/"}, AllowedReadOnlyPostPaths: []string{"/api/v1/admin/impersonate/stop"}},
+			wantAllowed: false,
+			wantErr:     impersonation.ErrPathBlocked,
+		},
+		{
+			name:        "expired_session_still_rejected_on_allowlisted_stop_POST",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     impersonation.Session{SessionID: "s-exp", ActorID: "a1", SubjectID: "u1", Mode: impersonation.ModeReadOnly, ExpiresAt: now.Add(-time.Second)},
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrSessionExpired,
+		},
+		{
+			name:        "invalid_mode_still_rejected_on_allowlisted_stop_POST",
+			method:      "POST",
+			path:        "/api/v1/admin/impersonate/stop",
+			session:     impersonation.Session{SessionID: "s-bad", ActorID: "a1", SubjectID: "u1", Mode: impersonation.Mode("bogus"), ExpiresAt: now.Add(time.Hour)},
+			policy:      pol,
+			wantAllowed: false,
+			wantErr:     impersonation.ErrInvalidMode,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := impersonation.EvaluateRequest(tc.method, tc.path, tc.session, tc.policy, now)
+			if d.Allowed != tc.wantAllowed || !errors.Is(d.Err, tc.wantErr) {
+				t.Fatalf("got allowed=%t err=%v, want allowed=%t err=%v", d.Allowed, d.Err, tc.wantAllowed, tc.wantErr)
+			}
+		})
+	}
+}
