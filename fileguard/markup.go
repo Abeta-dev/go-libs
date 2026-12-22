@@ -4,7 +4,7 @@ package fileguard
 
 import "bytes"
 
-var activeTagNames = []string{
+var alwaysActiveTagNames = []string{
 	"svg",
 	"!doctype",
 	"html",
@@ -13,6 +13,11 @@ var activeTagNames = []string{
 	"iframe",
 	"object",
 	"embed",
+	"applet",
+	"frameset",
+}
+
+var structuralActiveTagNames = []string{
 	"body",
 	"img",
 	"style",
@@ -28,8 +33,6 @@ var activeTagNames = []string{
 	"meta",
 	"base",
 	"marquee",
-	"applet",
-	"frameset",
 	"textarea",
 	"select",
 	"a",
@@ -100,16 +103,18 @@ func foldUTF16(src, dst []byte, offset int, littleEndian bool) []byte {
 }
 
 func scanActiveMarkup(data []byte) bool {
+	lastGT := bytes.LastIndexByte(data, '>')
 	inTag := false
 	var quote byte
 	for i := 0; i < len(data); i++ {
 		b := data[i]
 		switch asciiLower(b) {
 		case '<':
-			if matchActiveTag(data[i:]) {
+			hasClosingGT := i < lastGT
+			if matchActiveTag(data[i:], hasClosingGT) {
 				return true
 			}
-			if quote == 0 && i+1 < len(data) && isTagNameStartByte(data[i+1]) {
+			if quote == 0 && hasClosingGT && i+1 < len(data) && isTagNameStartByte(data[i+1]) {
 				inTag = true
 				quote = 0
 			}
@@ -239,11 +244,60 @@ func updateQuote(quote *byte, b byte) {
 	}
 }
 
-func matchActiveTag(s []byte) bool {
+func matchActiveTag(s []byte, hasClosingGT bool) bool {
 	rest := stripXMLNamespacePrefix(s[1:])
-	for _, tag := range activeTagNames {
-		if hasPrefixFoldASCII(rest, tag) && (len(rest) == len(tag) || !isASCIIAlphaNum(rest[len(tag)])) {
+	for _, tag := range alwaysActiveTagNames {
+		if hasPrefixFoldASCII(rest, tag) && (len(rest) == len(tag) || isTagDelim(rest[len(tag)])) {
 			return true
+		}
+	}
+	for _, tag := range structuralActiveTagNames {
+		if hasPrefixFoldASCII(rest, tag) && hasStructuralTagClose(rest[len(tag):], hasClosingGT) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTagDelim(b byte) bool {
+	return b == '>' || b == '/' || isASCIIWhitespace(b)
+}
+
+func isAttrSeparator(b byte) bool {
+	return b == '/' || isASCIIWhitespace(b)
+}
+
+func isAttrNameStart(b byte) bool {
+	return isASCIIAlpha(b) || b == '_'
+}
+
+func isAttrNameCont(b byte) bool {
+	return isASCIIAlphaNum(b) || b == '-' || b == '_' || b == ':'
+}
+
+func hasStructuralTagClose(tail []byte, hasClosingGT bool) bool {
+	if len(tail) == 0 || !isTagDelim(tail[0]) {
+		return false
+	}
+	var sawWord, inWord, wordReady bool
+	prevDelim := true
+	for _, b := range tail {
+		if b == '>' {
+			return !sawWord
+		}
+		if b == '=' {
+			return wordReady && hasClosingGT
+		}
+		if isAttrSeparator(b) {
+			inWord, prevDelim = false, true
+			continue
+		}
+		if prevDelim && isAttrNameStart(b) {
+			sawWord, inWord, wordReady, prevDelim = true, true, true, false
+			continue
+		}
+		if !inWord || !isAttrNameCont(b) {
+			return false
 		}
 	}
 	return false

@@ -68,12 +68,13 @@ type Session struct {
 // Policy defines safety restrictions enforced on requests executing under an
 // impersonation Session.
 type Policy struct {
-	AllowFullMode            bool              `json:"allow_full_mode"`
-	BlockedPathPrefixes      []string          `json:"blocked_path_prefixes,omitempty"`
-	BlockedPathSuffixes      []string          `json:"blocked_path_suffixes,omitempty"`
-	BlockedPathMatcher       func(string) bool `json:"-"`
-	AllowedReadMethods       []string          `json:"allowed_read_methods,omitempty"`
-	AllowedReadOnlyPostPaths []string          `json:"allowed_read_only_post_paths,omitempty"`
+	AllowFullMode            bool                           `json:"allow_full_mode"`
+	BlockedPathPrefixes      []string                       `json:"blocked_path_prefixes,omitempty"`
+	BlockedPathSuffixes      []string                       `json:"blocked_path_suffixes,omitempty"`
+	BlockedPathMatcher       func(string) bool              `json:"-"`
+	BlockedMethodPathMatcher func(method, path string) bool `json:"-"`
+	AllowedReadMethods       []string                       `json:"allowed_read_methods,omitempty"`
+	AllowedReadOnlyPostPaths []string                       `json:"allowed_read_only_post_paths,omitempty"`
 }
 
 // Decision captures the deterministic outcome of evaluating an impersonated request.
@@ -135,6 +136,7 @@ func ResolvePolicy(p Policy) Policy {
 		BlockedPathPrefixes:      blocked,
 		BlockedPathSuffixes:      slices.Clone(p.BlockedPathSuffixes),
 		BlockedPathMatcher:       p.BlockedPathMatcher,
+		BlockedMethodPathMatcher: p.BlockedMethodPathMatcher,
 		AllowedReadMethods:       readMethods,
 		AllowedReadOnlyPostPaths: slices.Clone(p.AllowedReadOnlyPostPaths),
 	}
@@ -209,9 +211,12 @@ func NormalizePath(rawPath string) (string, error) {
 // Evaluation order (fail-closed):
 //  1. Normalize rawPath -> ErrPathTraversal on traversal or unsafe characters.
 //  2. Check session expiration (!session.ExpiresAt.IsZero() && !now.Before(session.ExpiresAt)) -> ErrSessionExpired.
-//  3. Check policy.BlockedPathPrefixes (segment-boundary prefix match, always blocked even in ModeFull) -> ErrPathBlocked.
+//  3. Check hard path/method blocks (always enforced even in ModeFull) -> ErrPathBlocked:
+//     - Malformed or root ("/") BlockedPathPrefixes always fail closed.
+//     - BlockedPathSuffixes, BlockedPathMatcher (lowercased path), and BlockedMethodPathMatcher (uppercased method, lowercased path).
+//     - BlockedPathPrefixes (segment-boundary prefix match), except when the request is a POST matching a strictly more specific (deeper) route in AllowedReadOnlyPostPaths (so explicit stop/exit POST endpoints under a broad blocked prefix are not inadvertently shadowed while GET and all other paths under the prefix stay blocked).
 //  4. Resolve effective mode ("" defaults to ModeReadOnly; unknown -> ErrInvalidMode; ModeFull downgraded when !policy.AllowFullMode).
-//  5. In ModeReadOnly, allow only policy.AllowedReadMethods (defaults to GET, HEAD, OPTIONS); all other methods return ErrMutationBlocked.
+//  5. In ModeReadOnly, allow policy.AllowedReadMethods (defaults to GET, HEAD, OPTIONS) and allowlisted POST paths in policy.AllowedReadOnlyPostPaths; all other methods return ErrMutationBlocked.
 func EvaluateRequest(method, rawPath string, session Session, policy Policy, now time.Time) Decision {
 	normalizedPath, err := NormalizePath(rawPath)
 	if err != nil {
@@ -233,9 +238,11 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 		}
 	}
 
-	if isPathBlocked(normalizedPath, policy.BlockedPathPrefixes) ||
-		isPathSuffixBlocked(normalizedPath, policy.BlockedPathSuffixes) ||
-		(policy.BlockedPathMatcher != nil && policy.BlockedPathMatcher(strings.ToLower(normalizedPath))) {
+	upperMethod := strings.ToUpper(strings.TrimSpace(method))
+	lowerPath := strings.ToLower(normalizedPath)
+	allowedPost := upperMethod == "POST" && isAllowedReadOnlyPostPath(normalizedPath, policy.AllowedReadOnlyPostPaths)
+
+	if isHardBlocked(upperMethod, normalizedPath, lowerPath, policy, allowedPost) {
 		return Decision{
 			Allowed: false,
 			Reason:  "target path is blocked during impersonation",
@@ -266,8 +273,7 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 		}
 	}
 
-	if strings.EqualFold(strings.TrimSpace(method), "POST") &&
-		isAllowedReadOnlyPostPath(normalizedPath, policy.AllowedReadOnlyPostPaths) {
+	if allowedPost {
 		return Decision{
 			Allowed: true,
 			Reason:  "allowed read-only POST endpoint in read-only impersonation mode",
@@ -279,6 +285,23 @@ func EvaluateRequest(method, rawPath string, session Session, policy Policy, now
 		Reason:  "mutating requests are blocked in read-only impersonation mode",
 		Err:     ErrMutationBlocked,
 	}
+}
+
+func isHardBlocked(upperMethod, normalizedPath, lowerPath string, policy Policy, allowedPost bool) bool {
+	prefixBlocked, hardBlock, maxPrefixDepth := matchBlockedPrefixes(normalizedPath, policy.BlockedPathPrefixes)
+	if hardBlock {
+		return true
+	}
+	if prefixBlocked && (!allowedPost || strings.Count(normalizedPath, "/") <= maxPrefixDepth) {
+		return true
+	}
+	if isPathSuffixBlocked(normalizedPath, policy.BlockedPathSuffixes) {
+		return true
+	}
+	if policy.BlockedPathMatcher != nil && policy.BlockedPathMatcher(lowerPath) {
+		return true
+	}
+	return policy.BlockedMethodPathMatcher != nil && policy.BlockedMethodPathMatcher(upperMethod, lowerPath)
 }
 
 func containsUnsafeRawChar(s string) bool {
@@ -313,25 +336,28 @@ func hasResidualEncodedTraversal(s string) bool {
 }
 
 func isPathBlocked(normalizedPath string, prefixes []string) bool {
+	blocked, _, _ := matchBlockedPrefixes(normalizedPath, prefixes)
+	return blocked
+}
+
+func matchBlockedPrefixes(normalizedPath string, prefixes []string) (blocked, hardBlock bool, maxDepth int) {
 	lowerPath := strings.ToLower(normalizedPath)
 	for _, rawPrefix := range prefixes {
 		if strings.TrimSpace(rawPrefix) == "" {
 			continue
 		}
 		prefix, err := NormalizePath(rawPrefix)
-		if err != nil {
-			// Fail closed if a configured security block prefix is malformed.
-			return true
-		}
-		if prefix == "/" {
-			return true
+		if err != nil || prefix == "/" {
+			// Fail closed if a configured security block prefix is malformed or root.
+			return true, true, 0
 		}
 		lowerPrefix := strings.ToLower(prefix)
 		if lowerPath == lowerPrefix || strings.HasPrefix(lowerPath, lowerPrefix+"/") {
-			return true
+			blocked = true
+			maxDepth = max(maxDepth, strings.Count(lowerPrefix, "/"))
 		}
 	}
-	return false
+	return blocked, false, maxDepth
 }
 
 func isPathSuffixBlocked(normalizedPath string, suffixes []string) bool {

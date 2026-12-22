@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `fileguard`: Added `WithAllowExternalOOXMLHyperlinks` (opt-in, default false, allowing external OOXML relationships only when the relationship type ends with `/hyperlink` and the target is a strict `http://` or `https://` URL without userinfo, spaces, backslashes, or control characters while continuing to reject external templates, frames, subdocuments, OLE objects, and non-HTTP schemes), `WithAllowLegacyOLE2` (opt-in legacy OLE2 Compound File Binary magic-byte detection mapping to declared legacy Office media types when explicitly allowed via `WithAllowedMIMEs` or `WithAllowLegacyOLE2`), and `WithAllowLegacySingleByteCSV` (opt-in Latin-1/Windows-1252 printable single-byte text fallback without NUL bytes when the declared media type is `text/csv`), alongside `text/csv` compatibility with sniffed `text/plain`.
+- `ratelimit`: Added `WithServerlessPlatformHeader` for serverless environments without static proxy CIDRs where the ingress platform unconditionally sets a client-IP header (extracting the leftmost valid IP from comma-separated values, enforcing trusted-proxy checks if combined with `WithTrustedProxies`, rejecting duplicate header lines, and failing closed to the direct peer address on blank/invalid header names or missing/malformed values); added `MaxKeysSetter` (`SetMaxKeys`) implemented by `TokenBucketLimiter` and `SlidingWindowLimiter`.
+- `impersonation`: Added `BlockedMethodPathMatcher` on `Policy` (copied in `ResolvePolicy` and evaluated in `EvaluateRequest` with uppercased method and normalized lowercase path) for method-scoped hard blocks that apply even in `ModeFull`.
+
+### Security
+- `ratelimit`: Hardened `WithTrustedPlatformHeader` to fail closed to the direct peer address when given a blank or invalid header name instead of falling back to forwarded headers.
+- `loopbackguard`: Hardened `WithExemptPaths` path matching in `Guard` by normalizing exempt prefixes and request paths with `path.Clean`, rejecting backslashes and empty paths, and enforcing segment-boundary matching so `/health` exempts only `/health` and `/health/*` (never `/health-admin` or `/health/../admin`).
+- `telemetry/otlp`: Hardened `WithEndpoint` and environment endpoint resolution to reject explicit cleartext `http://` non-loopback collector URLs with `ErrInvalidConfig` unless `WithInsecure` (or the corresponding insecure environment variable) is explicitly enabled, while continuing to allow loopback addresses (`localhost`, `127.0.0.0/8`, `::1`).
+
+### Fixed
+- `fileguard`: Refined active-markup scanning in `Verify` so innocent math and prose expressions (such as `<a + b` or `<math` without tag structure) no longer false-positive on plain-text and CSV uploads while preserving full blocking of active HTML, SVG, XML, script, URI-scheme, and inline event-handler payloads.
+- `ratelimit`: Wired `WithMaxKeys` through `NewWithLimiterOptions` via `MaxKeysSetter` so key-cardinality caps apply to `TokenBucketLimiter` and `SlidingWindowLimiter` instances passed to middleware builders instead of silently no-oping.
+- `ginmw`: Ensured `RateLimitWithLimiterOptions` applies `ratelimit.WithMaxKeys` (via `ratelimit.MaxKeysSetter`) and supports `ratelimit.WithServerlessPlatformHeader`.
+- `impersonation`: Evaluated strictly deeper `AllowedReadOnlyPostPaths` routes in `EvaluateRequest` without being shadowed by broader `BlockedPathPrefixes` entries while keeping exact prefix matches, non-allowlisted paths, other methods, `BlockedPathSuffixes`, `BlockedPathMatcher`, and `BlockedMethodPathMatcher` blocked.
+- `httputil`: Fixed `DecodeJSON` and `DecodeOptionalJSON` invalid-payload classification when `DecodeJSONOptions` sets `RejectNull` so payloads such as `null {}` or `null garbage` return `ErrTrailingData` or `ErrInvalidJSON` instead of `ErrNullBody`.
+- `telemetry/otlp`: Updated `Provider` `ForceFlush` and `Shutdown` to execute trace and metric pipelines concurrently and join errors via `errors.Join`, preventing a stalled trace exporter from starving metric flushing or teardown.
+
 ## [0.18.0] - 2026-12-21
 
 ### Security

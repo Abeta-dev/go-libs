@@ -931,3 +931,202 @@ func TestWithEndpointWhitespaceFallsBackToEnv(t *testing.T) {
 		t.Fatal("expected trace export via env fallback when WithEndpoint is whitespace-only")
 	}
 }
+
+type blockingSpanExporter struct{}
+
+func (*blockingSpanExporter) ExportSpans(ctx context.Context, _ []sdktrace.ReadOnlySpan) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (*blockingSpanExporter) Shutdown(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+type notifyingMetricExporter struct {
+	flushed  chan struct{}
+	shutDown chan struct{}
+	onceF    sync.Once
+	onceS    sync.Once
+}
+
+func (*notifyingMetricExporter) Temporality(sdkmetric.InstrumentKind) metricdata.Temporality {
+	return metricdata.CumulativeTemporality
+}
+
+func (*notifyingMetricExporter) Aggregation(sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(sdkmetric.InstrumentKindCounter)
+}
+
+func (*notifyingMetricExporter) Export(context.Context, *metricdata.ResourceMetrics) error {
+	return nil
+}
+
+func (n *notifyingMetricExporter) ForceFlush(context.Context) error {
+	n.onceF.Do(func() { close(n.flushed) })
+	return nil
+}
+
+func (n *notifyingMetricExporter) Shutdown(context.Context) error {
+	n.onceS.Do(func() { close(n.shutDown) })
+	return nil
+}
+
+func TestForceFlushAndShutdownRunConcurrently(t *testing.T) {
+	mExp := &notifyingMetricExporter{
+		flushed:  make(chan struct{}),
+		shutDown: make(chan struct{}),
+	}
+	reader := sdkmetric.NewPeriodicReader(mExp)
+	p, err := New(context.Background(), env(nil),
+		WithSpanExporter(&blockingSpanExporter{}),
+		WithMetricReader(reader),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Emit a span so BatchSpanProcessor invokes ExportSpans during ForceFlush.
+	emit(t, p)
+
+	flushCtx, flushCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer flushCancel()
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- p.ForceFlush(flushCtx) }()
+
+	// Metrics must flush immediately in parallel without waiting for the hung trace exporter.
+	select {
+	case <-mExp.flushed:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("metric ForceFlush was starved by hung trace exporter")
+	}
+	if err := <-flushDone; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected trace DeadlineExceeded from ForceFlush, got %v", err)
+	}
+
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer shutCancel()
+	shutDone := make(chan error, 1)
+	go func() { shutDone <- p.Shutdown(shutCtx) }()
+
+	select {
+	case <-mExp.shutDown:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("metric Shutdown was starved by hung trace exporter")
+	}
+	if err := <-shutDone; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected trace DeadlineExceeded from Shutdown, got %v", err)
+	}
+}
+
+func TestCleartextHTTPGuardForNonLoopbackEndpoints(t *testing.T) {
+	// Non-loopback explicit http:// URLs MUST be rejected without WithInsecure() / OTEL_EXPORTER_OTLP_*_INSECURE=true.
+	rejectedCases := []struct {
+		name    string
+		envMap  map[string]string
+		opts    []Option
+		wantSub string
+	}{
+		{
+			name:    "with_endpoint_remote_http",
+			opts:    []Option{WithEndpoint("http://collector.example.com:4318")},
+			wantSub: "WithEndpoint",
+		},
+		{
+			name:    "env_base_remote_http",
+			envMap:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector.example.com:4318"},
+			wantSub: "OTEL_EXPORTER_OTLP_ENDPOINT",
+		},
+		{
+			name:    "env_uppercase_scheme_private_ip",
+			envMap:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "HTTP://10.0.0.5:4318"},
+			wantSub: "OTEL_EXPORTER_OTLP_ENDPOINT",
+		},
+		{
+			name:    "env_localhost_lookalike_domain",
+			envMap:  map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost.evil.example:4318"},
+			wantSub: "OTEL_EXPORTER_OTLP_ENDPOINT",
+		},
+		{
+			name: "signal_traces_http_metrics_only_insecure",
+			envMap: map[string]string{
+				"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "http://collector.example.com:4318/v1/traces",
+				"OTEL_EXPORTER_OTLP_METRICS_INSECURE": "true",
+			},
+			wantSub: "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+		},
+		{
+			name: "signal_metrics_http_without_insecure",
+			envMap: map[string]string{
+				"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://collector.example.com:4318/v1/metrics",
+			},
+			wantSub: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+		},
+	}
+	for _, tc := range rejectedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append([]Option{env(tc.envMap)}, tc.opts...)
+			_, err := New(context.Background(), opts...)
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("expected ErrInvalidConfig, got %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("expected error citing %q, got %q", tc.wantSub, err.Error())
+			}
+		})
+	}
+
+	// Non-loopback explicit http:// succeeds when opted in via WithInsecure() or OTEL_EXPORTER_OTLP[_SIGNAL]_INSECURE=true,
+	// and loopback explicit http:// (localhost, 127.0.0.1, [::1], ::ffff:127.0.0.1) + https:// succeed without WithInsecure().
+	allowedCases := []struct {
+		name   string
+		envMap map[string]string
+		opts   []Option
+	}{
+		{
+			name: "remote_http_with_insecure_option",
+			opts: []Option{WithEndpoint("http://collector.example.com:4318"), WithInsecure()},
+		},
+		{
+			name: "remote_http_with_env_insecure",
+			envMap: map[string]string{
+				"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector.example.com:4318",
+				"OTEL_EXPORTER_OTLP_INSECURE": "true",
+			},
+		},
+		{
+			name: "signal_traces_http_with_signal_insecure",
+			envMap: map[string]string{
+				"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://collector.example.com:4318/v1/traces",
+				"OTEL_EXPORTER_OTLP_TRACES_INSECURE": "true",
+			},
+		},
+		{
+			name: "loopback_localhost_http",
+			opts: []Option{WithEndpoint("http://localhost:4318")},
+		},
+		{
+			name: "loopback_ipv6_http",
+			opts: []Option{WithEndpoint("http://[::1]:4318")},
+		},
+		{
+			name: "loopback_ipv4_mapped_http",
+			opts: []Option{WithEndpoint("http://[::ffff:127.0.0.1]:4318")},
+		},
+		{
+			name: "remote_https_default",
+			opts: []Option{WithEndpoint("https://collector.example.com:4318")},
+		},
+	}
+	for _, tc := range allowedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append([]Option{env(tc.envMap)}, tc.opts...)
+			p, err := New(context.Background(), opts...)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			_ = p.Shutdown(context.Background())
+		})
+	}
+}

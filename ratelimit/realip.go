@@ -39,11 +39,14 @@ func (tp TrustedProxies) RealIP(r *http.Request) string {
 type RealIPOption = Option
 
 type realIPConfig struct {
-	trustedProxies        []*net.IPNet
-	trustedPlatformHeader string
-	ignoreXRealIP         bool
-	strictXFFSuffix       bool
-	ipv6PrefixBits        int
+	trustedProxies           []*net.IPNet
+	trustedPlatformHeader    string
+	trustedPlatformSet       bool
+	serverlessPlatformHeader string
+	serverlessPlatformSet    bool
+	ignoreXRealIP            bool
+	strictXFFSuffix          bool
+	ipv6PrefixBits           int
 }
 
 // WithTrustedPlatformHeader configures a single edge-overwritten client IP header
@@ -51,17 +54,44 @@ type realIPConfig struct {
 // The header is honoured ONLY when the direct TCP peer (r.RemoteAddr) matches an
 // explicitly configured trusted proxy range (WithTrustedProxies / WithTrustedIPNets).
 // When configured and the peer is trusted, RealIP resolves exclusively from this
-// header and fails closed to RemoteAddr if the header is missing, malformed, or
-// duplicated (never falling back to X-Forwarded-For or X-Real-IP). Blank or invalid
-// HTTP header names are ignored.
+// header and fails closed to RemoteAddr if the header name is blank/invalid or if
+// the header value is missing, malformed, or duplicated (never falling back to
+// X-Forwarded-For or X-Real-IP).
 func WithTrustedPlatformHeader(header string) Option {
 	trimmed := strings.Trim(header, " \t")
-	if !isValidHTTPHeaderName(trimmed) {
-		return func(*options) {}
+	name := ""
+	if isValidHTTPHeaderName(trimmed) {
+		name = http.CanonicalHeaderKey(trimmed)
 	}
-	name := http.CanonicalHeaderKey(trimmed)
 	return func(o *options) {
+		o.realIP.trustedPlatformSet = true
 		o.realIP.trustedPlatformHeader = name
+	}
+}
+
+// WithServerlessPlatformHeader configures an ingress-overwritten client IP header
+// for serverless platforms with no static proxy CIDR ranges (for example,
+// "X-Vercel-Forwarded-For", "CF-Connecting-IP", or "Fly-Client-IP").
+//
+// Security warning: ONLY use this option when the hosting platform unconditionally
+// strips and overwrites the named header on every external request and blocks
+// direct internet access to the origin.
+//
+// When no trusted proxies are configured, RealIP resolves exclusively from this
+// header; when trusted proxies are also configured, the direct peer must still
+// match them first. For comma-separated header values, the leftmost entry is
+// parsed strictly as an IP (or IP:port). Blank or invalid header names, missing
+// headers, duplicate header lines, or malformed leftmost values fail closed to
+// RemoteAddr (never falling back to X-Forwarded-For or X-Real-IP).
+func WithServerlessPlatformHeader(header string) Option {
+	trimmed := strings.Trim(header, " \t")
+	name := ""
+	if isValidHTTPHeaderName(trimmed) {
+		name = http.CanonicalHeaderKey(trimmed)
+	}
+	return func(o *options) {
+		o.realIP.serverlessPlatformSet = true
+		o.realIP.serverlessPlatformHeader = name
 	}
 }
 
@@ -113,8 +143,9 @@ func WithIPv6PrefixMask(bits int) Option {
 
 // RealIPWithOptions extracts the client IP address from an HTTP request using
 // functional options such as WithTrustedProxies, WithTrustedIPNets,
-// WithDefaultTrustedProxies, WithTrustedPlatformHeader, StrictRealIPOptions,
-// WithIgnoreXRealIP, WithStrictXFFSuffix, and WithIPv6PrefixMask.
+// WithDefaultTrustedProxies, WithTrustedPlatformHeader,
+// WithServerlessPlatformHeader, StrictRealIPOptions, WithIgnoreXRealIP,
+// WithStrictXFFSuffix, and WithIPv6PrefixMask.
 func RealIPWithOptions(r *http.Request, opts ...RealIPOption) string {
 	var cfg options
 	for _, opt := range opts {
@@ -185,6 +216,9 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	}
 	remoteIP := ExtractIP(r.RemoteAddr)
 	if len(cfg.trustedProxies) == 0 {
+		if cfg.serverlessPlatformSet {
+			return resolveServerlessPlatformIP(r, cfg.serverlessPlatformHeader, remoteIP)
+		}
 		return remoteIP
 	}
 
@@ -193,13 +227,14 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 		return remoteIP
 	}
 
+	if cfg.serverlessPlatformSet {
+		return resolveServerlessPlatformIP(r, cfg.serverlessPlatformHeader, remoteIP)
+	}
+
 	// Direct connection is trusted: if an edge-overwritten platform header is
 	// explicitly configured, resolve exclusively from it and fail closed to remoteIP.
-	if cfg.trustedPlatformHeader != "" {
-		if ip := parseSingleIPHeader(r.Header.Values(cfg.trustedPlatformHeader)); ip != "" {
-			return ip
-		}
-		return remoteIP
+	if cfg.trustedPlatformSet {
+		return resolveTrustedPlatformIP(r, cfg.trustedPlatformHeader, remoteIP)
 	}
 
 	// Direct connection is trusted: parse X-Forwarded-For right-to-left.
@@ -223,7 +258,27 @@ func resolveRealIP(r *http.Request, cfg realIPConfig) string {
 	return remoteIP
 }
 
-func parseSingleIPHeader(values []string) string {
+func resolveTrustedPlatformIP(r *http.Request, header, fallback string) string {
+	if header == "" {
+		return fallback
+	}
+	if ip := parseSingleIPHeader(r.Header.Values(header)); ip != "" {
+		return ip
+	}
+	return fallback
+}
+
+func resolveServerlessPlatformIP(r *http.Request, header, fallback string) string {
+	if header == "" {
+		return fallback
+	}
+	if ip := parseLeftmostIPHeader(r.Header.Values(header)); ip != "" {
+		return ip
+	}
+	return fallback
+}
+
+func extractUniqueHeaderValue(values []string) string {
 	var candidate string
 	for _, raw := range values {
 		trimmed := strings.TrimSpace(raw)
@@ -235,10 +290,24 @@ func parseSingleIPHeader(values []string) string {
 		}
 		candidate = trimmed
 	}
+	return candidate
+}
+
+func parseSingleIPHeader(values []string) string {
+	candidate := extractUniqueHeaderValue(values)
 	if candidate == "" {
 		return ""
 	}
 	return parseStrictSingleIP(candidate)
+}
+
+func parseLeftmostIPHeader(values []string) string {
+	candidate := extractUniqueHeaderValue(values)
+	if candidate == "" {
+		return ""
+	}
+	first, _, _ := strings.Cut(candidate, ",")
+	return parseStrictSingleIP(strings.TrimSpace(first))
 }
 
 func parseStrictSingleIP(raw string) string {

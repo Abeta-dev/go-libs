@@ -689,6 +689,218 @@ func TestVerify_NamespaceSmugglingSchemeWhitespacePolyglotAndArchiveHardening(t 
 	}
 }
 
+func TestVerify_ExternalOOXMLHyperlinksOLE2LegacyCSVAndTightMarkup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("external_ooxml_hyperlinks_opt_in_and_fail_closed", func(t *testing.T) {
+		t.Parallel()
+
+		buildDocxWithRel := func(relXML string) []byte {
+			return buildZip(t, map[string][]byte{
+				"[Content_Types].xml":          []byte("<Types/>"),
+				"word/document.xml":            []byte("<w:doc/>"),
+				"word/_rels/document.xml.rels": []byte(relXML),
+			})
+		}
+
+		// Valid external https/http hyperlinks (including reverse attribute order and strict OOXML PURL namespace).
+		validRels := []string{
+			`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/docs?q=1#top" TargetMode="External"/></Relationships>`,
+			`<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship TargetMode="External" Target="http://example.com/path" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink" Id="rId2"/></Relationships>`,
+		}
+		for i, rel := range validRels {
+			z := buildDocxWithRel(rel)
+			// Default remains fail-closed.
+			if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("validRel[%d] default err = %v, want ErrUnsafeContent", i, err)
+			}
+			// Opt-in permits strict http(s) hyperlink targets.
+			res, err := fileguard.Verify(z, "application/zip", fileguard.WithAllowExternalOOXMLHyperlinks(true))
+			if err != nil || res.DetectedMIME != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+				t.Fatalf("validRel[%d] opt-in = (%+v, %v)", i, res, err)
+			}
+		}
+
+		// Dangerous external relationships MUST stay rejected even when WithAllowExternalOOXMLHyperlinks(true) is set.
+		badExternalRels := []struct {
+			name        string
+			relType     string
+			target      string
+			allowMacros bool
+			wantErr     error
+		}{
+			{"file_scheme", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "file:///etc/passwd", false, fileguard.ErrUnsafeContent},
+			{"javascript_scheme", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "javascript:alert(1)", false, fileguard.ErrUnsafeContent},
+			{"unc_path", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", `\\fileserver\share\doc.docx`, false, fileguard.ErrUnsafeContent},
+			{"backslash_in_https", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", `https://example.com\evil`, false, fileguard.ErrUnsafeContent},
+			{"space_in_url", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://example.com/bad url", false, fileguard.ErrUnsafeContent},
+			{"empty_target", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "", false, fileguard.ErrUnsafeContent},
+			{"userinfo_in_url", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://user:pass@example.com/", false, fileguard.ErrUnsafeContent},
+			{"empty_host", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https:///only-path", false, fileguard.ErrUnsafeContent},
+			{"invalid_url_parse", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://%zz", false, fileguard.ErrUnsafeContent},
+			{"attached_template", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate", "https://evil.example/t.dotm", false, fileguard.ErrUnsafeContent},
+			{"frame", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/frame", "https://evil.example/f.html", false, fileguard.ErrUnsafeContent},
+			{"sub_document", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/subDocument", "https://evil.example/sub.docx", false, fileguard.ErrUnsafeContent},
+			{"external_ole_object_macros_off", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject", "https://evil.example/o.bin", false, fileguard.ErrMacroDetected},
+			{"external_ole_object_macros_on", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject", "https://evil.example/o.bin", true, fileguard.ErrUnsafeContent},
+			{"macro_sig_in_hyperlink_type", "http://schemas.microsoft.com/office/2006/relationships/vbaProject/hyperlink", "https://evil.example/x", true, fileguard.ErrUnsafeContent},
+		}
+		for _, tc := range badExternalRels {
+			rel := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="%s" Target="%s" TargetMode="External"/></Relationships>`, tc.relType, tc.target)
+			z := buildDocxWithRel(rel)
+			opts := []fileguard.Option{fileguard.WithAllowExternalOOXMLHyperlinks(true)}
+			if tc.allowMacros {
+				opts = append(opts, fileguard.WithAllowMacros(true))
+			}
+			if _, err := fileguard.Verify(z, "application/zip", opts...); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("badExternalRel %s err = %v, want %v", tc.name, err, tc.wantErr)
+			}
+		}
+	})
+
+	t.Run("ole2_magic_detection_and_opt_in_legacy_office_mapping", func(t *testing.T) {
+		t.Parallel()
+
+		ole2Bytes := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte{0x00, 0x01}, 32)...)
+
+		// Default detects application/x-ole-storage and rejects un-opted-in legacy Office or octet-stream claims.
+		if res, err := fileguard.Verify(ole2Bytes, "application/x-ole-storage"); err != nil || res.DetectedMIME != "application/x-ole-storage" {
+			t.Fatalf("ole2 declared x-ole-storage = (%+v, %v)", res, err)
+		}
+		if _, err := fileguard.Verify(ole2Bytes, "application/msword"); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("ole2 default msword err = %v, want ErrMIMEMismatch", err)
+		}
+		if _, err := fileguard.Verify(ole2Bytes, "application/octet-stream"); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("ole2 default octet-stream err = %v, want ErrMIMEMismatch", err)
+		}
+
+		// Explicit WithAllowedMIMEs maps legacy Office MIMEs cleanly.
+		legacyMIMEs := []string{
+			"application/msword",
+			"application/vnd.ms-excel",
+			"application/vnd.ms-powerpoint",
+		}
+		for _, m := range legacyMIMEs {
+			res, err := fileguard.Verify(ole2Bytes, m, fileguard.WithAllowedMIMEs(m))
+			if err != nil || res.DetectedMIME != m {
+				t.Fatalf("ole2 WithAllowedMIMEs(%s) = (%+v, %v)", m, res, err)
+			}
+		}
+		// Disallowed legacy sibling or non-OLE2 declared type fails closed.
+		if _, err := fileguard.Verify(ole2Bytes, "application/vnd.ms-excel", fileguard.WithAllowedMIMEs("application/msword")); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("ole2 wrong allowlist sibling err = %v, want ErrUnsupportedType", err)
+		}
+		if _, err := fileguard.Verify(ole2Bytes, "application/pdf", fileguard.WithAllowedMIMEs("application/msword", "application/pdf")); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("ole2 declaring pdf err = %v, want ErrUnsupportedType", err)
+		}
+
+		// Explicit WithAllowLegacyOLE2(true) works without an allowlist too.
+		res, err := fileguard.Verify(ole2Bytes, "application/msword", fileguard.WithAllowLegacyOLE2(true))
+		if err != nil || res.DetectedMIME != "application/msword" {
+			t.Fatalf("ole2 WithAllowLegacyOLE2(true) = (%+v, %v)", res, err)
+		}
+
+		// Polyglot script embedded inside OLE2 still fails closed with ErrUnsafeContent.
+		polyglotOLE2 := append(bytes.Clone(ole2Bytes), []byte("<script>alert(1)</script>")...)
+		if _, err := fileguard.Verify(polyglotOLE2, "application/msword", fileguard.WithAllowedMIMEs("application/msword")); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("ole2 polyglot err = %v, want ErrUnsafeContent", err)
+		}
+	})
+
+	t.Run("csv_compatibility_and_legacy_single_byte_csv_opt_in", func(t *testing.T) {
+		t.Parallel()
+
+		utf8CSV := []byte("id,name,score\n1,Alice,95\n2,Bob,88\n")
+		if res, err := fileguard.Verify(utf8CSV, "text/csv"); err != nil || res.DetectedMIME != "text/plain" {
+			t.Fatalf("utf8 csv default = (%+v, %v)", res, err)
+		}
+		if res, err := fileguard.Verify(utf8CSV, "text/csv", fileguard.WithAllowedMIMEs("text/csv")); err != nil || res.DetectedMIME != "text/plain" {
+			t.Fatalf("utf8 csv allowlist text/csv = (%+v, %v)", res, err)
+		}
+		if _, err := fileguard.Verify(utf8CSV, "text/plain", fileguard.WithAllowedMIMEs("text/csv")); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("text/plain under text/csv allowlist err = %v, want ErrUnsupportedType", err)
+		}
+
+		// Latin-1 / Windows-1252 CSV (é=0xE9, ü=0xFC, €=0x80, smart quotes=0x93/0x94).
+		cp1252CSV := []byte("name,city,note\r\nJos\xe9,M\xfcnchen,\x93\x8050\x94\tclean\n")
+		// Default fails closed (non-UTF-8 -> application/octet-stream -> ErrMIMEMismatch).
+		if _, err := fileguard.Verify(cp1252CSV, "text/csv"); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("cp1252 csv default err = %v, want ErrMIMEMismatch", err)
+		}
+		// Opt-in accepts clean printable single-byte CSV.
+		res, err := fileguard.Verify(cp1252CSV, "text/csv", fileguard.WithAllowLegacySingleByteCSV(true), fileguard.WithAllowedMIMEs("text/csv"))
+		if err != nil || res.DetectedMIME != "text/plain" {
+			t.Fatalf("cp1252 csv opt-in = (%+v, %v)", res, err)
+		}
+		// Opt-in does NOT apply to text/plain declarations.
+		if _, err := fileguard.Verify(cp1252CSV, "text/plain", fileguard.WithAllowLegacySingleByteCSV(true)); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("cp1252 declared text/plain err = %v, want ErrMIMEMismatch", err)
+		}
+		// Rejects NUL bytes, C0/DEL control bytes, and undefined CP1252 control bytes even with opt-in.
+		for _, badByte := range []byte{0x00, 0x07, 0x7F, 0x81, 0x8D, 0x8F, 0x90, 0x9D} {
+			badCSV := append(bytes.Clone(cp1252CSV), badByte)
+			if _, err := fileguard.Verify(badCSV, "text/csv", fileguard.WithAllowLegacySingleByteCSV(true)); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+				t.Fatalf("cp1252 csv with 0x%02X err = %v, want ErrMIMEMismatch", badByte, err)
+			}
+		}
+		// Active markup inside CP1252 CSV still fails closed with ErrUnsafeContent.
+		xssCP1252 := []byte("name,note\nJos\xe9,<script>alert(1)</script>\n")
+		if _, err := fileguard.Verify(xssCP1252, "text/csv", fileguard.WithAllowLegacySingleByteCSV(true)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("cp1252 csv with xss err = %v, want ErrUnsafeContent", err)
+		}
+	})
+
+	t.Run("tightened_markup_avoids_math_and_prose_false_positives", func(t *testing.T) {
+		t.Parallel()
+
+		benignSamples := [][]byte{
+			[]byte("formula: x <a + b"),
+			[]byte("if x <a and y > b then pass"),
+			[]byte("score <math average"),
+			[]byte("if n <math limit and k > 0"),
+			[]byte("id,expr\n1,x <a\n2,val <set of items\n3,x <math_score and id <input_1\n"),
+			[]byte("check <a = 5 > 0"),
+			[]byte("check <a foo"),
+			[]byte("check <a href=1"),
+			[]byte("check <a and <b > 0"),
+			[]byte("report <html_summary"),
+			[]byte("x <a 123 > 0"),
+			[]byte("x <a + b, online=true"),
+		}
+		for i, sample := range benignSamples {
+			if res, err := fileguard.Verify(sample, "text/csv"); err != nil || res.DetectedMIME != "text/plain" {
+				t.Fatalf("benignSamples[%d] (%q) = (%+v, %v), want text/plain", i, string(sample), res, err)
+			}
+		}
+
+		// Real HTML/SVG/MathML tags and active payloads MUST remain blocked.
+		activeSamples := [][]byte{
+			[]byte("<script>alert(1)</script>"),
+			[]byte("<script"),
+			[]byte("<svg onload=alert(1)>"),
+			[]byte("<iframe src=x>"),
+			[]byte("<object data=x>"),
+			[]byte("<embed src=x>"),
+			[]byte("<!doctype html>"),
+			[]byte("<html>"),
+			[]byte(`<a href="https://evil.example">go</a>`),
+			[]byte("<a/href=https://evil.example>"),
+			[]byte("<a >x</a>"),
+			[]byte("<a/>"),
+			[]byte("<math><mi>x</mi></math>"),
+			[]byte(`<math xmlns="http://www.w3.org/1998/Math/MathML">`),
+			[]byte("<img/src=x onerror=alert(1)>"),
+			[]byte("javascript:alert(1)"),
+			[]byte("<div onclick=alert(1)>x</div>"),
+		}
+		for i, sample := range activeSamples {
+			if _, err := fileguard.Verify(sample, "text/csv"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("activeSamples[%d] (%q) err = %v, want ErrUnsafeContent", i, string(sample), err)
+			}
+		}
+	})
+}
+
 func ExampleVerify() {
 	pdf := []byte("%PDF-1.7\n%sample")
 	res, err := fileguard.Verify(pdf, "application/pdf", fileguard.WithAllowedMIMEs("application/pdf"))

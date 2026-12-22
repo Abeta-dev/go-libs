@@ -551,3 +551,84 @@ func TestGuard_IPv6BracketedHostAndMultiValueOriginReferer(t *testing.T) {
 		}
 	}
 }
+
+func TestGuard_ExemptPathsNormalizationAndSegmentBoundary(t *testing.T) {
+	g, err := New(
+		WithCSRFToken("secret-tok"),
+		WithExemptPaths("/health", "health-alt/", "  "),
+	)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	h := g.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	newPost := func(rawTarget string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, rawTarget, nil)
+		r.Host = "127.0.0.1:8080"
+		r.RemoteAddr = "127.0.0.1:54321"
+		return r
+	}
+
+	// Exact segment and child segment paths (including dot/double-slash cleanable forms) are exempt.
+	for _, exemptTarget := range []string{
+		"/health",
+		"/health/",
+		"/health/live",
+		"/health/./live",
+		"//health/live",
+		"/health-alt",
+		"/health-alt/ready",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newPost(exemptTarget))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("exempt target %q expected 200, got %d %s", exemptTarget, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Sibling prefixes, path traversal (raw and percent-encoded), backslashes, and nil/empty URLs MUST enforce CSRF.
+	for _, blockedTarget := range []string{
+		"/health-admin",
+		"/healthz",
+		"/health/../admin",
+		"/health/%2e%2e/admin",
+		"/health/a/../../admin",
+		"/health-alt-evil",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newPost(blockedTarget))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CSRF_INVALID") {
+			t.Fatalf("non-exempt target %q expected CSRF_INVALID 403, got %d %s", blockedTarget, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Backslash path and empty/nil URL paths fail closed to CSRF enforcement.
+	for _, mutate := range []func(*http.Request){
+		func(r *http.Request) { r.URL.Path = `/health\..\admin` },
+		func(r *http.Request) { r.URL.Path = "" },
+		func(r *http.Request) { r.URL = nil },
+	} {
+		req := newPost("/health")
+		mutate(req)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CSRF_INVALID") {
+			t.Fatalf("mutated request expected CSRF_INVALID 403, got %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Explicit root exemption ("/") exempts all normalized paths.
+	gRoot, err := New(WithCSRFToken("secret-tok"), WithExemptPaths("/"))
+	if err != nil {
+		t.Fatalf("New(root exempt) failed: %v", err)
+	}
+	recRoot := httptest.NewRecorder()
+	gRoot.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(recRoot, newPost("/any/path"))
+	if recRoot.Code != http.StatusOK {
+		t.Fatalf("root exempt expected 200, got %d", recRoot.Code)
+	}
+}

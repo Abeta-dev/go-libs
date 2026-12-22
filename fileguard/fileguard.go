@@ -27,17 +27,22 @@ const (
 	// DefaultMaxCompressionRatio is the default maximum uncompressed-to-compressed ratio for archives.
 	DefaultMaxCompressionRatio = 100.0
 
-	mimePNG   = "image/png"
-	mimeJPEG  = "image/jpeg"
-	mimeGIF   = "image/gif"
-	mimeWebP  = "image/webp"
-	mimePDF   = "application/pdf"
-	mimeZIP   = "application/zip"
-	mimeDOCX  = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	mimeXLSX  = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-	mimePPTX  = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-	mimeText  = "text/plain"
-	mimeOctet = "application/octet-stream"
+	mimePNG       = "image/png"
+	mimeJPEG      = "image/jpeg"
+	mimeGIF       = "image/gif"
+	mimeWebP      = "image/webp"
+	mimePDF       = "application/pdf"
+	mimeZIP       = "application/zip"
+	mimeDOCX      = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	mimeXLSX      = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	mimePPTX      = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	mimeOLE2      = "application/x-ole-storage"
+	mimeLegacyDOC = "application/msword"
+	mimeLegacyXLS = "application/vnd.ms-excel"
+	mimeLegacyPPT = "application/vnd.ms-powerpoint"
+	mimeText      = "text/plain"
+	mimeCSV       = "text/csv"
+	mimeOctet     = "application/octet-stream"
 )
 
 var (
@@ -70,6 +75,7 @@ var (
 	zipLocal  = []byte{'P', 'K', 0x03, 0x04}
 	zipEmpty  = []byte{'P', 'K', 0x05, 0x06}
 	zipSpan   = []byte{'P', 'K', 0x07, 0x08}
+	ole2Magic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 	utf8BOM   = []byte{0xEF, 0xBB, 0xBF}
 )
 
@@ -99,14 +105,17 @@ type Result struct {
 }
 
 type config struct {
-	maxPayloadBytes      int64
-	maxZipEntries        int
-	maxUncompressedBytes int64
-	maxCompressionRatio  float64
-	allowedMIMEs         map[string]struct{}
-	allowlistConfigured  bool
-	requireDeclaredMatch bool
-	allowMacros          bool
+	maxPayloadBytes              int64
+	maxZipEntries                int
+	maxUncompressedBytes         int64
+	maxCompressionRatio          float64
+	allowedMIMEs                 map[string]struct{}
+	allowlistConfigured          bool
+	requireDeclaredMatch         bool
+	allowMacros                  bool
+	allowExternalOOXMLHyperlinks bool
+	allowLegacySingleByteCSV     bool
+	allowLegacyOLE2              bool
 }
 
 func defaultConfig() config {
@@ -194,6 +203,41 @@ func WithAllowMacros(allow bool) Option {
 	}
 }
 
+// WithAllowExternalOOXMLHyperlinks controls whether OOXML .rels entries with
+// TargetMode="External" are permitted when their Type ends with "/hyperlink"
+// and their Target parses as a strict http:// or https:// URL without userinfo,
+// backslashes, or control characters. External relationships of any other type
+// (such as attachedTemplate, oleObject, frame, or subDocument) and non-HTTP(S)
+// targets (such as file://, javascript:, or UNC paths) remain rejected.
+// Defaults to false (fail-closed).
+func WithAllowExternalOOXMLHyperlinks(allow bool) Option {
+	return func(c *config) {
+		c.allowExternalOOXMLHyperlinks = allow
+	}
+}
+
+// WithAllowLegacySingleByteCSV controls whether non-UTF-8 single-byte printable
+// text (Latin-1 / Windows-1252 without NUL or binary control bytes) is accepted
+// as text/plain when the declared MIME type is text/csv. Active markup scanning
+// still runs unconditionally. Defaults to false (fail-closed).
+func WithAllowLegacySingleByteCSV(allow bool) Option {
+	return func(c *config) {
+		c.allowLegacySingleByteCSV = allow
+	}
+}
+
+// WithAllowLegacyOLE2 controls whether OLE2 Compound File Binary Format uploads
+// (magic bytes D0 CF 11 E0 A1 B1 1A E1) map cleanly to declared legacy Office
+// MIME types (application/msword, application/vnd.ms-excel,
+// application/vnd.ms-powerpoint) when no MIME allowlist is configured. When
+// WithAllowedMIMEs explicitly includes a legacy Office MIME type, matching OLE2
+// uploads map to that declared type automatically. Defaults to false (fail-closed).
+func WithAllowLegacyOLE2(allow bool) Option {
+	return func(c *config) {
+		c.allowLegacyOLE2 = allow
+	}
+}
+
 // Verifier performs deep content verification on untrusted upload payloads.
 type Verifier struct {
 	cfg config
@@ -236,7 +280,7 @@ func (v *Verifier) Verify(data []byte, declaredMIME string) (Result, error) {
 		return Result{}, fmt.Errorf("%w: declared MIME %q is forbidden", ErrUnsafeContent, declared)
 	}
 
-	detected, err := sniffMIME(data)
+	detected, err := sniffMIME(data, declared, cfg)
 	if err != nil {
 		return Result{}, err
 	}
@@ -259,17 +303,29 @@ func (v *Verifier) Verify(data []byte, declaredMIME string) (Result, error) {
 		}
 	}
 
-	if cfg.allowlistConfigured {
-		if _, ok := cfg.allowedMIMEs[res.DetectedMIME]; !ok {
-			return Result{}, fmt.Errorf("%w: %s", ErrUnsupportedType, res.DetectedMIME)
-		}
-	}
-
-	if cfg.requireDeclaredMatch && declared != "" && !mimeCompatible(declared, res.DetectedMIME) {
-		return Result{}, fmt.Errorf("%w: declared %q, detected %q", ErrMIMEMismatch, declared, res.DetectedMIME)
+	res.DetectedMIME = resolveOLE2MIME(res.DetectedMIME, declared, cfg)
+	if err := checkMIMEPolicy(res.DetectedMIME, declared, cfg); err != nil {
+		return Result{}, err
 	}
 
 	return res, nil
+}
+
+func resolveOLE2MIME(detected, declared string, cfg config) string {
+	if detected == mimeOLE2 && isLegacyOLE2OfficeMIME(declared) && allowsLegacyOLE2(cfg, declared) {
+		return declared
+	}
+	return detected
+}
+
+func checkMIMEPolicy(detected, declared string, cfg config) error {
+	if cfg.allowlistConfigured && !isAllowedMIME(detected, declared, cfg.allowedMIMEs) {
+		return fmt.Errorf("%w: %s", ErrUnsupportedType, detected)
+	}
+	if cfg.requireDeclaredMatch && declared != "" && !mimeCompatible(declared, detected) {
+		return fmt.Errorf("%w: declared %q, detected %q", ErrMIMEMismatch, declared, detected)
+	}
+	return nil
 }
 
 func normalizeMIME(raw string) string {
@@ -277,7 +333,7 @@ func normalizeMIME(raw string) string {
 	return strings.ToLower(strings.TrimSpace(mime))
 }
 
-func sniffMIME(data []byte) (string, error) {
+func sniffMIME(data []byte, declared string, cfg config) (string, error) {
 	if m := matchBinaryMagic(data); m != "" {
 		if m != mimeZIP && hasPolyglotActiveMarkup(data) {
 			return "", fmt.Errorf("%w: active markup or script polyglot found in %s", ErrUnsafeContent, m)
@@ -292,12 +348,69 @@ func sniffMIME(data []byte) (string, error) {
 		return "", fmt.Errorf("%w: detected %q", ErrUnsafeContent, detected)
 	}
 	if detected == mimeText {
-		if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-			return mimeOctet, nil
-		}
-		return mimeText, nil
+		return classifyPlainText(data, declared, cfg), nil
 	}
 	return detected, nil
+}
+
+func classifyPlainText(data []byte, declared string, cfg config) string {
+	if bytes.IndexByte(data, 0) >= 0 {
+		return mimeOctet
+	}
+	if utf8.Valid(data) {
+		return mimeText
+	}
+	if cfg.allowLegacySingleByteCSV && declared == mimeCSV && isLegacySingleByteText(data) {
+		return mimeText
+	}
+	return mimeOctet
+}
+
+func isLegacySingleByteText(data []byte) bool {
+	for _, b := range data {
+		if isPrintableASCIIOrLineSpace(b) || isPrintableCP1252Byte(b) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isPrintableASCIIOrLineSpace(b byte) bool {
+	return b == '\t' || b == '\n' || b == '\r' || (b >= 0x20 && b <= 0x7E)
+}
+
+func isPrintableCP1252Byte(b byte) bool {
+	if b >= 0xA0 {
+		return true
+	}
+	if b < 0x80 {
+		return false
+	}
+	return b != 0x81 && b != 0x8D && b != 0x8F && b != 0x90 && b != 0x9D
+}
+
+func isLegacyOLE2OfficeMIME(mime string) bool {
+	return mime == mimeLegacyDOC || mime == mimeLegacyXLS || mime == mimeLegacyPPT
+}
+
+func allowsLegacyOLE2(cfg config, declared string) bool {
+	if cfg.allowlistConfigured {
+		_, ok := cfg.allowedMIMEs[declared]
+		return ok
+	}
+	return cfg.allowLegacyOLE2
+}
+
+func isAllowedMIME(detected, declared string, allowed map[string]struct{}) bool {
+	if _, ok := allowed[detected]; ok {
+		return true
+	}
+	if detected == mimeText && declared == mimeCSV {
+		_, ok := allowed[mimeCSV]
+		return ok
+	}
+	return false
 }
 
 func matchBinaryMagic(data []byte) string {
@@ -314,6 +427,8 @@ func matchBinaryMagic(data []byte) string {
 		return mimePDF
 	case bytes.HasPrefix(data, zipLocal), bytes.HasPrefix(data, zipEmpty), bytes.HasPrefix(data, zipSpan):
 		return mimeZIP
+	case bytes.HasPrefix(data, ole2Magic):
+		return mimeOLE2
 	default:
 		return ""
 	}
@@ -321,6 +436,9 @@ func matchBinaryMagic(data []byte) string {
 
 func mimeCompatible(declared, detected string) bool {
 	if declared == detected {
+		return true
+	}
+	if declared == mimeCSV && detected == mimeText {
 		return true
 	}
 	if detected == mimeZIP && declared == "application/x-zip-compressed" {

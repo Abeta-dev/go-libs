@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"net/url"
 	"path"
 	"strings"
 	"unicode/utf16"
@@ -146,25 +147,64 @@ func inspectContentTypesXML(raw []byte, entryName string, allowMacros bool) erro
 	})
 }
 
-func inspectRelsXML(raw []byte, entryName string, allowMacros bool) error {
+func inspectRelsXML(raw []byte, entryName string, cfg config) error {
 	return walkOOXML(raw, entryName, func(t xml.StartElement) error {
 		if !strings.EqualFold(t.Name.Local, "Relationship") {
 			return nil
 		}
-		return checkRelationshipAttrs(t.Attr, entryName, allowMacros)
+		return checkRelationshipAttrs(t.Attr, entryName, cfg)
 	})
 }
 
-func checkRelationshipAttrs(attrs []xml.Attr, entryName string, allowMacros bool) error {
+func checkRelationshipAttrs(attrs []xml.Attr, entryName string, cfg config) error {
+	var targetMode, relType, target string
 	for _, attr := range attrs {
-		if strings.EqualFold(attr.Name.Local, "TargetMode") && strings.EqualFold(strings.TrimSpace(attr.Value), "External") {
-			return fmt.Errorf("%w: external relationship forbidden in %q", ErrUnsafeContent, entryName)
+		switch {
+		case strings.EqualFold(attr.Name.Local, "TargetMode"):
+			targetMode = attr.Value
+		case strings.EqualFold(attr.Name.Local, "Type"):
+			relType = attr.Value
+		case strings.EqualFold(attr.Name.Local, "Target"):
+			target = attr.Value
 		}
-		if !allowMacros && strings.EqualFold(attr.Name.Local, "Type") && containsAnySubstring(strings.ToLower(attr.Value), dangerousRelTypeSignatures) {
-			return fmt.Errorf("%w: macro relationship declared in %q", ErrMacroDetected, entryName)
+	}
+	if !cfg.allowMacros && relType != "" && containsAnySubstring(strings.ToLower(relType), dangerousRelTypeSignatures) {
+		return fmt.Errorf("%w: macro relationship declared in %q", ErrMacroDetected, entryName)
+	}
+	if strings.EqualFold(strings.TrimSpace(targetMode), "External") {
+		if !cfg.allowExternalOOXMLHyperlinks || !isSafeExternalHyperlinkRel(relType, target) {
+			return fmt.Errorf("%w: external relationship forbidden in %q", ErrUnsafeContent, entryName)
 		}
 	}
 	return nil
+}
+
+func isSafeExternalHyperlinkRel(relType, target string) bool {
+	lowerType := strings.ToLower(strings.TrimSpace(relType))
+	if !strings.HasSuffix(lowerType, "/hyperlink") || containsAnySubstring(lowerType, dangerousRelTypeSignatures) {
+		return false
+	}
+	return isStrictHTTPURL(target)
+}
+
+func isStrictHTTPURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] <= 0x20 || raw[i] == 0x7f || raw[i] == '\\' {
+			return false
+		}
+	}
+	lower := strings.ToLower(raw)
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "https" || u.Scheme == "http") && u.Opaque == "" && u.User == nil && u.Hostname() != ""
 }
 
 func containsAnySubstring(lower string, sigs []string) bool {
@@ -259,7 +299,7 @@ func inspectArchiveEntry(f *zip.File, cfg config, remaining int64) (inflated int
 		}
 	}
 	if inspectRels {
-		if relErr := inspectRelsXML(xmlBuf.Bytes(), f.Name, cfg.allowMacros); relErr != nil {
+		if relErr := inspectRelsXML(xmlBuf.Bytes(), f.Name, cfg); relErr != nil {
 			return 0, "", relErr
 		}
 	}

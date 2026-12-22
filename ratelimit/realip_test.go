@@ -995,16 +995,101 @@ func TestRealIPWithOptions_TrustedPlatformHeader(t *testing.T) {
 		}
 	})
 
-	t.Run("blank_or_invalid_header_names_ignored", func(t *testing.T) {
+	t.Run("blank_or_invalid_header_names_fail_closed_to_remote_addr", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.RemoteAddr = "10.0.0.5:443"
 		req.Header.Set("X-Forwarded-For", "198.51.100.42")
+		req.Header.Set("X-Real-IP", "198.51.100.43")
 
 		for _, bad := range []string{"", "   ", "Bad Header", "X-Bad\r\n"} {
 			got := RealIPWithOptions(req, WithTrustedProxies("10.0.0.0/8"), WithTrustedPlatformHeader(bad))
-			if got != "198.51.100.42" {
-				t.Fatalf("invalid platform header %q should be ignored; got %q, want 198.51.100.42", bad, got)
+			if got != "10.0.0.5" {
+				t.Fatalf("invalid platform header %q must fail closed to RemoteAddr; got %q, want 10.0.0.5", bad, got)
 			}
+		}
+	})
+}
+
+func TestRealIPWithOptions_ServerlessPlatformHeader(t *testing.T) {
+	t.Run("resolves_without_trusted_proxies_and_extracts_leftmost_ip", func(t *testing.T) {
+		opts := []RealIPOption{
+			WithServerlessPlatformHeader("x-vercel-forwarded-for"),
+			WithIPv6PrefixMask(64),
+		}
+
+		// Single IPv4 and IPv6 + comma-separated list (leftmost wins).
+		for _, tc := range []struct {
+			name   string
+			values []string
+			want   string
+		}{
+			{"single_ipv4", []string{"203.0.113.5"}, "203.0.113.5"},
+			{"comma_separated_leftmost", []string{"203.0.113.5, 198.51.100.2, 10.0.0.1"}, "203.0.113.5"},
+			{"comma_separated_ipv6_masked", []string{"2001:0DB8:abcd:0012::99, 10.0.0.1"}, "2001:db8:abcd:12::/64"},
+			{"ipv4_mapped_ipv6", []string{"::ffff:203.0.113.7, 10.0.0.1"}, "203.0.113.7"},
+			{"ipv4_with_port", []string{"203.0.113.8:54321, 10.0.0.1"}, "203.0.113.8"},
+			{"blank_then_valid_header", []string{"   ", "203.0.113.9, 10.0.0.1"}, "203.0.113.9"},
+			{"missing_header_fails_closed", nil, "198.51.100.99"},
+			{"empty_header_fails_closed", []string{"   "}, "198.51.100.99"},
+			{"malformed_leftmost_fails_closed", []string{"garbage, 203.0.113.5"}, "198.51.100.99"},
+			{"leading_comma_fails_closed", []string{", 203.0.113.5"}, "198.51.100.99"},
+			{"duplicate_header_lines_fail_closed", []string{"203.0.113.5", "203.0.113.6"}, "198.51.100.99"},
+			{"zoned_ipv6_fails_closed", []string{"fe80::1%eth0, 10.0.0.1"}, "198.51.100.99"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api", nil)
+				req.RemoteAddr = "198.51.100.99:443"
+				req.Header.Set("X-Forwarded-For", "1.1.1.1")
+				req.Header.Set("X-Real-IP", "2.2.2.2")
+				for _, v := range tc.values {
+					req.Header.Add("X-Vercel-Forwarded-For", v)
+				}
+				if got := RealIPWithOptions(req, opts...); got != tc.want {
+					t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("blank_or_invalid_header_name_fails_closed_to_remote_addr", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api", nil)
+		req.RemoteAddr = "198.51.100.99:443"
+		req.Header.Set("X-Forwarded-For", "203.0.113.5")
+		req.Header.Set("X-Real-IP", "203.0.113.6")
+
+		for _, bad := range []string{"", "   ", "Bad Header", "X-Bad\r\n"} {
+			if got := RealIPWithOptions(req, WithServerlessPlatformHeader(bad)); got != "198.51.100.99" {
+				t.Fatalf("bad serverless header %q = %q, want 198.51.100.99", bad, got)
+			}
+			// Even when trusted proxies are configured, blank/invalid serverless header fails closed (never falls back to XFF).
+			reqTrusted := httptest.NewRequest(http.MethodGet, "/api", nil)
+			reqTrusted.RemoteAddr = "10.0.0.5:443"
+			reqTrusted.Header.Set("X-Forwarded-For", "203.0.113.5")
+			if got := RealIPWithOptions(reqTrusted, WithTrustedProxies("10.0.0.0/8"), WithServerlessPlatformHeader(bad)); got != "10.0.0.5" {
+				t.Fatalf("bad serverless header %q with trusted proxy = %q, want 10.0.0.5", bad, got)
+			}
+		}
+	})
+
+	t.Run("honours_trusted_proxies_when_also_configured", func(t *testing.T) {
+		opts := []RealIPOption{
+			WithTrustedProxies("10.0.0.0/8"),
+			WithServerlessPlatformHeader("X-Vercel-Forwarded-For"),
+		}
+		// Untrusted peer cannot spoof when trusted proxies are configured.
+		reqUntrusted := httptest.NewRequest(http.MethodGet, "/api", nil)
+		reqUntrusted.RemoteAddr = "198.51.100.50:443"
+		reqUntrusted.Header.Set("X-Vercel-Forwarded-For", "203.0.113.10, 10.0.0.1")
+		if got := RealIPWithOptions(reqUntrusted, opts...); got != "198.51.100.50" {
+			t.Fatalf("untrusted peer = %q, want 198.51.100.50", got)
+		}
+
+		// Trusted peer resolves leftmost IP from serverless header.
+		reqTrusted := httptest.NewRequest(http.MethodGet, "/api", nil)
+		reqTrusted.RemoteAddr = "10.0.0.2:443"
+		reqTrusted.Header.Set("X-Vercel-Forwarded-For", "203.0.113.10, 10.0.0.1")
+		if got := RealIPWithOptions(reqTrusted, opts...); got != "203.0.113.10" {
+			t.Fatalf("trusted peer = %q, want 203.0.113.10", got)
 		}
 	})
 }
@@ -1070,21 +1155,21 @@ func TestRealIPWithOptions_StrictAndTrustedPlatformHeaderCombined(t *testing.T) 
 		}
 	})
 
-	t.Run("invalid_platform_header_name_preserves_strict_xff_and_ignore_x_real_ip", func(t *testing.T) {
-		fallbackOpts := append(StrictRealIPOptions(trusted...), WithTrustedPlatformHeader("Bad Header"))
+	t.Run("invalid_platform_header_name_fails_closed_without_xff_fallback", func(t *testing.T) {
+		failClosedOpts := append(StrictRealIPOptions(trusted...), WithTrustedPlatformHeader("Bad Header"))
 
 		reqXRIOnly := httptest.NewRequest(http.MethodGet, "/edge", nil)
 		reqXRIOnly.RemoteAddr = "10.0.0.7:443"
 		reqXRIOnly.Header.Set("X-Real-IP", "198.51.100.77")
-		if got := RealIPWithOptions(reqXRIOnly, fallbackOpts...); got != "10.0.0.7" {
+		if got := RealIPWithOptions(reqXRIOnly, failClosedOpts...); got != "10.0.0.7" {
 			t.Fatalf("X-Real-IP must remain ignored: got %q, want 10.0.0.7", got)
 		}
 
-		reqBadHop := httptest.NewRequest(http.MethodGet, "/edge", nil)
-		reqBadHop.RemoteAddr = "10.0.0.7:443"
-		reqBadHop.Header.Set("X-Forwarded-For", "203.0.113.10, garbage, 172.16.10.5")
-		if got := RealIPWithOptions(reqBadHop, fallbackOpts...); got != "172.16.10.5" {
-			t.Fatalf("strict XFF must stop fail-closed at malformed hop: got %q, want 172.16.10.5", got)
+		reqWithXFF := httptest.NewRequest(http.MethodGet, "/edge", nil)
+		reqWithXFF.RemoteAddr = "10.0.0.7:443"
+		reqWithXFF.Header.Set("X-Forwarded-For", "203.0.113.10, 172.16.10.5")
+		if got := RealIPWithOptions(reqWithXFF, failClosedOpts...); got != "10.0.0.7" {
+			t.Fatalf("invalid platform header must fail closed to RemoteAddr instead of XFF: got %q, want 10.0.0.7", got)
 		}
 	})
 
