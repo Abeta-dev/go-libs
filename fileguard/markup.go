@@ -480,22 +480,17 @@ func hasStructuralTagClose(tail []byte, hasClosingGT bool) bool {
 }
 
 func matchActiveAttrOrScheme(data []byte, i int, inTagAttr bool) bool {
+	if matchPolyglotSchemeOrEvent(data, i, inTagAttr) {
+		return true
+	}
 	tail := data[i:]
 	switch asciiLower(data[i]) {
-	case 'j':
-		_, ok := matchSchemeFoldASCII(tail, "javascript")
-		return ok
-	case 'v':
-		_, ok := matchSchemeFoldASCII(tail, "vbscript")
-		return ok
-	case 'd':
-		return matchDangerousDataURI(tail)
 	case 'x':
 		return hasPrefixFoldASCII(tail, "xlink:href")
 	case 'f':
 		return isAttrBoundaryBefore(data, i) && matchAttrAssign(tail, "formaction")
 	default:
-		return inTagAttr && isAttrBoundaryBefore(data, i) && matchInlineEventHandler(tail)
+		return false
 	}
 }
 
