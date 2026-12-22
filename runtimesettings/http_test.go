@@ -78,6 +78,7 @@ func TestHTTPHandler_LifecycleAndSecurity(t *testing.T) {
 	// 3. PUT /{key} updates setting, passes actor, refreshes store, returns Entry.
 	recPut := httptest.NewRecorder()
 	reqPut := httptest.NewRequest(http.MethodPut, "/worker.concurrency", strings.NewReader(`{"value":"128"}`))
+	reqPut.Header.Set("Content-Type", "application/json; charset=utf-8")
 	reqPut.Header.Set("X-Admin-ID", "adm_99")
 	handler.ServeHTTP(recPut, reqPut)
 	if recPut.Code != http.StatusOK {
@@ -151,12 +152,14 @@ func TestHTTPHandler_LifecycleAndSecurity(t *testing.T) {
 func TestHTTPHandler_ErrorsAndEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	// Nil registry fails closed with 503.
-	nilHandler := runtimesettings.NewHTTPHandler(nil)
-	recNil := httptest.NewRecorder()
-	nilHandler.ServeHTTP(recNil, httptest.NewRequest(http.MethodGet, "/", nil))
-	if recNil.Code != http.StatusServiceUnavailable {
-		t.Fatalf("nil registry status = %d, want 503", recNil.Code)
+	// Nil and zero-value registries fail closed with 503.
+	for _, uninit := range []*runtimesettings.Registry{nil, {}} {
+		nilHandler := runtimesettings.NewHTTPHandler(uninit)
+		recNil := httptest.NewRecorder()
+		nilHandler.ServeHTTP(recNil, httptest.NewRequest(http.MethodGet, "/", nil))
+		if recNil.Code != http.StatusServiceUnavailable {
+			t.Fatalf("uninitialized registry status = %d, want 503", recNil.Code)
+		}
 	}
 
 	src := runtimesettings.NewWritableMapSource(nil)
@@ -171,33 +174,44 @@ func TestHTTPHandler_ErrorsAndEdgeCases(t *testing.T) {
 	handler := runtimesettings.NewHTTPHandler(reg, runtimesettings.WithMaxBodyBytes(64))
 
 	cases := []struct {
-		name       string
-		method     string
-		target     string
-		body       string
-		nilBody    bool
-		wantStatus int
+		name        string
+		method      string
+		target      string
+		rawPath     string
+		contentType string
+		body        string
+		nilBody     bool
+		wantStatus  int
 	}{
-		{"POST root disallowed", http.MethodPost, "/", "", false, http.StatusMethodNotAllowed},
-		{"POST key disallowed", http.MethodPost, "/worker.concurrency", `{"value":"10"}`, false, http.StatusMethodNotAllowed},
-		{"nested slash path", http.MethodGet, "/a/b", "", false, http.StatusNotFound},
-		{"dotdot path", http.MethodGet, "/..", "", false, http.StatusNotFound},
-		{"backslash path", http.MethodGet, `/a\b`, "", false, http.StatusNotFound},
-		{"GET unknown key", http.MethodGet, "/does.not.exist", "", false, http.StatusNotFound},
-		{"PUT unknown key", http.MethodPut, "/does.not.exist", `{"value":"10"}`, false, http.StatusNotFound},
-		{"DELETE unknown key", http.MethodDelete, "/does.not.exist", "", false, http.StatusNotFound},
-		{"PUT nil body", http.MethodPut, "/worker.concurrency", "", true, http.StatusBadRequest},
-		{"PUT empty body", http.MethodPut, "/worker.concurrency", "", false, http.StatusBadRequest},
-		{"PUT whitespace body", http.MethodPut, "/worker.concurrency", "   ", false, http.StatusBadRequest},
-		{"PUT invalid json", http.MethodPut, "/worker.concurrency", "{bad", false, http.StatusBadRequest},
-		{"PUT unknown field", http.MethodPut, "/worker.concurrency", `{"value":"10","extra":true}`, false, http.StatusBadRequest},
-		{"PUT missing value", http.MethodPut, "/worker.concurrency", `{}`, false, http.StatusBadRequest},
-		{"PUT null value", http.MethodPut, "/worker.concurrency", `{"value":null}`, false, http.StatusBadRequest},
-		{"PUT trailing json", http.MethodPut, "/worker.concurrency", `{"value":"10"}{"value":"20"}`, false, http.StatusBadRequest},
-		{"PUT trailing garbage", http.MethodPut, "/worker.concurrency", `{"value":"10"} x`, false, http.StatusBadRequest},
-		{"PUT invalid schema value", http.MethodPut, "/worker.concurrency", `{"value":"9999"}`, false, http.StatusBadRequest},
-		{"PUT body too large", http.MethodPut, "/app.region", `{"value":"` + strings.Repeat("a", 80) + `"}`, false, http.StatusRequestEntityTooLarge},
-		{"PUT trailing space too large", http.MethodPut, "/app.region", `{"value":"ok"}` + strings.Repeat(" ", 80), false, http.StatusRequestEntityTooLarge},
+		{"POST root disallowed", http.MethodPost, "/", "", "", "", false, http.StatusMethodNotAllowed},
+		{"POST key disallowed", http.MethodPost, "/worker.concurrency", "", "", `{"value":"10"}`, false, http.StatusMethodNotAllowed},
+		{"nested slash path", http.MethodGet, "/a/b", "", "", "", false, http.StatusNotFound},
+		{"dotdot path", http.MethodGet, "/..", "", "", "", false, http.StatusNotFound},
+		{"backslash path", http.MethodGet, `/a\b`, "", "", "", false, http.StatusNotFound},
+		{"encoded slash RawPath", http.MethodGet, "/worker.concurrency", "/worker%2Fconcurrency", "", "", false, http.StatusNotFound},
+		{"encoded backslash RawPath", http.MethodGet, "/worker.concurrency", "/worker%5Cconcurrency", "", "", false, http.StatusNotFound},
+		{"encoded nul RawPath", http.MethodGet, "/worker.concurrency", "/worker%00concurrency", "", "", false, http.StatusNotFound},
+		{"double-encoded percent RawPath", http.MethodGet, "/worker.concurrency", "/worker%252Fconcurrency", "", "", false, http.StatusNotFound},
+		{"truncated percent RawPath", http.MethodGet, "/worker.concurrency", "/worker%", "", "", false, http.StatusNotFound},
+		{"benign encoded RawPath", http.MethodGet, "/worker.concurrency", "/worker%2Econcurrency", "", "", false, http.StatusOK},
+		{"GET unknown key", http.MethodGet, "/does.not.exist", "", "", "", false, http.StatusNotFound},
+		{"PUT unknown key", http.MethodPut, "/does.not.exist", "", "", `{"value":"10"}`, false, http.StatusNotFound},
+		{"DELETE unknown key", http.MethodDelete, "/does.not.exist", "", "", "", false, http.StatusNotFound},
+		{"PUT text/plain content type", http.MethodPut, "/worker.concurrency", "", "text/plain", `{"value":"10"}`, false, http.StatusUnsupportedMediaType},
+		{"PUT form content type", http.MethodPut, "/worker.concurrency", "", "application/x-www-form-urlencoded", `{"value":"10"}`, false, http.StatusUnsupportedMediaType},
+		{"PUT malformed content type", http.MethodPut, "/worker.concurrency", "", "application/json; ;=", `{"value":"10"}`, false, http.StatusUnsupportedMediaType},
+		{"PUT nil body", http.MethodPut, "/worker.concurrency", "", "", "", true, http.StatusBadRequest},
+		{"PUT empty body", http.MethodPut, "/worker.concurrency", "", "", "", false, http.StatusBadRequest},
+		{"PUT whitespace body", http.MethodPut, "/worker.concurrency", "", "", "   ", false, http.StatusBadRequest},
+		{"PUT invalid json", http.MethodPut, "/worker.concurrency", "", "", "{bad", false, http.StatusBadRequest},
+		{"PUT unknown field", http.MethodPut, "/worker.concurrency", "", "", `{"value":"10","extra":true}`, false, http.StatusBadRequest},
+		{"PUT missing value", http.MethodPut, "/worker.concurrency", "", "", `{}`, false, http.StatusBadRequest},
+		{"PUT null value", http.MethodPut, "/worker.concurrency", "", "", `{"value":null}`, false, http.StatusBadRequest},
+		{"PUT trailing json", http.MethodPut, "/worker.concurrency", "", "", `{"value":"10"}{"value":"20"}`, false, http.StatusBadRequest},
+		{"PUT trailing garbage", http.MethodPut, "/worker.concurrency", "", "", `{"value":"10"} x`, false, http.StatusBadRequest},
+		{"PUT invalid schema value", http.MethodPut, "/worker.concurrency", "", "", `{"value":"9999"}`, false, http.StatusBadRequest},
+		{"PUT body too large", http.MethodPut, "/app.region", "", "", `{"value":"` + strings.Repeat("a", 80) + `"}`, false, http.StatusRequestEntityTooLarge},
+		{"PUT trailing space too large", http.MethodPut, "/app.region", "", "", `{"value":"ok"}` + strings.Repeat(" ", 80), false, http.StatusRequestEntityTooLarge},
 	}
 
 	for _, tc := range cases {
@@ -212,6 +226,12 @@ func TestHTTPHandler_ErrorsAndEdgeCases(t *testing.T) {
 				req = httptest.NewRequest(tc.method, tc.target, bytes.NewReader(nil))
 			} else {
 				req = httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
+			}
+			if tc.rawPath != "" {
+				req.URL.RawPath = tc.rawPath
+			}
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
 			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -236,16 +256,23 @@ func TestHTTPHandler_ReadOnlyAndBackendFailures(t *testing.T) {
 	}
 	roHandler := runtimesettings.NewHTTPHandler(roReg)
 
+	// Read-only registry returns 405 with Allow: GET even with empty/invalid body or unsupported methods.
 	recROPut := httptest.NewRecorder()
-	roHandler.ServeHTTP(recROPut, httptest.NewRequest(http.MethodPut, "/worker.concurrency", strings.NewReader(`{"value":"32"}`)))
+	roHandler.ServeHTTP(recROPut, httptest.NewRequest(http.MethodPut, "/worker.concurrency", nil))
 	if recROPut.Code != http.StatusMethodNotAllowed || recROPut.Header().Get("Allow") != http.MethodGet {
 		t.Fatalf("read-only PUT = (%d, Allow=%q), want (405, GET)", recROPut.Code, recROPut.Header().Get("Allow"))
 	}
 
 	recRODel := httptest.NewRecorder()
 	roHandler.ServeHTTP(recRODel, httptest.NewRequest(http.MethodDelete, "/worker.concurrency", nil))
-	if recRODel.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("read-only DELETE = %d, want 405", recRODel.Code)
+	if recRODel.Code != http.StatusMethodNotAllowed || recRODel.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("read-only DELETE = (%d, Allow=%q), want (405, GET)", recRODel.Code, recRODel.Header().Get("Allow"))
+	}
+
+	recROPost := httptest.NewRecorder()
+	roHandler.ServeHTTP(recROPost, httptest.NewRequest(http.MethodPost, "/worker.concurrency", nil))
+	if recROPost.Code != http.StatusMethodNotAllowed || recROPost.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("read-only POST = (%d, Allow=%q), want (405, GET)", recROPost.Code, recROPost.Header().Get("Allow"))
 	}
 
 	// Backend write/delete errors map to 500 without leaking raw DB messages.
@@ -273,6 +300,21 @@ func TestHTTPHandler_ReadOnlyAndBackendFailures(t *testing.T) {
 	failHandler.ServeHTTP(recDelErr, httptest.NewRequest(http.MethodDelete, "/worker.concurrency", nil))
 	if recDelErr.Code != http.StatusInternalServerError || strings.Contains(recDelErr.Body.String(), "mongo") {
 		t.Fatalf("backend Delete error = (%d, %s), want sanitized 500", recDelErr.Code, recDelErr.Body.String())
+	}
+
+	// Committed write/reset followed by Store.Refresh failure returns sanitized 500 indicating persistence succeeded.
+	failSrc.setErr = nil
+	failSrc.delErr = nil
+	failSrc.loadErr = errors.New("mongo read replica unavailable")
+	recRefreshSet := httptest.NewRecorder()
+	failHandler.ServeHTTP(recRefreshSet, httptest.NewRequest(http.MethodPut, "/worker.concurrency", strings.NewReader(`{"value":"32"}`)))
+	if recRefreshSet.Code != http.StatusInternalServerError || !strings.Contains(recRefreshSet.Body.String(), "saved") || strings.Contains(recRefreshSet.Body.String(), "mongo") {
+		t.Fatalf("refresh failure on PUT = (%d, %s)", recRefreshSet.Code, recRefreshSet.Body.String())
+	}
+	recRefreshDel := httptest.NewRecorder()
+	failHandler.ServeHTTP(recRefreshDel, httptest.NewRequest(http.MethodDelete, "/worker.concurrency", nil))
+	if recRefreshDel.Code != http.StatusInternalServerError || !strings.Contains(recRefreshDel.Body.String(), "reset") || strings.Contains(recRefreshDel.Body.String(), "mongo") {
+		t.Fatalf("refresh failure on DELETE = (%d, %s)", recRefreshDel.Code, recRefreshDel.Body.String())
 	}
 
 	// Empty registry serializes {"settings":[]} instead of null.

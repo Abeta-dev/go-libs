@@ -97,7 +97,22 @@ func TestWritableMapSource(t *testing.T) {
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 
-	// Zero-value WritableMapSource initializes lazily and handles canceled contexts.
+	// Nil WritableMapSource fails closed and nil contexts normalize cleanly.
+	var nilSrc *runtimesettings.WritableMapSource
+	if _, err := nilSrc.Load(ctx); !errors.Is(err, runtimesettings.ErrNilSource) {
+		t.Fatalf("nil.Load = %v, want ErrNilSource", err)
+	}
+	if err := nilSrc.Set(ctx, "k", "v", "a"); !errors.Is(err, runtimesettings.ErrNilSource) {
+		t.Fatalf("nil.Set = %v, want ErrNilSource", err)
+	}
+	if err := nilSrc.Delete(ctx, "k"); !errors.Is(err, runtimesettings.ErrNilSource) {
+		t.Fatalf("nil.Delete = %v, want ErrNilSource", err)
+	}
+	if got := nilSrc.UpdatedBy("k"); got != "" {
+		t.Fatalf("nil.UpdatedBy = %q, want empty", got)
+	}
+
+	// Zero-value WritableMapSource initializes lazily and handles canceled/nil contexts.
 	var zero runtimesettings.WritableMapSource
 	if _, err := zero.Load(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("zero.Load(canceled) = %v", err)
@@ -108,17 +123,17 @@ func TestWritableMapSource(t *testing.T) {
 	if err := zero.Delete(canceled, "k"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("zero.Delete(canceled) = %v", err)
 	}
-	if loaded, err := zero.Load(ctx); err != nil || len(loaded) != 0 {
-		t.Fatalf("zero.Load() = (%v, %v), want empty map", loaded, err)
+	if loaded, err := zero.Load(nil); err != nil || len(loaded) != 0 { //nolint:staticcheck // intentionally testing nil context normalization
+		t.Fatalf("zero.Load(nil) = (%v, %v), want empty map", loaded, err)
 	}
-	if err := zero.Set(ctx, "k", "v", "admin-1"); err != nil {
-		t.Fatalf("zero.Set: %v", err)
+	if err := zero.Set(nil, "k", "v", "admin-1"); err != nil { //nolint:staticcheck // intentionally testing nil context normalization
+		t.Fatalf("zero.Set(nil): %v", err)
 	}
 	if got := zero.UpdatedBy("k"); got != "admin-1" {
 		t.Fatalf("UpdatedBy = %q, want admin-1", got)
 	}
-	if err := zero.Delete(ctx, "k"); err != nil {
-		t.Fatalf("zero.Delete: %v", err)
+	if err := zero.Delete(nil, "k"); err != nil { //nolint:staticcheck // intentionally testing nil context normalization
+		t.Fatalf("zero.Delete(nil): %v", err)
 	}
 	if got := zero.UpdatedBy("k"); got != "" {
 		t.Fatalf("UpdatedBy after Delete = %q, want empty", got)
@@ -159,6 +174,34 @@ func TestNewRegistry_ValidationErrors(t *testing.T) {
 		{
 			name: "empty key",
 			defs: []runtimesettings.Definition{{Key: "", Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "dot key",
+			defs: []runtimesettings.Definition{{Key: ".", Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "dotdot key",
+			defs: []runtimesettings.Definition{{Key: "..", Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "slash in key",
+			defs: []runtimesettings.Definition{{Key: "a/b", Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "backslash in key",
+			defs: []runtimesettings.Definition{{Key: `a\b`, Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "query char in key",
+			defs: []runtimesettings.Definition{{Key: "a?b", Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "fragment char in key",
+			defs: []runtimesettings.Definition{{Key: "a#b", Kind: runtimesettings.KindString, Default: ""}},
+		},
+		{
+			name: "percent char in key",
+			defs: []runtimesettings.Definition{{Key: "a%2fb", Kind: runtimesettings.KindString, Default: ""}},
 		},
 		{
 			name: "whitespace in key",
@@ -231,6 +274,22 @@ func TestNewRegistry_ValidationErrors(t *testing.T) {
 			name: "default not in enum",
 			defs: []runtimesettings.Definition{{Key: "k", Kind: runtimesettings.KindEnum, Default: "ws", Options: []string{"sse", "poll"}}},
 		},
+		{
+			name: "int min above int64 domain",
+			defs: []runtimesettings.Definition{{Key: "k", Kind: runtimesettings.KindInt, Default: "0", Min: floatPtr(1e30)}},
+		},
+		{
+			name: "int max below int64 domain",
+			defs: []runtimesettings.Definition{{Key: "k", Kind: runtimesettings.KindInt, Default: "0", Max: floatPtr(-1e30)}},
+		},
+		{
+			name: "string default with NUL byte",
+			defs: []runtimesettings.Definition{{Key: "k", Kind: runtimesettings.KindString, Default: "a\x00b"}},
+		},
+		{
+			name: "string default with invalid UTF-8",
+			defs: []runtimesettings.Definition{{Key: "k", Kind: runtimesettings.KindString, Default: string([]byte{0xff, 0xfe})}},
+		},
 	}
 
 	for _, tc := range cases {
@@ -297,6 +356,8 @@ func TestRegistry_ValidateAllKinds(t *testing.T) {
 		{"telemetry.sample_rate", "-0.1"},
 		{"telemetry.sample_rate", "1.1"},
 		{"feature.audit_enabled", "maybe"},
+		{"app.region", "bad\x00nul"},
+		{"app.region", string([]byte{0xff, 0xfe})},
 		{"http.request_timeout", "forever"},
 		{"http.request_timeout", "50ms"},
 		{"http.request_timeout", "2m"},
@@ -307,6 +368,84 @@ func TestRegistry_ValidateAllKinds(t *testing.T) {
 			t.Fatalf("Validate(%q, %q) err = %v, want ErrInvalidValue", tc.key, tc.raw, err)
 		}
 	}
+
+	// Exact int64 & duration bounds above float64's 2^53 precision ceiling and across ±2^63.
+	const two53 = int64(1) << 53
+	precDefs := []runtimesettings.Definition{
+		{
+			Key:     "int.exact53",
+			Kind:    runtimesettings.KindInt,
+			Default: fmt.Sprintf("%d", two53),
+			Min:     floatPtr(float64(two53)),
+			Max:     floatPtr(float64(two53)),
+		},
+		{
+			Key:     "int.wide",
+			Kind:    runtimesettings.KindInt,
+			Default: "0",
+			Min:     floatPtr(-1e30),
+			Max:     floatPtr(1e30),
+		},
+		{
+			Key:     "dur.exact53",
+			Kind:    runtimesettings.KindDuration,
+			Default: time.Duration(two53).String(),
+			Min:     floatPtr(float64(two53)),
+			Max:     floatPtr(float64(two53)),
+		},
+		{
+			Key:     "secret.enum",
+			Kind:    runtimesettings.KindEnum,
+			Default: "tok_alpha",
+			Options: []string{"tok_alpha", "tok_beta"},
+			Secret:  true,
+		},
+	}
+	precReg, err := runtimesettings.NewRegistry(store, src, precDefs)
+	if err != nil {
+		t.Fatalf("NewRegistry(precDefs): %v", err)
+	}
+	if _, err := precReg.Validate("int.exact53", fmt.Sprintf("%d", two53+1)); !errors.Is(err, runtimesettings.ErrInvalidValue) {
+		t.Fatalf("Validate(2^53+1 > Max=2^53) err = %v, want ErrInvalidValue", err)
+	}
+	if _, err := precReg.Validate("int.exact53", fmt.Sprintf("%d", two53-1)); !errors.Is(err, runtimesettings.ErrInvalidValue) {
+		t.Fatalf("Validate(2^53-1 < Min=2^53) err = %v, want ErrInvalidValue", err)
+	}
+	if got, err := precReg.Validate("int.wide", fmt.Sprintf("%d", math.MaxInt64)); err != nil || got != fmt.Sprintf("%d", math.MaxInt64) {
+		t.Fatalf("Validate(MaxInt64 within ±1e30) = (%q, %v)", got, err)
+	}
+	if _, err := precReg.Validate("dur.exact53", time.Duration(two53+1).String()); !errors.Is(err, runtimesettings.ErrInvalidValue) {
+		t.Fatalf("Validate(dur 2^53+1 > Max=2^53) err = %v, want ErrInvalidValue", err)
+	}
+	// Secret enum must not leak options in Entry or ErrInvalidValue messages.
+	if _, err := precReg.Validate("secret.enum", "wrong"); !errors.Is(err, runtimesettings.ErrInvalidValue) || containsAny(err.Error(), "tok_alpha", "tok_beta") {
+		t.Fatalf("Validate(secret.enum) err = %v, leaked secret options", err)
+	}
+	secEnumEntry, err := precReg.Get("secret.enum")
+	if err != nil {
+		t.Fatalf("Get(secret.enum): %v", err)
+	}
+	if secEnumEntry.Value != runtimesettings.RedactedValue || secEnumEntry.Default != runtimesettings.RedactedValue || len(secEnumEntry.Options) != 0 {
+		t.Fatalf("Get(secret.enum) leaked metadata: %+v", secEnumEntry)
+	}
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if len(sub) > 0 && indexString(s, sub) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func indexString(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
 }
 
 func TestRegistry_SetResetListGetSecretsAndImmutability(t *testing.T) {
@@ -462,6 +601,25 @@ func TestRegistry_ReadOnlyErrorsAndConcurrency(t *testing.T) {
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 
+	// Nil and zero-value Registry receivers fail closed cleanly without panicking.
+	for _, uninit := range []*runtimesettings.Registry{nil, {}} {
+		if _, err := uninit.Validate("worker.concurrency", "10"); !errors.Is(err, runtimesettings.ErrNilStore) {
+			t.Fatalf("uninitialized.Validate = %v, want ErrNilStore", err)
+		}
+		if _, err := uninit.Set(ctx, "worker.concurrency", "10", "a"); !errors.Is(err, runtimesettings.ErrNilStore) {
+			t.Fatalf("uninitialized.Set = %v, want ErrNilStore", err)
+		}
+		if _, err := uninit.Reset(ctx, "worker.concurrency"); !errors.Is(err, runtimesettings.ErrNilStore) {
+			t.Fatalf("uninitialized.Reset = %v, want ErrNilStore", err)
+		}
+		if _, err := uninit.Get("worker.concurrency"); !errors.Is(err, runtimesettings.ErrNilStore) {
+			t.Fatalf("uninitialized.Get = %v, want ErrNilStore", err)
+		}
+		if list := uninit.List(); len(list) != 0 {
+			t.Fatalf("uninitialized.List = %v, want empty slice", list)
+		}
+	}
+
 	// Read-only registry (writer == nil).
 	roSrc := runtimesettings.NewMapSource(map[string]string{"worker.concurrency": "32"})
 	roStore, err := runtimesettings.New(roSrc)
@@ -498,6 +656,13 @@ func TestRegistry_ReadOnlyErrorsAndConcurrency(t *testing.T) {
 	}
 	if _, err := failReg.Reset(canceled, "worker.concurrency"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Reset(canceled) = %v", err)
+	}
+	// Nil contexts normalize cleanly on Set and Reset.
+	if entry, err := failReg.Set(nil, "worker.concurrency", "32", "a"); err != nil || entry.Value != "32" { //nolint:staticcheck // intentionally testing nil context normalization
+		t.Fatalf("Set(nil ctx) = (%+v, %v)", entry, err)
+	}
+	if entry, err := failReg.Reset(nil, "worker.concurrency"); err != nil || entry.Value != "16" { //nolint:staticcheck // intentionally testing nil context normalization
+		t.Fatalf("Reset(nil ctx) = (%+v, %v)", entry, err)
 	}
 	if _, err := failReg.Set(ctx, "unknown", "32", "a"); !errors.Is(err, runtimesettings.ErrUnknownKey) {
 		t.Fatalf("Set(unknown) = %v", err)

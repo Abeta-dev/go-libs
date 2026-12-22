@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -90,20 +92,24 @@ func NewHTTPHandler(reg *Registry, opts ...HTTPOption) http.Handler {
 }
 
 func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.reg == nil {
+	if !h.reg.isInitialized() {
 		writeJSONError(w, http.StatusServiceUnavailable, "runtime settings registry unavailable")
 		return
 	}
-	if r.URL.Path == "" || r.URL.Path == "/" {
+	if isRootPath(r.URL) {
 		h.handleList(w, r)
 		return
 	}
-	key, ok := extractKeySegment(r.URL.Path)
+	key, ok := extractKeySegment(r.URL)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "unknown setting key")
 		return
 	}
 	h.handleKey(w, r, key)
+}
+
+func isRootPath(u *url.URL) bool {
+	return (u.Path == "" || u.Path == "/") && (u.RawPath == "" || u.RawPath == "/")
 }
 
 func (h *httpHandler) handleList(w http.ResponseWriter, r *http.Request) {
@@ -116,15 +122,32 @@ func (h *httpHandler) handleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *httpHandler) handleKey(w http.ResponseWriter, r *http.Request, key string) {
-	switch r.Method {
-	case http.MethodGet:
+	if r.Method == http.MethodGet {
 		h.handleGet(w, key)
+		return
+	}
+	readOnly := h.reg.isReadOnly()
+	switch r.Method {
 	case http.MethodPut, http.MethodPatch:
+		if readOnly {
+			w.Header().Set("Allow", http.MethodGet)
+			writeJSONError(w, http.StatusMethodNotAllowed, "runtime settings registry is read-only")
+			return
+		}
 		h.handleSet(w, r, key)
 	case http.MethodDelete:
+		if readOnly {
+			w.Header().Set("Allow", http.MethodGet)
+			writeJSONError(w, http.StatusMethodNotAllowed, "runtime settings registry is read-only")
+			return
+		}
 		h.handleReset(w, r, key)
 	default:
-		w.Header().Set("Allow", "GET, PUT, PATCH, DELETE")
+		allow := "GET, PUT, PATCH, DELETE"
+		if readOnly {
+			allow = http.MethodGet
+		}
+		w.Header().Set("Allow", allow)
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
 }
@@ -139,6 +162,10 @@ func (h *httpHandler) handleGet(w http.ResponseWriter, key string) {
 }
 
 func (h *httpHandler) handleSet(w http.ResponseWriter, r *http.Request, key string) {
+	if !isAllowedJSONContentType(r.Header.Get("Content-Type")) {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "content type must be application/json")
+		return
+	}
 	val, decErr := decodeUpdateValue(w, r, h.maxBodyBytes)
 	if decErr != nil {
 		writeJSONError(w, decErr.status, decErr.message)
@@ -150,6 +177,10 @@ func (h *httpHandler) handleSet(w http.ResponseWriter, r *http.Request, key stri
 	}
 	entry, err := h.reg.Set(r.Context(), key, val, actor)
 	if err != nil {
+		if entry.Key != "" {
+			writeJSONError(w, http.StatusInternalServerError, "setting saved but cache refresh failed")
+			return
+		}
 		writeRegistryError(w, err, "failed to update setting")
 		return
 	}
@@ -159,18 +190,59 @@ func (h *httpHandler) handleSet(w http.ResponseWriter, r *http.Request, key stri
 func (h *httpHandler) handleReset(w http.ResponseWriter, r *http.Request, key string) {
 	entry, err := h.reg.Reset(r.Context(), key)
 	if err != nil {
+		if entry.Key != "" {
+			writeJSONError(w, http.StatusInternalServerError, "setting reset but cache refresh failed")
+			return
+		}
 		writeRegistryError(w, err, "failed to reset setting")
 		return
 	}
 	writeJSON(w, http.StatusOK, entry)
 }
 
-func extractKeySegment(rawPath string) (string, bool) {
-	key := strings.TrimPrefix(rawPath, "/")
-	if key == "" || key == "." || key == ".." || strings.ContainsAny(key, "/\\") {
+func isAllowedJSONContentType(raw string) bool {
+	ct := strings.TrimSpace(raw)
+	if ct == "" {
+		return true
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	return err == nil && mediaType == "application/json"
+}
+
+func extractKeySegment(u *url.URL) (string, bool) {
+	if u.RawPath != "" && hasForbiddenRawPathEncoding(u.RawPath) {
+		return "", false
+	}
+	key := strings.TrimPrefix(u.Path, "/")
+	if validateDefinitionKey(key) != nil {
 		return "", false
 	}
 	return key, true
+}
+
+func hasForbiddenRawPathEncoding(rawPath string) bool {
+	for i := 0; i < len(rawPath); i++ {
+		if rawPath[i] != '%' {
+			continue
+		}
+		if i+2 >= len(rawPath) {
+			return true
+		}
+		h1, h2 := asciiLowerByte(rawPath[i+1]), asciiLowerByte(rawPath[i+2])
+		if (h1 == '2' && (h2 == 'f' || h2 == '5')) ||
+			(h1 == '5' && h2 == 'c') ||
+			(h1 == '0' && h2 == '0') {
+			return true
+		}
+	}
+	return false
+}
+
+func asciiLowerByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
 }
 
 func decodeUpdateValue(w http.ResponseWriter, r *http.Request, maxBytes int64) (string, *decodeError) {
@@ -214,9 +286,6 @@ func writeRegistryError(w http.ResponseWriter, err error, internalMsg string) {
 		writeJSONError(w, http.StatusNotFound, "unknown setting key")
 	case errors.Is(err, ErrInvalidValue):
 		writeJSONError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrReadOnlySource):
-		w.Header().Set("Allow", http.MethodGet)
-		writeJSONError(w, http.StatusMethodNotAllowed, "runtime settings registry is read-only")
 	default:
 		writeJSONError(w, http.StatusInternalServerError, internalMsg)
 	}
