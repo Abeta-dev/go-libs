@@ -1,6 +1,6 @@
 # `fileguard` Package
 
-The `fileguard` package provides a zero-dependency, deep upload content verifier that sniffs binary magic bytes, blocks active-content masquerades (SVG, HTML, XML, scripts), inspects ZIP and OOXML archives for zip-bomb limits and ZipSlip path traversal, and rejects embedded VBA/OLE/ActiveX macros or executable payloads.
+The `fileguard` package provides a zero-dependency, deep upload content verifier and lossless image metadata sanitizer that sniffs binary magic bytes, blocks active-content masquerades (SVG, HTML, XML, scripts), inspects ZIP and OOXML archives for zip-bomb limits and ZipSlip path traversal, rejects embedded VBA/OLE/ActiveX macros or executable payloads, and losslessly strips privacy-sensitive JPEG/PNG EXIF and text metadata without re-encoding pixel data.
 
 ## Features
 
@@ -9,6 +9,7 @@ The `fileguard` package provides a zero-dependency, deep upload content verifier
 - **Archive Zip-Bomb, External Relationship, Duplicate-Entry & ZipSlip Defense (`WithMaxPayloadBytes`, `WithMaxZipEntries`, `WithMaxUncompressedBytes`, `WithMaxCompressionRatio`, `WithAllowExternalOOXMLHyperlinks`)**: Streams archive entries through bounded `io.LimitReader` counters to catch forged headers, enforces compression ratio caps (`ErrZipBomb`), blocks `.`, `..`, backslash, NUL, drive-prefixed, symlink, and absolute paths (`ErrPathTraversal`), rejects Unicode case-folded duplicate entries, file-vs-directory path collisions, and non-empty directory payloads (`ErrUnsafeContent`) while excluding directory entries from OOXML part spoofing, and rejects `TargetMode="External"` OOXML relationships and duplicate/namespaced relationship attributes by default (with opt-in `WithAllowExternalOOXMLHyperlinks(true)` allowing only canonical OOXML hyperlink relationship URIs pointing to strict `http://`/`https://` URLs).
 - **Macro & Executable Blocking (`WithAllowMacros`, `ErrMacroDetected`)**: Rejects `vbaProject.bin`, `activeX/`, `embeddings/`, `xl/macrosheets/`, `oleObject`, and executable extensions (`.exe`, `.dll`, `.scr`, `.ps1`, `.vbs`, `.js`, etc.) by default.
 - **Allowlists & Declared-MIME Matching (`WithAllowedMIMEs`, `WithRequireDeclaredMatch`, `ErrMIMEMismatch`, `ErrUnsupportedType`, `ErrEmptyPayload`, `ErrUnsafeContent`, `ErrPayloadTooLarge`)**: Enforces declared-to-detected MIME consistency (treating `text/csv` as compatible with sniffed `text/plain`) and optional MIME allowlists.
+- **Lossless JPEG & PNG Metadata Stripping (`StripImageMetadata`, `ErrMalformedImage`)**: Walks JPEG marker segments and PNG chunks strictly with overflow-safe bounds checks and segment/chunk count caps without decoding or re-encoding pixel data — validating JPEG `SOF`/`SOS` framing, entropy scan `FF 00` byte stuffing and `RST0..RST7` markers, and `EOI` with zero trailing bytes while allowlisting only `APP0` (`JFIF\x00`), `APP2` (`ICC_PROFILE\x00`), and `APP14` (`Adobe` color-transform blocks) and stripping `COM`, `APP1` (EXIF/GPS/XMP), non-ICC `APP2` (`MPF`/FPXR), `APP3`–`APP13` (Meta EXIF, JUMBF, Ducky, Photoshop/IPTC), non-Adobe `APP14`, and `APP15`; and verifying PNG IEEE CRC-32 checksums on every chunk, `IHDR`-first (13-byte) and consecutive `IDAT` structure, zero-length `IEND` at EOF, and unknown critical chunk rejection while preserving critical `IHDR`/`PLTE`/`IDAT`/`IEND` and W3C safe rendering/color/APNG ancillary chunks (`iCCP`, `sRGB`, `gAMA`, `cHRM`, `sBIT`, `cICP`, `mDCV`, `cLLI`, `tRNS`, `bKGD`, `pHYs`, `sPLT`, `acTL`, `fcTL`, `fdAT`) and stripping all other ancillary chunks (`eXIf`, `tEXt`, `iTXt`, `zTXt`, `tIME`, `dSIG`, and private vendor metadata). Returns a defensive unchanged copy with `stripped=false` for non-JPEG/PNG uploads and fails closed with `ErrEmptyPayload` or `ErrMalformedImage` on empty or malformed containers.
 
 ## Usage
 
@@ -30,6 +31,10 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Printf("verified %s (%d bytes)\n", res.DetectedMIME, res.Size)
+	cleaned, stripped, err := fileguard.StripImageMetadata([]byte("%PDF-1.7\n..."))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("verified %s (%d bytes, stripped=%v, out=%d)\n", res.DetectedMIME, res.Size, stripped, len(cleaned))
 }
 ```

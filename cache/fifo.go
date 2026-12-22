@@ -16,6 +16,8 @@ type fifoNode[T any] struct {
 	key        string
 	value      T
 	expiration int64
+	freshUntil int64
+	seq        uint64
 	prev       *fifoNode[T]
 	next       *fifoNode[T]
 }
@@ -61,27 +63,44 @@ func newFIFOBackend[T any](capacity int, m Metrics, clk clock.Clock) *fifoBacken
 
 // Get retrieves an item from the cache. Its position in the eviction queue is unchanged.
 func (c *fifoBackend[T]) Get(key string) (T, bool) {
-	return getMapEntry(
+	meta, ok := c.getMeta(key)
+	return meta.value, ok
+}
+
+func (c *fifoBackend[T]) getMeta(key string) (entryMeta[T], bool) {
+	return getMapEntryMeta(
 		&c.mu, c.items, key, c.clock, c.metrics,
 		func(n *fifoNode[T]) int64 { return n.expiration },
 		func(n *fifoNode[T]) T { return n.value },
+		func(n *fifoNode[T]) (int64, uint64) { return n.freshUntil, n.seq },
 		c.removeNode, nil, c.onEvict,
 	)
 }
 
+func (c *fifoBackend[T]) hasSeq(key string, seq uint64) bool {
+	return hasMapEntrySeq(&c.mu, c.items, key, seq, func(n *fifoNode[T]) uint64 { return n.seq })
+}
+
 // Set stores an item in the cache, evicting the oldest inserted item if capacity is reached.
 func (c *fifoBackend[T]) Set(key string, value T, ttl ...time.Duration) {
+	var d time.Duration
+	if len(ttl) > 0 {
+		d = ttl[0]
+	}
+	c.setEntry(key, value, d, 0, 0)
+}
+
+func (c *fifoBackend[T]) setEntry(key string, value T, ttl time.Duration, freshUntil int64, seq uint64) {
 	var evictedKey string
 	c.mu.Lock()
 
-	var exp int64
-	if len(ttl) > 0 && ttl[0] > 0 {
-		exp = c.clock.Now().Add(ttl[0]).UnixNano()
-	}
+	exp := addDeadlineUnixNano(c.clock.Now().UnixNano(), ttl)
 
 	if node, exists := c.items[key]; exists {
 		node.value = value
 		node.expiration = exp
+		node.freshUntil = freshUntil
+		node.seq = seq
 		c.mu.Unlock()
 		return
 	}
@@ -94,6 +113,8 @@ func (c *fifoBackend[T]) Set(key string, value T, ttl ...time.Duration) {
 		key:        key,
 		value:      value,
 		expiration: exp,
+		freshUntil: freshUntil,
+		seq:        seq,
 	}
 	c.addToFront(newNode)
 	c.items[key] = newNode

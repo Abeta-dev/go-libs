@@ -3,6 +3,8 @@
 // Package oauthstate provides zero-dependency OAuth 2.0 / OIDC security
 // primitives: CSPRNG CSRF state generation, RFC 7636 PKCE S256 verifier and
 // challenge helpers, AES-256-GCM AAD-bound sealed tokens with TTL expiration,
+// replay-proof single-use StateStore and SealedStore persistence, secret-safe
+// provider error redaction, same-origin SPA callback redirect construction,
 // and permanent-vs-transient OAuth error classification.
 package oauthstate
 
@@ -78,11 +80,12 @@ func GeneratePKCEFromReader(r io.Reader) (PKCEPair, error) {
 	if r == nil {
 		r = randReader
 	}
-	buf := make([]byte, DefaultPKCEVerifierBytes)
-	if _, err := io.ReadFull(r, buf); err != nil {
+	var buf [DefaultPKCEVerifierBytes]byte
+	defer clear(buf[:])
+	if _, err := io.ReadFull(r, buf[:]); err != nil {
 		return PKCEPair{}, fmt.Errorf("oauthstate: pkce entropy generation failed: %w", err)
 	}
-	verifier := base64.RawURLEncoding.EncodeToString(buf)
+	verifier := base64.RawURLEncoding.EncodeToString(buf[:])
 	return PKCEPair{
 		Verifier:  verifier,
 		Challenge: ComputePKCEChallenge(verifier),
@@ -139,11 +142,13 @@ func GenerateStateFromReader(r io.Reader, numBytes int) (string, error) {
 	} else if numBytes < MinStateBytes || numBytes > MaxStateBytes {
 		return "", ErrInvalidStateSize
 	}
-	buf := make([]byte, numBytes)
-	if _, err := io.ReadFull(r, buf); err != nil {
+	var buf [MaxStateBytes]byte
+	raw := buf[:numBytes]
+	defer clear(raw)
+	if _, err := io.ReadFull(r, raw); err != nil {
 		return "", fmt.Errorf("oauthstate: state entropy generation failed: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(buf), nil
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // Option configures a Sealer created by NewSealer.

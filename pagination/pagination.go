@@ -5,8 +5,9 @@
 package pagination
 
 import (
-	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 )
 
 // Default pagination constants and bounds.
@@ -25,9 +26,13 @@ type Params struct {
 // Parse extracts page and limit query parameters from the HTTP request.
 // Values are clamped to sane defaults.
 func Parse(r *http.Request) Params {
+	if r == nil || r.URL == nil {
+		return Params{Page: DefaultPage, Limit: DefaultLimit}
+	}
+	q := r.URL.Query()
 	return Params{
-		Page:  parseIntClamp(r.URL.Query().Get("page"), DefaultPage, 1, 10_000),
-		Limit: parseIntClamp(r.URL.Query().Get("limit"), DefaultLimit, 1, MaxLimit),
+		Page:  parseIntClamp(q.Get("page"), DefaultPage, 1, 10_000),
+		Limit: parseIntClamp(q.Get("limit"), DefaultLimit, 1, MaxLimit),
 	}
 }
 
@@ -88,14 +93,15 @@ func NewTypedResponse[T any](items []T, total int, p Params) TypedResponse[T] {
 	}
 }
 
-// parseIntClamp parses the string s as an int, returning def on failure,
+// parseIntClamp parses the string s as a strict base-10 int, returning def on failure,
 // clamped to [minVal, maxVal].
 func parseIntClamp(s string, def, minVal, maxVal int) int {
-	if s == "" {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
 		return def
 	}
-	var v int
-	if _, err := fmt.Sscanf(s, "%d", &v); err != nil || v < minVal {
+	v, err := strconv.Atoi(trimmed)
+	if err != nil || v < minVal {
 		return def
 	}
 	if v > maxVal {
