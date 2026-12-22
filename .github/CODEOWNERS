@@ -55,6 +55,7 @@
 #    HTTP transport, Gin middleware, compression, pagination & request safety.
 # ------------------------------------------------------------------------------
 /ginmw/             @umesh0492
+/cacheepoch/        @umesh0492
 /compress/          @umesh0492
 /etag/              @umesh0492
 /httpmw/            @umesh0492

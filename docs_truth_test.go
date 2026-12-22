@@ -401,6 +401,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			exports:     []string{"Info", "Current", "Merge"},
 		},
 		{
+			packageName: "cacheepoch",
+			document:    "README.md",
+			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
+		},
+		{
+			packageName: "cacheepoch",
+			document:    "cacheepoch/README.md",
+			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
+		},
+		{
 			packageName: "telemetry/otlp",
 			document:    "telemetry/otlp/README.md",
 			exports:     []string{"ErrInvalidConfig", "Option", "Provider", "New", "Init", "WithServiceName", "WithServiceVersion", "WithEnvironment", "WithResourceAttributes", "WithEndpoint", "WithInsecure", "WithHeaders", "WithTimeout", "WithCompression", "WithGzip", "WithTLSConfig", "WithHTTPClient", "WithPropagator", "WithSampler", "WithMetricInterval", "WithEnvLookup", "WithSpanExporter", "WithMetricReader"},

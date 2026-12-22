@@ -163,7 +163,7 @@ v0.14.0 (56 Pkgs)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0
 v0.15.0 (64 Pkgs)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0.1 / 100            Enterprise Gold (64 pkgs, 100.0%)
 v0.16.0 (64 Pkgs)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0.1 / 100            Enterprise Gold (64 pkgs, 100.0%)
 v0.17.0 (64 Pkgs)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0.1 / 100            Enterprise Gold (64 pkgs + telemetry/otlp, 100.0%)
-v0.18.0 (Current)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0.1 / 100            Enterprise Gold (64 pkgs + telemetry/otlp, 100.0%)
+v0.18.0 (Current)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0.1 / 100            Enterprise Gold (65 pkgs + telemetry/otlp, 100.0%)
 ========================================================================================================
 *Note: For PIRS (Production Incident Risk) and VRI (Vulnerability & Risk), LOWER is superior (0 = zero risk).
 ```
@@ -185,7 +185,7 @@ v0.18.0 (Current)  99.9 / 100        99.9 / 100    99.9 / 100    0.2 / 100     0
 | **v0.15.0 (64 Pkgs)** | 99.9 / 100 | 64 | 100.0% | 0.2 / 100 | 0.1 / 100 | Enterprise Gold |
 | **v0.16.0 (64 Pkgs)** | 99.9 / 100 | 64 | 100.0% | 0.2 / 100 | 0.1 / 100 | Enterprise Gold |
 | **v0.17.0 (64 Pkgs)** | 99.9 / 100 | 64 | 100.0% | 0.2 / 100 | 0.1 / 100 | Enterprise Gold |
-| **v0.18.0 (Current)** | 99.9 / 100 | 64 | 100.0% | 0.2 / 100 | 0.1 / 100 | Enterprise Gold |
+| **v0.18.0 (Current)** | 99.9 / 100 | 65 | 100.0% | 0.2 / 100 | 0.1 / 100 | Enterprise Gold |
 
 ---
 

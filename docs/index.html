@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>go-libs · Production-Hardened Go Microservice Foundations</title>
-  <meta name="description" content="64 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
+  <meta name="description" content="65 hardened, framework-agnostic Go microservice packages with verified 100.0% statement coverage, zero heavy dependencies in core leaves, and zero data races under -race.">
   <meta name="theme-color" content="#0b0f19">
 
   <!-- Open Graph -->
   <meta property="og:title" content="go-libs · Production-Hardened Go Microservice Foundations">
-  <meta property="og:description" content="64 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
+  <meta property="og:description" content="65 production-ready Go packages with verified 100.0% statement coverage and zero data races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://abeta-dev.github.io/go-libs/">
 
@@ -1051,7 +1051,7 @@
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (64)</a></li>
+        <li><a href="#packages">Packages (65)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,7 +1080,7 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 64 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 65 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
         <span>Release v0.18.0 · Go 1.26.0+ · Single-Module Root BOM + Opt-In <code>telemetry/otlp</code> Submodule</span>
@@ -1118,7 +1118,7 @@
       <!-- Stats Grid -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-val">64</div>
+          <div class="stat-val">65</div>
           <div class="stat-lbl">Hardened Packages</div>
         </div>
         <div class="stat-card">
@@ -1176,6 +1176,7 @@
           </div>
           <p class="tier-desc">Standard library <code>http.Handler</code> compatible middleware, context propagation, and transports.</p>
           <div class="tier-pkgs">
+            <span class="pkg-chip">cacheepoch</span>
             <span class="pkg-chip">compress</span>
             <span class="pkg-chip">etag</span>
             <span class="pkg-chip">loopbackguard</span>
@@ -1281,10 +1282,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (64 Packages) -->
+    <!-- Interactive Package Directory (65 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (64 Packages)</h2>
+        <h2>Package Directory (65 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1293,14 +1294,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (64)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (65)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (11)</button>
             <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (22)</button>
-            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (18)</button>
+            <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (19)</button>
             <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (11)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 64 of 64 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 65 of 65 packages</div>
         </div>
       </div>
 
@@ -1789,6 +1790,13 @@ func main() {
         coverage: "100.0%",
         desc: "Generic singleflight stampede-protected cache with background TTL sweeping across SampledLRU/LRU/LFU/FIFO, prefix/tag invalidation, and FetchStatus.",
         exports: ["TypedCache", "NewTypedCache", "GetOrFetchWithStatus", "DeletePrefix", "SetWithTags", "InvalidateTag", "FetchStatus"]
+      },
+      {
+        name: "cacheepoch",
+        category: "http",
+        coverage: "100.0%",
+        desc: "Zero-dependency global & per-user X-Cache-Epoch (g:global:u:user) HTTP cache-invalidation protocol, pluggable Store/MemoryStore, bounded LRU singleflight TTL Service, and fail-open net/http Middleware.",
+        exports: ["DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "Middleware", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"]
       },
       {
         name: "circuitbreaker",

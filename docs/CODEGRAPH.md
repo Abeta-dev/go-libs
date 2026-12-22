@@ -9,8 +9,8 @@ This deterministic AST index maps every production package, internal/external de
 | Metric | Measured Value |
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.18.0`) |
-| **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1579` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Indexed Go Packages** | `65` (`52` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1618` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -24,6 +24,7 @@ This deterministic AST index maps every production package, internal/external de
 | `bodylimit` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 4 |
 | `buildinfo` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
 | `cache` | 1 | 0 | `clock`, `metrics` | `golang.org/x/sync/singleflight` | 58 |
+| `cacheepoch` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 39 |
 | `circuitbreaker` | 1 | 2 | `clock`, `metrics` | _stdlib only_ | 23 |
 | `clock` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 37 |
 | `compress` | 0 | 2 | _none (pure leaf)_ | `github.com/andybalholm/brotli` | 25 |
@@ -142,6 +143,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `Item` (`cache/cache.go:36`), `Metrics` (`cache/cache.go:43`), `EvictionPolicy` (`cache/cache.go:50`), `Option` (`cache/cache.go:72`), `Cache` (`cache/cache.go:109`), `TypedCache` (`cache/cache.go:123`), `MemoryCache` (`cache/cache.go:417`), `FetchStatus` (`cache/tags.go:12`), `InvalidatingCache` (`cache/tags.go:30`)
 - **Functions / Methods**: `WithEvictionPolicy` (`cache/cache.go:65`), `WithClock` (`cache/cache.go:76`), `WithMetrics` (`cache/cache.go:85`), `WithEvictionInterval` (`cache/cache.go:93`), `WithCapacity` (`cache/cache.go:102`), `NewTypedCache` (`cache/cache.go:190`), `*TypedCache.Close` (`cache/cache.go:408`), `NewMemoryCache` (`cache/cache.go:420`), `*TypedCache.GetOrFetch` (`cache/cache.go:538`), `*TypedCache.Get` (`cache/cache.go:544`), `*TypedCache.Set` (`cache/cache.go:586`), `*TypedCache.Len` (`cache/cache.go:619`), `*TypedCache.Delete` (`cache/cache.go:638`), `*fifoBackend.Get` (`cache/fifo.go:63`), `*fifoBackend.Set` (`cache/fifo.go:73`), `*fifoBackend.GetOrFetch` (`cache/fifo.go:108`), `*fifoBackend.GetOrFetchWithStatus` (`cache/fifo.go:115`), `*fifoBackend.Delete` (`cache/fifo.go:120`), `*fifoBackend.DeletePrefix` (`cache/fifo.go:133`), `*fifoBackend.Len` (`cache/fifo.go:138`), `*lfuBackend.Get` (`cache/lfu.go:112`), `*lfuBackend.Set` (`cache/lfu.go:122`), `*lfuBackend.GetOrFetch` (`cache/lfu.go:160`), `*lfuBackend.GetOrFetchWithStatus` (`cache/lfu.go:167`), `*lfuBackend.Delete` (`cache/lfu.go:172`), `*lfuBackend.DeletePrefix` (`cache/lfu.go:185`), `*lfuBackend.Len` (`cache/lfu.go:190`), `*lruBackend.Get` (`cache/lru.go:62`), `*lruBackend.Set` (`cache/lru.go:72`), `*lruBackend.GetOrFetch` (`cache/lru.go:108`), `*lruBackend.GetOrFetchWithStatus` (`cache/lru.go:115`), `*lruBackend.Delete` (`cache/lru.go:120`), `*lruBackend.DeletePrefix` (`cache/lru.go:133`), `*lruBackend.Len` (`cache/lru.go:138`), `FetchStatus.String` (`cache/tags.go:25`), `*TypedCache.GetOrFetchWithStatus` (`cache/tags.go:54`), `*TypedCache.GetOrFetchWithTags` (`cache/tags.go:60`), `*TypedCache.SetWithTags` (`cache/tags.go:79`), `*TypedCache.DeletePrefix` (`cache/tags.go:90`), `*TypedCache.InvalidateTag` (`cache/tags.go:135`), `*TypedCache.InvalidateTags` (`cache/tags.go:141`)
 - **Constants / Vars**: `DefaultCapacity` (`cache/cache.go:19`), `EvictionSampledLRU` (`cache/cache.go:54`), `EvictionLRU` (`cache/cache.go:56`), `EvictionLFU` (`cache/cache.go:58`), `EvictionFIFO` (`cache/cache.go:60`), `FetchStatusHit` (`cache/tags.go:16`), `FetchStatusMiss` (`cache/tags.go:18`), `FetchStatusCoalesced` (`cache/tags.go:21`)
+
+### `cacheepoch` (39 symbols)
+
+- **Types / Interfaces / Structs**: `Epochs` (`cacheepoch/epoch.go:33`), `MiddlewareOption` (`cacheepoch/middleware.go:19`), `Option` (`cacheepoch/service.go:32`), `Service` (`cacheepoch/service.go:103`), `Store` (`cacheepoch/store.go:20`), `MemoryStore` (`cacheepoch/store.go:31`)
+- **Functions / Methods**: `Epochs.String` (`cacheepoch/epoch.go:39`), `FormatHeader` (`cacheepoch/epoch.go:45`), `ParseHeader` (`cacheepoch/epoch.go:58`), `WithHeaderName` (`cacheepoch/middleware.go:24`), `WithUserIDFunc` (`cacheepoch/middleware.go:36`), `WithExposeHeader` (`cacheepoch/middleware.go:45`), `Middleware` (`cacheepoch/middleware.go:65`), `*epochResponseWriter.Header` (`cacheepoch/middleware.go:109`), `*epochResponseWriter.WriteHeader` (`cacheepoch/middleware.go:113`), `*epochResponseWriter.Write` (`cacheepoch/middleware.go:125`), `*epochResponseWriter.Flush` (`cacheepoch/middleware.go:132`), `*epochResponseWriter.Unwrap` (`cacheepoch/middleware.go:141`), `WithTTL` (`cacheepoch/service.go:37`), `WithMaxEntries` (`cacheepoch/service.go:47`), `WithClock` (`cacheepoch/service.go:57`), `WithReadTimeout` (`cacheepoch/service.go:67`), `WithOnError` (`cacheepoch/service.go:77`), `NewService` (`cacheepoch/service.go:122`), `*Service.Len` (`cacheepoch/service.go:157`), `*Service.Epochs` (`cacheepoch/service.go:173`), `*Service.BumpGlobal` (`cacheepoch/service.go:201`), `*Service.BumpUser` (`cacheepoch/service.go:225`), `NewMemoryStore` (`cacheepoch/store.go:38`), `*MemoryStore.ReadEpochs` (`cacheepoch/store.go:46`), `*MemoryStore.BumpGlobal` (`cacheepoch/store.go:65`), `*MemoryStore.BumpUser` (`cacheepoch/store.go:81`)
+- **Constants / Vars**: `DefaultHeaderName` (`cacheepoch/epoch.go:18`), `ErrInvalidHeader` (`cacheepoch/epoch.go:30`), `DefaultTTL` (`cacheepoch/service.go:16`), `DefaultMaxEntries` (`cacheepoch/service.go:18`), `DefaultReadTimeout` (`cacheepoch/service.go:20`), `ErrNilStore` (`cacheepoch/store.go:14`), `ErrEmptyUserID` (`cacheepoch/store.go:16`)
 
 ### `circuitbreaker` (23 symbols)
 

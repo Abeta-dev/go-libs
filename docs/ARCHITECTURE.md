@@ -36,6 +36,7 @@ Layer 4: Transport Adapters
 Layer 3: Cross-Cutting Middleware & HTTP Utilities
          ├── idempotency, idempotency/pgstore (decoupled PostgreSQL adapter), pagination, rbac, rbaccontext
          ├── health, recovery, securityheaders, ratelimit, requestid, httputil
+         ├── cacheepoch (`X-Cache-Epoch: g:<n>:u:<n>` invalidation protocol, bounded LRU singleflight service & fail-open middleware)
          ├── compress (Brotli/Gzip + PrecompressedFileServer), etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard
          ├── hmacauth (canonical HMAC-SHA256 signing, anti-replay, private/Tailscale peer guard)
          ├── httpclient (resilient client composing rate limit, circuit breaker, retry)
@@ -102,7 +103,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 
 ---
 
-## 4. Master Module Directory (64 Packages)
+## 4. Master Module Directory (65 Packages)
 
 | Package | Layer | Primary Responsibility | Key Types / Constructors |
 |---|:---:|---|---|
@@ -112,6 +113,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `bodylimit` | 3 | HTTP request body size bounding | `New`, `MB`, `KB` |
 | `buildinfo` | 1 | Zero-dependency process build & VCS metadata extraction with linker-flag override merging and health map adapters | `Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `Map`, `AnyMap` |
 | `cache` | 2 | Typed cache with singleflight, prefix/tag invalidation, and `FetchStatus` | `TypedCache`, `NewTypedCache`, `GetOrFetchWithStatus`, `DeletePrefix`, `SetWithTags`, `InvalidateTag` |
+| `cacheepoch` | 3 | Zero-dependency global & per-user `X-Cache-Epoch: g:<n>:u:<n>` HTTP cache-invalidation protocol, bounded LRU singleflight TTL service & fail-open `net/http` middleware | `DefaultHeaderName`, `Epochs`, `FormatHeader`, `ParseHeader`, `Store`, `MemoryStore`, `NewMemoryStore`, `Service`, `NewService`, `Middleware`, `WithHeaderName`, `WithUserIDFunc`, `WithExposeHeader` |
 | `circuitbreaker` | 2 | 3-state failure machine for outbound dependencies | `ConsecutiveBreaker`, `RatioBreaker`, `NewConsecutiveBreaker` |
 | `clock` | 1 | Mockable time abstraction with RealClock and advanceable FakeClock | `Clock`, `RealClock`, `FakeClock`, `NewReal`, `NewFake` |
 | `compress` | 3 | RFC 9110 Brotli (`br`) & Gzip (`gzip`) SSE/WebSocket-safe compression (`WithSkipFunc`) + precompressed static/SPA server | `New`, `WithSkipFunc`, `Middleware`, `Negotiate`, `PrecompressedFileServer`, `PrecompressedFS`, `Config` |
@@ -311,10 +313,10 @@ func main() {
 
 ## 8. AI Agent Skills & Context Routing (`AGENTS.md` + `skills/`)
 
-To prevent LLM context bloat across all 64 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
-- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 64-package router and truth-gate guide
+To prevent LLM context bloat across all 65 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
+- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 65-package router and truth-gate guide
 - [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus`), bounded async `batcher`, anti-stampede `tokenmgr`, concurrency, and deterministic time
-- [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines (including `RequireFeature`, `ImpersonationGuard`, and SLI `Snapshot`/`Quantile`/`WithRuntimeMetrics`), SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `reverseproxy`, `sse` (`RelayStream` + sharded `Hub`), `tenantguard`, `urlguard`, `ginmw.EdgeCache`, HTTP client/utilities, `recovery` panic hooks, `securityheaders` dynamic CSP, idempotency, and pagination
+- [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines (including `RequireFeature`, `ImpersonationGuard`, and SLI `Snapshot`/`Quantile`/`WithRuntimeMetrics`), `cacheepoch` (`X-Cache-Epoch` invalidation protocol), SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `reverseproxy`, `sse` (`RelayStream` + sharded `Hub`), `tenantguard`, `urlguard`, `ginmw.EdgeCache`, HTTP client/utilities, `recovery` panic hooks, `securityheaders` dynamic CSP, idempotency, and pagination
 - [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, `fileguard`, `oauthstate`, `revocation`, `hmacauth`, `fieldcrypto`, JWKS, dynamic RBAC, `cryptoutil` (AEAD/HMAC/signed tokens/bcrypt), `logger`, and `telemetry`
 - [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `buildinfo`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `idgen`, `impersonation`, `markdownutil`, `runtimesettings`, `sliceutil`, `spacedrep`, `maputil`, `stringutil` (`PrefixedID`, `FirstNonEmpty`, `NullIfBlank`), `piimask` (`ScrubText`, `ScrubTextWithOptions`, `ScrubMap`), `timeutil` (`CalendarDaysBetween`, `FiscalYearRange`), and `uuidutil`
 

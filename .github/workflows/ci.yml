@@ -198,6 +198,7 @@ jobs:
           go test -fuzz=^FuzzSignedToken$ -fuzztime=100000x ./cryptoutil
           go test -fuzz=^FuzzSealerAndPKCE$ -fuzztime=100000x ./oauthstate
           go test -fuzz=^FuzzDecodeJSON$ -fuzztime=100000x ./httputil
+          go test -fuzz=^FuzzParseHeader$ -fuzztime=100000x ./cacheepoch
 
   security:
     name: Supply Chain & Vulnerability Scanner
