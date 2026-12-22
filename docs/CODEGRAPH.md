@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.18.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1569` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1577` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -57,7 +57,7 @@ This deterministic AST index maps every production package, internal/external de
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 35 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
-| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 15 |
+| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 63 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `rbaccontext` | 1 | 2 | `rbac` | _stdlib only_ | 5 |
@@ -332,10 +332,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:18`), `NewCursorResponse` (`pagination/cursor.go:34`), `NewTypedCursorResponse` (`pagination/cursor.go:52`), `EncodeCursor` (`pagination/cursor.go:62`), `DecodeCursor` (`pagination/cursor.go:67`), `Parse` (`pagination/pagination.go:27`), `Params.Offset` (`pagination/pagination.go:35`), `TotalPages` (`pagination/pagination.go:40`), `NewResponse` (`pagination/pagination.go:61`), `NewTypedResponse` (`pagination/pagination.go:81`), `PaginateSlice` (`pagination/slice.go:17`)
 - **Constants / Vars**: `DefaultPage` (`pagination/pagination.go:14`), `DefaultLimit` (`pagination/pagination.go:15`), `MaxLimit` (`pagination/pagination.go:16`)
 
-### `piimask` (15 symbols)
+### `piimask` (23 symbols)
 
-- **Types / Interfaces / Structs**: `ScrubOption` (`piimask/scrub_text.go:44`)
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:207`), `WithRedactEmails` (`piimask/scrub_text.go:47`), `WithRedactPhones` (`piimask/scrub_text.go:55`), `WithRedactNumericIDs` (`piimask/scrub_text.go:63`), `WithRedactTaxIDs` (`piimask/scrub_text.go:71`), `WithRedactSecrets` (`piimask/scrub_text.go:79`), `WithRedactContactLinks` (`piimask/scrub_text.go:88`), `WithPlaceholder` (`piimask/scrub_text.go:97`), `ScrubTextWithOptions` (`piimask/scrub_text.go:105`), `ScrubText` (`piimask/scrub_text.go:115`)
+- **Types / Interfaces / Structs**: `ScrubCategory` (`piimask/scrub_text.go:26`), `ScrubOption` (`piimask/scrub_text.go:118`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:207`), `WithRedactEmails` (`piimask/scrub_text.go:121`), `WithRedactPhones` (`piimask/scrub_text.go:129`), `WithRedactNumericIDs` (`piimask/scrub_text.go:137`), `WithRedactTaxIDs` (`piimask/scrub_text.go:145`), `WithRedactSecrets` (`piimask/scrub_text.go:153`), `WithRedactContactLinks` (`piimask/scrub_text.go:163`), `WithPlaceholder` (`piimask/scrub_text.go:173`), `WithCategoryPlaceholder` (`piimask/scrub_text.go:185`), `ScrubTextWithOptions` (`piimask/scrub_text.go:203`), `ScrubText` (`piimask/scrub_text.go:214`)
+- **Constants / Vars**: `CategoryContactLink` (`piimask/scrub_text.go:32`), `CategoryEmail` (`piimask/scrub_text.go:34`), `CategoryNumericID` (`piimask/scrub_text.go:36`), `CategoryOTPOrSecret` (`piimask/scrub_text.go:38`), `CategoryPhone` (`piimask/scrub_text.go:40`), `CategoryTaxID` (`piimask/scrub_text.go:42`)
 
 ### `ratelimit` (63 symbols)
 
@@ -473,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1569` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1577` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)

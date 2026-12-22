@@ -63,12 +63,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "piimask",
 			document:    "README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "ScrubCategory", "WithPlaceholder", "WithCategoryPlaceholder", "WithRedactContactLinks", "ScrubMap"},
 		},
 		{
 			packageName: "piimask",
 			document:    "piimask/README.md",
-			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "WithPlaceholder", "WithRedactContactLinks", "ScrubMap"},
+			exports:     []string{"MaskPersonName", "MaskIdentifier", "HashClientIP", "ScrubOTPsAndSecrets", "ScrubText", "ScrubTextWithOptions", "ScrubOption", "ScrubCategory", "CategoryContactLink", "CategoryEmail", "CategoryNumericID", "CategoryOTPOrSecret", "CategoryPhone", "CategoryTaxID", "WithPlaceholder", "WithCategoryPlaceholder", "WithRedactContactLinks", "ScrubMap"},
 		},
 		{
 			packageName: "hmacauth",
