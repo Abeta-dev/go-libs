@@ -2,8 +2,9 @@
 
 // Package tokenmgr provides a zero-dependency, generic per-key token refresh
 // manager with singleflight anti-stampede deduplication, context-cancelable
-// waits, proactive refresh lead windows, CAS invalidation safety, and bounded
-// LRU eviction.
+// waits, proactive refresh lead windows, cold-boot cache seeding, atomic
+// singleflight forced rotation, CAS invalidation safety, and bounded LRU
+// eviction.
 package tokenmgr
 
 import (
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -81,12 +83,13 @@ type cacheEntry[K comparable, T any] struct {
 }
 
 type inflightCall[T any] struct {
-	done        chan struct{}
-	cancel      context.CancelFunc
-	waiters     int
-	invalidated bool
-	val         T
-	err         error
+	done           chan struct{}
+	cancel         context.CancelFunc
+	waiters        int
+	invalidated    bool
+	tok            Token[T]
+	err            error
+	rotatedClaimed atomic.Bool
 }
 
 // Manager caches tokens per key with anti-stampede singleflight refresh,
@@ -152,25 +155,165 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 		return zero, err
 	}
 
-	call, existing := m.inflight[key]
-	if existing {
-		call.waiters++
-		m.mu.Unlock()
-		return m.waitForCall(ctx, key, call)
+	call, callCtx := m.startOrJoinLocked(ctx, key)
+	m.mu.Unlock()
+
+	if callCtx != nil {
+		go m.executeRefresh(callCtx, key, call)
+	}
+	tok, err := m.waitForCall(ctx, key, call)
+	return tok.Value, err
+}
+
+// Seed pre-populates the in-memory cache for key with an already-persisted
+// token without invoking RefreshFunc. It returns false without modifying the
+// cache when tok has a zero expiry, is already expired or within the proactive
+// refreshBefore lead window, when a refresh for key is currently in flight, or
+// when the cache already holds a token for key with an equal or later
+// ExpiresAt. When accepted, Seed enforces WithMaxKeys LRU eviction identically
+// to post-refresh caching and returns true.
+func (m *Manager[K, T]) Seed(key K, tok Token[T]) bool {
+	now := m.nowFn()
+	if tok.ExpiresAt.IsZero() || tok.ExpiresAt.Sub(now) <= m.refreshBefore {
+		return false
 	}
 
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, inFlight := m.inflight[key]; inFlight {
+		return false
+	}
+	if elem, ok := m.entries[key]; ok {
+		entry := elem.Value.(*cacheEntry[K, T])
+		if !tok.ExpiresAt.After(entry.token.ExpiresAt) {
+			return false
+		}
+	}
+	m.putLocked(key, tok, now)
+	return true
+}
+
+// ForceRefresh atomically replaces a stale cached token for key via
+// singleflight refresh. When a fresh cached token exists and isStale is
+// non-nil, isStale is invoked outside the internal mutex (preventing
+// re-entrant deadlocks):
+//   - If isStale returns false, another caller has already rotated the token
+//     and ForceRefresh returns (cachedToken, false, nil) without calling
+//     RefreshFunc.
+//   - If isStale returns true (or isStale is nil), the cached entry is
+//     removed under a version CAS and concurrent callers coalesce onto a single
+//     RefreshFunc execution.
+//
+// When key is absent or its cached token has entered the proactive refresh
+// window, ForceRefresh coalesces onto any in-flight refresh or starts a new
+// one without invoking isStale. Across all concurrent ForceRefresh callers
+// coalesced onto the same successful refresh, rotated is true for exactly one
+// caller (enabling single-writer persistence) and false for all others. On
+// error or context cancellation, rotated is always false.
+func (m *Manager[K, T]) ForceRefresh(ctx context.Context, key K, isStale func(T) bool) (Token[T], bool, error) {
+	for {
+		call, callCtx, fresh, retry, err := m.acquireForceRefresh(ctx, key, isStale)
+		if err != nil {
+			var zero Token[T]
+			return zero, false, err
+		}
+		if retry {
+			continue
+		}
+		if call == nil {
+			return fresh, false, nil
+		}
+		if callCtx != nil {
+			go m.executeRefresh(callCtx, key, call)
+		}
+		return m.waitForForceRefresh(ctx, key, call)
+	}
+}
+
+func (m *Manager[K, T]) acquireForceRefresh(
+	ctx context.Context,
+	key K,
+	isStale func(T) bool,
+) (call *inflightCall[T], callCtx context.Context, fresh Token[T], retry bool, err error) {
+	now := m.nowFn()
+
+	m.mu.Lock()
+	if err = ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, nil, fresh, false, err
+	}
+	if elem, ok := m.entries[key]; ok {
+		entry := elem.Value.(*cacheEntry[K, T])
+		if now.Before(entry.refreshAt) {
+			if isStale != nil {
+				m.lru.MoveToFront(elem)
+				tok := entry.token
+				ver := entry.version
+				m.mu.Unlock()
+
+				if !isStale(tok.Value) {
+					return nil, nil, tok, false, nil
+				}
+				call, callCtx, retry, err = m.casInvalidateAndRefresh(ctx, key, elem, ver)
+				return call, callCtx, fresh, retry, err
+			}
+			m.lru.Remove(elem)
+			delete(m.entries, key)
+		}
+	}
+
+	call, callCtx = m.startOrJoinLocked(ctx, key)
+	m.mu.Unlock()
+	return call, callCtx, fresh, false, nil
+}
+
+func (m *Manager[K, T]) casInvalidateAndRefresh(
+	ctx context.Context,
+	key K,
+	elem *list.Element,
+	ver uint64,
+) (*inflightCall[T], context.Context, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
+	}
+	if curElem, ok := m.entries[key]; ok {
+		if curElem != elem || curElem.Value.(*cacheEntry[K, T]).version != ver {
+			return nil, nil, true, nil
+		}
+		m.lru.Remove(curElem)
+		delete(m.entries, key)
+	}
+	call, callCtx := m.startOrJoinLocked(ctx, key)
+	return call, callCtx, false, nil
+}
+
+func (m *Manager[K, T]) startOrJoinLocked(ctx context.Context, key K) (*inflightCall[T], context.Context) {
+	if call, existing := m.inflight[key]; existing {
+		call.waiters++
+		return call, nil
+	}
 	// #nosec G118 -- cancel is stored on call and always invoked in executeRefresh defer or when last waiter cancels.
 	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	call = &inflightCall[T]{
+	call := &inflightCall[T]{
 		done:    make(chan struct{}),
 		cancel:  cancel,
 		waiters: 1,
 	}
 	m.inflight[key] = call
-	m.mu.Unlock()
+	return call, callCtx
+}
 
-	go m.executeRefresh(callCtx, key, call)
-	return m.waitForCall(ctx, key, call)
+func (m *Manager[K, T]) waitForForceRefresh(ctx context.Context, key K, call *inflightCall[T]) (Token[T], bool, error) {
+	tok, err := m.waitForCall(ctx, key, call)
+	if err != nil {
+		var zero Token[T]
+		return zero, false, err
+	}
+	return tok, call.rotatedClaimed.CompareAndSwap(false, true), nil
 }
 
 func (m *Manager[K, T]) executeRefresh(callCtx context.Context, key K, call *inflightCall[T]) {
@@ -184,7 +327,7 @@ func (m *Manager[K, T]) executeRefresh(callCtx context.Context, key K, call *inf
 
 	m.mu.Lock()
 	if err == nil {
-		call.val = tok.Value
+		call.tok = tok
 	}
 	call.err = err
 	if err == nil && !call.invalidated && m.inflight[key] == call {
@@ -208,10 +351,10 @@ func (m *Manager[K, T]) invokeRefresh(ctx context.Context, key K) (tok Token[T],
 	return m.refresh(ctx, key)
 }
 
-func (m *Manager[K, T]) waitForCall(ctx context.Context, key K, call *inflightCall[T]) (T, error) {
+func (m *Manager[K, T]) waitForCall(ctx context.Context, key K, call *inflightCall[T]) (Token[T], error) {
 	select {
 	case <-call.done:
-		return call.val, call.err
+		return call.tok, call.err
 	case <-ctx.Done():
 		m.mu.Lock()
 		call.waiters--
@@ -223,7 +366,7 @@ func (m *Manager[K, T]) waitForCall(ctx context.Context, key K, call *inflightCa
 			}
 		}
 		m.mu.Unlock()
-		var zero T
+		var zero Token[T]
 		return zero, ctx.Err()
 	}
 }

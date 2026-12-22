@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tokenmgr`: Added `Seed` to pre-populate the in-memory cache with already-persisted credentials without invoking `RefreshFunc` (respecting `WithMaxKeys` LRU eviction and `WithRefreshBefore` lead-window bounds while rejecting expired, older/equal-expiry, or in-flight keys) and `ForceRefresh` for atomic version-CAS stale-token invalidation and singleflight rotation returning a refreshed `Token`, a single-winner `rotated` indicator (`true` for exactly one surviving coalesced caller to prevent duplicate persistence writes), and an error.
+
 ## [0.18.0] - 2026-12-21
 
 ### Security

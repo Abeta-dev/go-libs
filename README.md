@@ -262,7 +262,7 @@ helm upgrade --install microservice ./deploy/helm/microservice
 | `async` | `/async` | `Go`, `GoCtx`, `Parallel`, `ParallelLimit` — panic-safe goroutines and bounded concurrency orchestration |
 | `batcher` | `/batcher` | `Batcher`, `New`, `FlushFunc`, `OverflowPolicy`, `DropOldest`, `DropNewest`, `Block`, `WithFlushSize`, `WithFlushInterval`, `WithMaxBuffer`, `WithOverflowPolicy`, `WithOnError`, `WithClock`, `Enqueue`, `Flush`, `Close` — generic bounded async event batcher with O(1) ring buffer and graceful drain |
 | `fsm` | `/fsm` | `NewMachine`, `ValidateTransition`, `CanTransition` — declarative in-memory finite state machine with O(1) transitions |
-| `tokenmgr` | `/tokenmgr` | `Manager`, `New`, `Token`, `RefreshFunc`, `WithRefreshBefore`, `WithMaxKeys`, `WithClock`, `Get`, `Invalidate`, `InvalidateIf` — generic per-key anti-stampede CAS proactive token refresh manager with LRU bounds |
+| `tokenmgr` | `/tokenmgr` | `Manager`, `New`, `Token`, `RefreshFunc`, `WithRefreshBefore`, `WithMaxKeys`, `WithClock`, `Get`, `Seed`, `ForceRefresh`, `Invalidate`, `InvalidateIf` — generic per-key anti-stampede CAS proactive token refresh manager with cold-boot seeding, atomic forced rotation & LRU bounds |
 
 ---
 

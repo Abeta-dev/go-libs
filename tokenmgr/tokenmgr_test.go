@@ -450,6 +450,504 @@ func TestManager_InvalidateIfReentrantAndCASConcurrentRefresh(t *testing.T) {
 	}
 }
 
+func TestManager_SeedColdBootValidationFreshnessAndLRU(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	var calls atomic.Int32
+	mgr, err := tokenmgr.New[string, string](
+		func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+			n := calls.Add(1)
+			return tokenmgr.Token[string]{
+				Value:     fmt.Sprintf("%s-refreshed-%d", key, n),
+				ExpiresAt: clockFn().Add(30 * time.Minute),
+			}, nil
+		},
+		tokenmgr.WithRefreshBefore(2*time.Minute),
+		tokenmgr.WithMaxKeys(2),
+		tokenmgr.WithClock(clockFn),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx := context.Background()
+
+	// Reject zero, expired, equal-to-now, and within-refreshBefore tokens.
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "zero"}) {
+		t.Fatal("Seed accepted zero ExpiresAt")
+	}
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "past", ExpiresAt: clockFn().Add(-time.Minute)}) {
+		t.Fatal("Seed accepted already-expired token")
+	}
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "exact-now", ExpiresAt: clockFn()}) {
+		t.Fatal("Seed accepted token expiring at now")
+	}
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "lead-boundary", ExpiresAt: clockFn().Add(2 * time.Minute)}) {
+		t.Fatal("Seed accepted token at refreshBefore boundary")
+	}
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "inside-lead", ExpiresAt: clockFn().Add(time.Minute)}) {
+		t.Fatal("Seed accepted token inside refreshBefore lead window")
+	}
+	if mgr.Len() != 0 {
+		t.Fatalf("Len() after rejected seeds = %d, want 0", mgr.Len())
+	}
+
+	// Cold-boot seed populates cache without invoking RefreshFunc.
+	if !mgr.Seed("acct1", tokenmgr.Token[string]{Value: "db-tok-1", ExpiresAt: clockFn().Add(10 * time.Minute)}) {
+		t.Fatal("Seed rejected valid cold-boot token")
+	}
+	got, err := mgr.Get(ctx, "acct1")
+	if err != nil || got != "db-tok-1" || calls.Load() != 0 {
+		t.Fatalf("cold-boot Get = (%q, %v, calls=%d), want (db-tok-1, nil, 0)", got, err, calls.Load())
+	}
+
+	// Reject equal or older expiry when cache already holds a fresher token.
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "older", ExpiresAt: clockFn().Add(5 * time.Minute)}) {
+		t.Fatal("Seed overwrote fresher token with older expiry")
+	}
+	if mgr.Seed("acct1", tokenmgr.Token[string]{Value: "same-exp", ExpiresAt: clockFn().Add(10 * time.Minute)}) {
+		t.Fatal("Seed overwrote token with equal expiry")
+	}
+	got, err = mgr.Get(ctx, "acct1")
+	if err != nil || got != "db-tok-1" {
+		t.Fatalf("cached token changed unexpectedly: (%q, %v)", got, err)
+	}
+
+	// Accept strictly newer expiry for the same key.
+	if !mgr.Seed("acct1", tokenmgr.Token[string]{Value: "db-tok-2", ExpiresAt: clockFn().Add(20 * time.Minute)}) {
+		t.Fatal("Seed rejected token with strictly later expiry")
+	}
+	got, err = mgr.Get(ctx, "acct1")
+	if err != nil || got != "db-tok-2" || calls.Load() != 0 {
+		t.Fatalf("upgraded Seed Get = (%q, %v, calls=%d), want (db-tok-2, nil, 0)", got, err, calls.Load())
+	}
+
+	// Respect WithMaxKeys(2) LRU eviction on Seed.
+	if !mgr.Seed("acct2", tokenmgr.Token[string]{Value: "db-acct2", ExpiresAt: clockFn().Add(15 * time.Minute)}) {
+		t.Fatal("Seed(acct2) returned false")
+	}
+	// Touch acct1 so acct2 becomes LRU, then seed acct3 to evict acct2.
+	if _, err := mgr.Get(ctx, "acct1"); err != nil {
+		t.Fatalf("Get(acct1): %v", err)
+	}
+	if !mgr.Seed("acct3", tokenmgr.Token[string]{Value: "db-acct3", ExpiresAt: clockFn().Add(15 * time.Minute)}) {
+		t.Fatal("Seed(acct3) returned false")
+	}
+	if mgr.Len() != 2 {
+		t.Fatalf("Len() after LRU eviction = %d, want 2", mgr.Len())
+	}
+	// acct2 was evicted, so Get(acct2) must invoke RefreshFunc.
+	got, err = mgr.Get(ctx, "acct2")
+	if err != nil || got != "acct2-refreshed-1" || calls.Load() != 1 {
+		t.Fatalf("Get(evicted acct2) = (%q, %v, calls=%d), want (acct2-refreshed-1, nil, 1)", got, err, calls.Load())
+	}
+
+	// Proactive refresh still triggers after seeded token enters lead window.
+	advance(18 * time.Minute)
+	got, err = mgr.Get(ctx, "acct1")
+	if err != nil || got != "acct1-refreshed-2" || calls.Load() != 2 {
+		t.Fatalf("post-lead Get(acct1) = (%q, %v, calls=%d), want (acct1-refreshed-2, nil, 2)", got, err, calls.Load())
+	}
+
+	// Seed refuses to overwrite while a refresh for key is in flight.
+	inFlightStarted := make(chan struct{})
+	inFlightRelease := make(chan struct{})
+	inFlightMgr, err := tokenmgr.New[string, string](func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+		close(inFlightStarted)
+		<-inFlightRelease
+		return tokenmgr.Token[string]{Value: "live-refresh", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	})
+	if err != nil {
+		t.Fatalf("New(inFlightMgr): %v", err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		v, _ := inFlightMgr.Get(ctx, "busy")
+		done <- v
+	}()
+	<-inFlightStarted
+	if inFlightMgr.Seed("busy", tokenmgr.Token[string]{Value: "stale-db", ExpiresAt: time.Now().Add(2 * time.Hour)}) {
+		t.Fatal("Seed accepted token while refresh was in flight")
+	}
+	close(inFlightRelease)
+	if v := <-done; v != "live-refresh" {
+		t.Fatalf("in-flight refresh result = %q, want live-refresh", v)
+	}
+}
+
+func TestManager_ForceRefreshStampedeSingleWinner(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var refreshCalls atomic.Int32
+
+	mgr, err := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+		n := refreshCalls.Add(1)
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		return tokenmgr.Token[string]{
+			Value:     fmt.Sprintf("%s-rotated-%d", key, n),
+			ExpiresAt: time.Now().Add(time.Hour),
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Pre-populate stale token (simulating a cold-boot seeded token that later receives 401).
+	if !mgr.Seed("acct", tokenmgr.Token[string]{Value: "stale-1", ExpiresAt: time.Now().Add(time.Hour)}) {
+		t.Fatal("Seed returned false")
+	}
+
+	const workers = 20
+	type outcome struct {
+		tok     tokenmgr.Token[string]
+		rotated bool
+		err     error
+	}
+	outcomes := make([]outcome, workers)
+	ready := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(workers)
+
+	for i := range workers {
+		go func(idx int) {
+			defer wg.Done()
+			<-ready
+			tok, rotated, err := mgr.ForceRefresh(ctx, "acct", func(v string) bool {
+				return v == "stale-1"
+			})
+			outcomes[idx] = outcome{tok: tok, rotated: rotated, err: err}
+		}(i)
+	}
+
+	close(ready)
+	<-started
+	// Allow concurrent waiters to coalesce onto the single in-flight refresh.
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if got := refreshCalls.Load(); got != 1 {
+		t.Fatalf("RefreshFunc called %d times under %d-way stampede, want exactly 1", got, workers)
+	}
+
+	rotatedCount := 0
+	for i, res := range outcomes {
+		if res.err != nil {
+			t.Fatalf("worker %d err = %v, want nil", i, res.err)
+		}
+		if res.tok.Value != "acct-rotated-1" || res.tok.ExpiresAt.IsZero() {
+			t.Fatalf("worker %d tok = %+v, want acct-rotated-1 with non-zero ExpiresAt", i, res.tok)
+		}
+		if res.rotated {
+			rotatedCount++
+		}
+	}
+	if rotatedCount != 1 {
+		t.Fatalf("rotated==true count = %d, want exactly 1", rotatedCount)
+	}
+
+	// Late caller with the same stale token sees already-rotated cache without refreshing.
+	lateTok, lateRotated, err := mgr.ForceRefresh(ctx, "acct", func(v string) bool {
+		return v == "stale-1"
+	})
+	if err != nil || lateRotated || lateTok.Value != "acct-rotated-1" || refreshCalls.Load() != 1 {
+		t.Fatalf("late ForceRefresh = (%+v, rotated=%v, err=%v, calls=%d)", lateTok, lateRotated, err, refreshCalls.Load())
+	}
+}
+
+func TestManager_ForceRefreshEdgeCasesCASAndCancellation(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	clockFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+
+	var calls atomic.Int32
+	mgr, err := tokenmgr.New[string, string](
+		func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+			n := calls.Add(1)
+			return tokenmgr.Token[string]{
+				Value:     fmt.Sprintf("%s-v%d", key, n),
+				ExpiresAt: clockFn().Add(10 * time.Minute),
+			}, nil
+		},
+		tokenmgr.WithRefreshBefore(2*time.Minute),
+		tokenmgr.WithClock(clockFn),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// 1. Pre-canceled context returns ctx.Err() without invoking isStale or RefreshFunc.
+	canceled, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	predCalled := false
+	tok, rotated, err := mgr.ForceRefresh(canceled, "missing", func(string) bool {
+		predCalled = true
+		return true
+	})
+	if !errors.Is(err, context.Canceled) || rotated || tok.Value != "" || predCalled || calls.Load() != 0 {
+		t.Fatalf("pre-canceled ForceRefresh = (%+v, %v, %v, pred=%v, calls=%d)", tok, rotated, err, predCalled, calls.Load())
+	}
+
+	// 2. Absent key refreshes immediately without invoking isStale.
+	tok, rotated, err = mgr.ForceRefresh(ctx, "cold", func(string) bool {
+		predCalled = true
+		return false
+	})
+	if err != nil || !rotated || tok.Value != "cold-v1" || predCalled || calls.Load() != 1 {
+		t.Fatalf("cold ForceRefresh = (%+v, rotated=%v, err=%v, pred=%v, calls=%d)", tok, rotated, err, predCalled, calls.Load())
+	}
+
+	// 3. Unconditional isStale==nil forces a refresh even when cached token is fresh.
+	tok, rotated, err = mgr.ForceRefresh(ctx, "cold", nil)
+	if err != nil || !rotated || tok.Value != "cold-v2" || calls.Load() != 2 {
+		t.Fatalf("unconditional ForceRefresh = (%+v, rotated=%v, err=%v, calls=%d)", tok, rotated, err, calls.Load())
+	}
+
+	// 4. Context canceled during isStale must NOT invalidate the cached token.
+	cMid, cancelMid := context.WithCancel(ctx)
+	tok, rotated, err = mgr.ForceRefresh(cMid, "cold", func(v string) bool {
+		cancelMid()
+		return v == "cold-v2"
+	})
+	if !errors.Is(err, context.Canceled) || rotated || tok.Value != "" {
+		t.Fatalf("mid-predicate cancel ForceRefresh = (%+v, %v, %v)", tok, rotated, err)
+	}
+	if v, err := mgr.Get(ctx, "cold"); err != nil || v != "cold-v2" || calls.Load() != 2 {
+		t.Fatalf("mid-predicate cancel corrupted cache: (%q, %v, calls=%d)", v, err, calls.Load())
+	}
+
+	// 5. Re-entrant isStale calling mgr.Len() and mgr.Get() must NOT deadlock.
+	reentrantDone := make(chan error, 1)
+	go func() {
+		_, _, err := mgr.ForceRefresh(ctx, "cold", func(v string) bool {
+			if mgr.Len() < 1 {
+				return false
+			}
+			_, _ = mgr.Get(ctx, "other")
+			return v == "cold-v2"
+		})
+		reentrantDone <- err
+	}()
+	select {
+	case err := <-reentrantDone:
+		if err != nil {
+			t.Fatalf("re-entrant ForceRefresh err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ForceRefresh deadlocked on re-entrant predicate")
+	}
+
+	// 6. Concurrent replacement while isStale is blocked fails CAS, retries, and returns the newer token without extra refresh.
+	// Current cached value for "cold" is "cold-v4" ("other" took v3, re-entrant ForceRefresh took v4).
+	curVal, err := mgr.Get(ctx, "cold")
+	if err != nil {
+		t.Fatalf("Get(cold): %v", err)
+	}
+	predEntered := make(chan struct{})
+	predRelease := make(chan struct{})
+	var casTok tokenmgr.Token[string]
+	var casRotated bool
+	var casErr error
+	casDone := make(chan struct{})
+	go func() {
+		defer close(casDone)
+		casTok, casRotated, casErr = mgr.ForceRefresh(ctx, "cold", func(v string) bool {
+			if v == curVal {
+				close(predEntered)
+				<-predRelease
+				return true
+			}
+			return false
+		})
+	}()
+	<-predEntered
+	// Rotate "cold" via another caller while first caller is inside isStale.
+	newerTok, newerRotated, err := mgr.ForceRefresh(ctx, "cold", func(v string) bool { return v == curVal })
+	if err != nil || !newerRotated {
+		t.Fatalf("concurrent ForceRefresh = (%+v, %v, %v)", newerTok, newerRotated, err)
+	}
+	callsAfterRotate := calls.Load()
+	close(predRelease)
+	<-casDone
+	if casErr != nil || casRotated || casTok.Value != newerTok.Value || calls.Load() != callsAfterRotate {
+		t.Fatalf("CAS retry ForceRefresh = (%+v, rotated=%v, err=%v, calls=%d vs %d)", casTok, casRotated, casErr, calls.Load(), callsAfterRotate)
+	}
+
+	// 7. Entry deleted concurrently while isStale runs still triggers a clean refresh.
+	delEntered := make(chan struct{})
+	delRelease := make(chan struct{})
+	delDone := make(chan struct{})
+	var delTok tokenmgr.Token[string]
+	var delRotated bool
+	var delErr error
+	go func() {
+		defer close(delDone)
+		delTok, delRotated, delErr = mgr.ForceRefresh(ctx, "cold", func(v string) bool {
+			close(delEntered)
+			<-delRelease
+			return v == newerTok.Value
+		})
+	}()
+	<-delEntered
+	mgr.Invalidate("cold")
+	close(delRelease)
+	<-delDone
+	if delErr != nil || !delRotated || delTok.Value == "" || delTok.Value == newerTok.Value {
+		t.Fatalf("post-delete ForceRefresh = (%+v, rotated=%v, err=%v)", delTok, delRotated, delErr)
+	}
+
+	// 8. Cached token past proactive refresh window refreshes even when isStale returns false.
+	advance(8 * time.Minute)
+	expTok, expRotated, err := mgr.ForceRefresh(ctx, "cold", func(string) bool { return false })
+	if err != nil || !expRotated || expTok.Value == delTok.Value {
+		t.Fatalf("expired-window ForceRefresh = (%+v, rotated=%v, err=%v)", expTok, expRotated, err)
+	}
+
+	// 9. Starter cancels context while coalesced waiter survives -> surviving waiter claims rotated=true.
+	handoffStarted := make(chan struct{})
+	handoffRelease := make(chan struct{})
+	var handoffCalls atomic.Int32
+	handoffMgr, err := tokenmgr.New[string, string](func(c context.Context, _ string) (tokenmgr.Token[string], error) {
+		handoffCalls.Add(1)
+		close(handoffStarted)
+		select {
+		case <-handoffRelease:
+			return tokenmgr.Token[string]{Value: "handoff-tok", ExpiresAt: time.Now().Add(time.Hour)}, nil
+		case <-c.Done():
+			return tokenmgr.Token[string]{}, c.Err()
+		}
+	})
+	if err != nil {
+		t.Fatalf("New(handoffMgr): %v", err)
+	}
+	cStarter, cancelStarter := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	var errStarter, errWaiter error
+	var rotStarter, rotWaiter bool
+	var tokWaiter tokenmgr.Token[string]
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, rotStarter, errStarter = handoffMgr.ForceRefresh(cStarter, "k", nil)
+	}()
+	<-handoffStarted
+	go func() {
+		defer wg.Done()
+		tokWaiter, rotWaiter, errWaiter = handoffMgr.ForceRefresh(ctx, "k", nil)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	cancelStarter()
+	time.Sleep(15 * time.Millisecond)
+	close(handoffRelease)
+	wg.Wait()
+
+	if !errors.Is(errStarter, context.Canceled) || rotStarter {
+		t.Fatalf("starter = (rotated=%v, err=%v), want (false, context.Canceled)", rotStarter, errStarter)
+	}
+	if errWaiter != nil || !rotWaiter || tokWaiter.Value != "handoff-tok" || handoffCalls.Load() != 1 {
+		t.Fatalf("surviving waiter = (%+v, rotated=%v, err=%v, calls=%d)", tokWaiter, rotWaiter, errWaiter, handoffCalls.Load())
+	}
+
+	// 10. Refresh error, invalid expiry, and panic all return zero token with rotated=false.
+	errMgr, err := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+		switch key {
+		case "err":
+			return tokenmgr.Token[string]{}, errors.New("idp failure")
+		case "expired":
+			return tokenmgr.Token[string]{Value: "leaked", ExpiresAt: time.Now().Add(-time.Second)}, nil
+		default:
+			panic("refresh crash")
+		}
+	})
+	if err != nil {
+		t.Fatalf("New(errMgr): %v", err)
+	}
+	if got, rot, err := errMgr.ForceRefresh(ctx, "err", nil); err == nil || rot || got.Value != "" {
+		t.Fatalf("err ForceRefresh = (%+v, %v, %v)", got, rot, err)
+	}
+	if got, rot, err := errMgr.ForceRefresh(ctx, "expired", nil); !errors.Is(err, tokenmgr.ErrInvalidExpiry) || rot || got.Value != "" {
+		t.Fatalf("expired ForceRefresh = (%+v, %v, %v)", got, rot, err)
+	}
+	if got, rot, err := errMgr.ForceRefresh(ctx, "panic", nil); err == nil || rot || got.Value != "" {
+		t.Fatalf("panic ForceRefresh = (%+v, %v, %v)", got, rot, err)
+	}
+
+	// 11. ForceRefresh coalesces onto an in-flight Get refresh with exactly one rotated=true winner.
+	coalesceStarted := make(chan struct{})
+	coalesceRelease := make(chan struct{})
+	var coalesceCalls atomic.Int32
+	coalesceMgr, err := tokenmgr.New[string, string](func(_ context.Context, _ string) (tokenmgr.Token[string], error) {
+		coalesceCalls.Add(1)
+		close(coalesceStarted)
+		<-coalesceRelease
+		return tokenmgr.Token[string]{Value: "shared-tok", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	})
+	if err != nil {
+		t.Fatalf("New(coalesceMgr): %v", err)
+	}
+	var cwg sync.WaitGroup
+	var getVal string
+	var getErr error
+	var fr1, fr2 tokenmgr.Token[string]
+	var rot1, rot2 bool
+	var ferr1, ferr2 error
+	cwg.Add(3)
+	go func() {
+		defer cwg.Done()
+		getVal, getErr = coalesceMgr.Get(ctx, "k")
+	}()
+	<-coalesceStarted
+	go func() {
+		defer cwg.Done()
+		fr1, rot1, ferr1 = coalesceMgr.ForceRefresh(ctx, "k", nil)
+	}()
+	go func() {
+		defer cwg.Done()
+		fr2, rot2, ferr2 = coalesceMgr.ForceRefresh(ctx, "k", nil)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	close(coalesceRelease)
+	cwg.Wait()
+	if coalesceCalls.Load() != 1 || getErr != nil || getVal != "shared-tok" {
+		t.Fatalf("coalesce Get = (%q, %v, calls=%d)", getVal, getErr, coalesceCalls.Load())
+	}
+	if ferr1 != nil || ferr2 != nil || fr1.Value != "shared-tok" || fr2.Value != "shared-tok" || rot1 == rot2 {
+		t.Fatalf("coalesce ForceRefresh = ((%q,%v,%v), (%q,%v,%v)), want exactly one rotated=true", fr1.Value, rot1, ferr1, fr2.Value, rot2, ferr2)
+	}
+}
+
 func ExampleManager() {
 	mgr, _ := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
 		return tokenmgr.Token[string]{
@@ -462,4 +960,42 @@ func ExampleManager() {
 	fmt.Println(tok)
 	// Output:
 	// tok_providerA
+}
+
+func ExampleManager_Seed() {
+	mgr, _ := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+		return tokenmgr.Token[string]{
+			Value:     "refreshed_" + key,
+			ExpiresAt: time.Now().Add(time.Hour),
+		}, nil
+	})
+
+	accepted := mgr.Seed("providerA", tokenmgr.Token[string]{
+		Value:     "persisted_tok",
+		ExpiresAt: time.Now().Add(30 * time.Minute),
+	})
+	tok, _ := mgr.Get(context.Background(), "providerA")
+	fmt.Println(accepted, tok)
+	// Output:
+	// true persisted_tok
+}
+
+func ExampleManager_ForceRefresh() {
+	mgr, _ := tokenmgr.New[string, string](func(_ context.Context, key string) (tokenmgr.Token[string], error) {
+		return tokenmgr.Token[string]{
+			Value:     "fresh_" + key,
+			ExpiresAt: time.Now().Add(time.Hour),
+		}, nil
+	})
+
+	mgr.Seed("providerA", tokenmgr.Token[string]{
+		Value:     "stale_tok",
+		ExpiresAt: time.Now().Add(30 * time.Minute),
+	})
+	tok, rotated, _ := mgr.ForceRefresh(context.Background(), "providerA", func(v string) bool {
+		return v == "stale_tok"
+	})
+	fmt.Println(tok.Value, rotated)
+	// Output:
+	// fresh_providerA true
 }
