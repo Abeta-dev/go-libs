@@ -1780,8 +1780,8 @@ func main() {
         name: "buildinfo",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency process build & VCS metadata extraction from runtime/debug.ReadBuildInfo, linker-flag override merging, and flat map adapters for health and metrics.",
-        exports: ["Info", "Current", "Merge", "ShortCommit", "AppVersion", "Map", "AnyMap"]
+        desc: "Zero-dependency process build & VCS metadata extraction from runtime/debug.ReadBuildInfo, linker-flag override merging, HTTP-safe response header formatting, and flat map adapters for health and metrics.",
+        exports: ["Info", "Current", "Merge", "ShortCommit", "AppVersion", "HeaderValue", "Map", "AnyMap"]
       },
       {
         name: "cache",
@@ -1815,8 +1815,8 @@ func main() {
         name: "configlayer",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency generic layered configuration resolver supporting last-wins and most-restrictive merge policies, string allowlists, and hard bounds clamping.",
-        exports: ["MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"]
+        desc: "Zero-dependency generic layered configuration resolver supporting last-wins, most-restrictive, and monotonic positive-cap merge policies, 64-bit integer rules, string allowlists, and hard bounds clamping.",
+        exports: ["MergePolicy", "PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"]
       },
       {
         name: "cryptoutil",
@@ -1878,8 +1878,8 @@ func main() {
         name: "fileguard",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency deep upload content verifier sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
-        exports: ["Verify", "New", "Verifier", "Result", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
+        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
+        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
       },
       {
         name: "fsm",
@@ -2088,8 +2088,8 @@ func main() {
         name: "runtimesettings",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source adapters, fail-safe last-known-good fallback, and clamped typed accessors (Int, Float64, Duration, Bool, String).",
-        exports: ["Source", "FuncSource", "MapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String"]
+        desc: "Zero-dependency singleflight TTL-cached runtime settings store with pluggable Source/WritableSource adapters, fail-safe last-known-good fallback, clamped typed accessors, schema-typed writable Registry with secret redaction, and optional stdlib admin HTTP handler.",
+        exports: ["Source", "FuncSource", "MapSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "Int", "Float64", "Duration", "Bool", "String", "Kind", "Definition", "Entry", "Registry", "NewRegistry", "NewHTTPHandler", "WithActorFunc", "WithMaxBodyBytes"]
       },
       {
         name: "securityheaders",

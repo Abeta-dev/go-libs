@@ -228,12 +228,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "configlayer",
 			document:    "README.md",
-			exports:     []string{"MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+			exports:     []string{"MergePolicy", "PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"},
 		},
 		{
 			packageName: "configlayer",
 			document:    "configlayer/README.md",
-			exports:     []string{"IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+			exports:     []string{"PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"},
 		},
 		{
 			packageName: "geoutil",
@@ -323,12 +323,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fileguard",
 			document:    "README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "fileguard",
 			document:    "fileguard/README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "oauthstate",
@@ -373,12 +373,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "runtimesettings",
 			document:    "README.md",
-			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+			exports:     []string{"Source", "MapSource", "FuncSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "WithClock", "Kind", "Definition", "Entry", "Registry", "NewRegistry", "NewHTTPHandler", "HTTPOption", "WithActorFunc", "WithMaxBodyBytes"},
 		},
 		{
 			packageName: "runtimesettings",
 			document:    "runtimesettings/README.md",
-			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+			exports:     []string{"Source", "MapSource", "FuncSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "WithClock", "Kind", "KindInt", "KindFloat", "KindBool", "KindString", "KindDuration", "KindEnum", "RedactedValue", "Definition", "Entry", "Registry", "NewRegistry", "ErrNilStore", "ErrUnknownKey", "ErrInvalidDefinition", "ErrInvalidValue", "ErrReadOnlySource", "DefaultMaxHTTPBodyBytes", "HTTPOption", "WithActorFunc", "WithMaxBodyBytes", "NewHTTPHandler"},
 		},
 		{
 			packageName: "idgen",
