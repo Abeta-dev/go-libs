@@ -2165,8 +2165,8 @@ func main() {
         name: "tokenmgr",
         category: "resilience",
         coverage: "100.0%",
-        desc: "Zero-dependency generic per-key CAS anti-stampede proactive token refresh manager with context-cancelable singleflight waits and bounded LRU eviction.",
-        exports: ["Manager", "New", "Token", "RefreshFunc", "WithRefreshBefore", "WithMaxKeys", "WithClock", "Get", "Invalidate", "InvalidateIf"]
+        desc: "Zero-dependency generic per-key CAS anti-stampede proactive token refresh manager with cold-boot Seed, atomic singleflight ForceRefresh, context-cancelable waits, and bounded LRU eviction.",
+        exports: ["Manager", "New", "Token", "RefreshFunc", "WithRefreshBefore", "WithMaxKeys", "WithClock", "Get", "Seed", "ForceRefresh", "Invalidate", "InvalidateIf"]
       },
       {
         name: "urlguard",

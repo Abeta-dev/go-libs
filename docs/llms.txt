@@ -51,7 +51,7 @@ npx skills add abeta-dev/go-libs
 - `github.com/abeta-dev/go-libs/batcher` (`@v0.18.0`): Zero-dependency generic bounded async event batcher with O(1) ring buffer, configurable overflow policies (`Block`, `DropNewest`, `DropOldest`), panic-isolated flush execution, and graceful shutdown drain.
   - Exports: `batcher.Batcher[T]`, `batcher.New[T]`, `batcher.FlushFunc[T]`, `batcher.OverflowPolicy`, `batcher.Block`, `batcher.DropNewest`, `batcher.DropOldest`, `batcher.Stats`, `batcher.WithFlushSize`, `batcher.WithFlushInterval`, `batcher.WithMaxBuffer`, `batcher.WithOverflowPolicy`, `batcher.WithFlushTimeout`, `batcher.WithOnError`, `batcher.WithClock`, `batcher.WithTicker`, `Enqueue`, `Flush`, `Close`, `Len`.
 - `github.com/abeta-dev/go-libs/tokenmgr` (`@v0.18.0`): Zero-dependency generic per-key CAS anti-stampede proactive token refresh manager with context-cancelable singleflight waits and bounded LRU eviction.
-  - Exports: `tokenmgr.Manager[K, T]`, `tokenmgr.New[K, T]`, `tokenmgr.Token[T]`, `tokenmgr.RefreshFunc[K, T]`, `tokenmgr.WithRefreshBefore`, `tokenmgr.WithMaxKeys`, `tokenmgr.WithClock`, `Get`, `Invalidate`, `InvalidateIf`, `Len`, `Clear`.
+  - Exports: `tokenmgr.Manager[K, T]`, `tokenmgr.New[K, T]`, `tokenmgr.Token[T]`, `tokenmgr.RefreshFunc[K, T]`, `tokenmgr.WithRefreshBefore`, `tokenmgr.WithMaxKeys`, `tokenmgr.WithClock`, `Get`, `Seed`, `ForceRefresh`, `Invalidate`, `InvalidateIf`, `Len`, `Clear`.
 
 - `github.com/abeta-dev/go-libs/retry` (`@v0.18.0`): Context-aware backoff and retry execution algorithms with non-retryable error classification.
   - Exports: `retry.Do`, `retry.DoWithResult[T]`, `retry.Config`, `retry.Constant`, `retry.Linear`, `retry.Exponential`, `retry.ExponentialJitter`, `retry.MarkPermanent`, `retry.IsPermanent`.

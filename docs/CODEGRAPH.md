@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.18.0`) |
 | **Indexed Go Packages** | `64` (`51` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1577` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1579` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -77,7 +77,7 @@ This deterministic AST index maps every production package, internal/external de
 | `telemetry` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/semconv/v1.24.0`, `go.opentelemetry.io/otel/trace`, `go.opentelemetry.io/otel/trace/noop` | 20 |
 | `tenantguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 12 |
 | `timeutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
-| `tokenmgr` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
+| `tokenmgr` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 18 |
 | `urlguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 29 |
 | `uuidutil` | 0 | 0 | _none (pure leaf)_ | `github.com/google/uuid` | 11 |
 | `validation` | 0 | 0 | _none (pure leaf)_ | `github.com/go-playground/validator/v10` | 2 |
@@ -441,11 +441,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseTime` (`timeutil/timeutil.go:38`), `NowIn` (`timeutil/timeutil.go:54`), `FormatIn` (`timeutil/timeutil.go:63`), `StartOfDay` (`timeutil/timeutil.go:74`), `EndOfDay` (`timeutil/timeutil.go:83`), `DateOnly` (`timeutil/timeutil.go:93`), `ParseISODate` (`timeutil/timeutil.go:102`), `AddBusinessDays` (`timeutil/timeutil.go:187`), `BusinessDays` (`timeutil/timeutil.go:207`), `BusinessDaysBetween` (`timeutil/timeutil.go:214`), `CalendarDaysBetween` (`timeutil/timeutil.go:250`), `FiscalYearRange` (`timeutil/timeutil.go:264`)
 - **Constants / Vars**: `ErrInvalidTimeFormat` (`timeutil/timeutil.go:12`), `CommonLayouts` (`timeutil/timeutil.go:15`)
 
-### `tokenmgr` (16 symbols)
+### `tokenmgr` (18 symbols)
 
-- **Types / Interfaces / Structs**: `Token` (`tokenmgr/tokenmgr.go:29`), `RefreshFunc` (`tokenmgr/tokenmgr.go:35`), `Option` (`tokenmgr/tokenmgr.go:44`), `Manager` (`tokenmgr/tokenmgr.go:94`)
-- **Functions / Methods**: `WithRefreshBefore` (`tokenmgr/tokenmgr.go:48`), `WithMaxKeys` (`tokenmgr/tokenmgr.go:58`), `WithClock` (`tokenmgr/tokenmgr.go:68`), `New` (`tokenmgr/tokenmgr.go:108`), `*Manager.Get` (`tokenmgr/tokenmgr.go:135`), `*Manager.Invalidate` (`tokenmgr/tokenmgr.go:264`), `*Manager.InvalidateIf` (`tokenmgr/tokenmgr.go:276`), `*Manager.Len` (`tokenmgr/tokenmgr.go:319`), `*Manager.Clear` (`tokenmgr/tokenmgr.go:327`)
-- **Constants / Vars**: `DefaultMaxKeys` (`tokenmgr/tokenmgr.go:19`), `ErrNilRefreshFunc` (`tokenmgr/tokenmgr.go:23`), `ErrInvalidExpiry` (`tokenmgr/tokenmgr.go:25`)
+- **Types / Interfaces / Structs**: `Token` (`tokenmgr/tokenmgr.go:31`), `RefreshFunc` (`tokenmgr/tokenmgr.go:37`), `Option` (`tokenmgr/tokenmgr.go:46`), `Manager` (`tokenmgr/tokenmgr.go:98`)
+- **Functions / Methods**: `WithRefreshBefore` (`tokenmgr/tokenmgr.go:50`), `WithMaxKeys` (`tokenmgr/tokenmgr.go:60`), `WithClock` (`tokenmgr/tokenmgr.go:70`), `New` (`tokenmgr/tokenmgr.go:112`), `*Manager.Get` (`tokenmgr/tokenmgr.go:152`), `*Manager.Seed` (`tokenmgr/tokenmgr.go:194`), `*Manager.ForceRefresh` (`tokenmgr/tokenmgr.go:239`), `*Manager.Invalidate` (`tokenmgr/tokenmgr.go:435`), `*Manager.InvalidateIf` (`tokenmgr/tokenmgr.go:450`), `*Manager.Len` (`tokenmgr/tokenmgr.go:496`), `*Manager.Clear` (`tokenmgr/tokenmgr.go:507`)
+- **Constants / Vars**: `DefaultMaxKeys` (`tokenmgr/tokenmgr.go:21`), `ErrNilRefreshFunc` (`tokenmgr/tokenmgr.go:25`), `ErrInvalidExpiry` (`tokenmgr/tokenmgr.go:27`)
 
 ### `urlguard` (29 symbols)
 
@@ -474,7 +474,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1577` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.18.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 64-package module (`1579` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)
