@@ -26,3 +26,24 @@ func ExampleResolveInt() {
 	// Output:
 	// 100 org false
 }
+
+func ExampleResolveInt64() {
+	globalCap := int64(0) // unlimited
+	orgCap := int64(500_000)
+	teamCap := int64(250_000)
+	userRelax := int64(0) // cannot relax an established positive cap
+	res := configlayer.ResolveInt64(
+		configlayer.Int64Rule{
+			Key:     "max_budget_minor",
+			Default: 0,
+			Policy:  configlayer.PolicyPositiveCap,
+		},
+		configlayer.Layer[int64]{Name: "global", Value: &globalCap},
+		configlayer.Layer[int64]{Name: "org", Value: &orgCap},
+		configlayer.Layer[int64]{Name: "team", Value: &teamCap},
+		configlayer.Layer[int64]{Name: "user", Value: &userRelax},
+	)
+	fmt.Println(res.Value, res.WinningLayer, res.Clamped)
+	// Output:
+	// 250000 team false
+}

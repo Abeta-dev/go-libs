@@ -193,6 +193,7 @@ jobs:
           go test -fuzz=^FuzzMatchPath$ -fuzztime=100000x ./impersonation
           go test -fuzz=^FuzzEvaluateRequest$ -fuzztime=100000x ./impersonation
           go test -fuzz=^FuzzVerify$ -fuzztime=100000x ./fileguard
+          go test -fuzz=^FuzzStripImageMetadata$ -fuzztime=100000x ./fileguard
           go test -fuzz=^FuzzScrubText$ -fuzztime=100000x ./piimask
           go test -fuzz=^FuzzParse$ -fuzztime=100000x ./csvimport
           go test -fuzz=^FuzzSignedToken$ -fuzztime=100000x ./cryptoutil
