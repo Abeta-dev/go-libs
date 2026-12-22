@@ -12,9 +12,12 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"net/url"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 var macroContentTypeSignatures = []string{
@@ -146,25 +149,86 @@ func inspectContentTypesXML(raw []byte, entryName string, allowMacros bool) erro
 	})
 }
 
-func inspectRelsXML(raw []byte, entryName string, allowMacros bool) error {
+func inspectRelsXML(raw []byte, entryName string, cfg config) error {
 	return walkOOXML(raw, entryName, func(t xml.StartElement) error {
 		if !strings.EqualFold(t.Name.Local, "Relationship") {
 			return nil
 		}
-		return checkRelationshipAttrs(t.Attr, entryName, allowMacros)
+		return checkRelationshipAttrs(t.Attr, entryName, cfg)
 	})
 }
 
-func checkRelationshipAttrs(attrs []xml.Attr, entryName string, allowMacros bool) error {
-	for _, attr := range attrs {
-		if strings.EqualFold(attr.Name.Local, "TargetMode") && strings.EqualFold(strings.TrimSpace(attr.Value), "External") {
-			return fmt.Errorf("%w: external relationship forbidden in %q", ErrUnsafeContent, entryName)
+type relAttrSet struct {
+	relType, target                      string
+	seenTargetMode, seenType, seenTarget bool
+	ambiguous                            bool
+	isExternal                           bool
+}
+
+func (s *relAttrSet) record(attr xml.Attr) {
+	switch {
+	case strings.EqualFold(attr.Name.Local, "TargetMode"):
+		s.ambiguous = s.ambiguous || s.seenTargetMode || attr.Name.Space != ""
+		s.seenTargetMode = true
+		if strings.EqualFold(strings.TrimSpace(attr.Value), "External") {
+			s.isExternal = true
 		}
-		if !allowMacros && strings.EqualFold(attr.Name.Local, "Type") && containsAnySubstring(strings.ToLower(attr.Value), dangerousRelTypeSignatures) {
+	case strings.EqualFold(attr.Name.Local, "Type"):
+		s.ambiguous = s.ambiguous || s.seenType || attr.Name.Space != ""
+		s.seenType = true
+		s.relType = attr.Value
+	case strings.EqualFold(attr.Name.Local, "Target"):
+		s.ambiguous = s.ambiguous || s.seenTarget || attr.Name.Space != ""
+		s.seenTarget = true
+		s.target = attr.Value
+	}
+}
+
+func checkRelationshipAttrs(attrs []xml.Attr, entryName string, cfg config) error {
+	var state relAttrSet
+	for _, attr := range attrs {
+		if !cfg.allowMacros && strings.EqualFold(attr.Name.Local, "Type") &&
+			containsAnySubstring(strings.ToLower(attr.Value), dangerousRelTypeSignatures) {
 			return fmt.Errorf("%w: macro relationship declared in %q", ErrMacroDetected, entryName)
 		}
+		state.record(attr)
+	}
+	if state.ambiguous {
+		return fmt.Errorf("%w: ambiguous relationship attribute in %q", ErrUnsafeContent, entryName)
+	}
+	if state.isExternal && (!cfg.allowExternalOOXMLHyperlinks || !isSafeExternalHyperlinkRel(state.relType, state.target)) {
+		return fmt.Errorf("%w: external relationship forbidden in %q", ErrUnsafeContent, entryName)
 	}
 	return nil
+}
+
+func isSafeExternalHyperlinkRel(relType, target string) bool {
+	trimmed := strings.TrimSpace(relType)
+	if !strings.EqualFold(trimmed, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink") &&
+		!strings.EqualFold(trimmed, "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink") {
+		return false
+	}
+	return isStrictHTTPURL(target)
+}
+
+func isStrictHTTPURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] <= 0x20 || raw[i] == 0x7f || raw[i] == '\\' {
+			return false
+		}
+	}
+	lower := strings.ToLower(raw)
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "https" || u.Scheme == "http") && u.Opaque == "" && u.User == nil && u.Hostname() != ""
 }
 
 func containsAnySubstring(lower string, sigs []string) bool {
@@ -205,6 +269,12 @@ func maxArchiveUncompressedBudget(compressedSize int64, cfg config) int64 {
 	return budget
 }
 
+const (
+	archivePathExplicit uint8 = 1 << iota
+	archivePathFile
+	archivePathImplicitDir
+)
+
 func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, totalUncompressed int64, err error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -215,27 +285,55 @@ func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, tot
 	}
 
 	budget := maxArchiveUncompressedBudget(int64(len(data)), cfg)
-	seen := make(map[string]struct{}, len(zr.File))
+	seen := make(map[string]uint8, len(zr.File))
 	var parts ooxmlParts
 	for _, f := range zr.File {
+		isDir := f.Mode().IsDir()
 		cleanLower, pathErr := validateArchiveEntryPath(f, cfg.allowMacros)
 		if pathErr != nil {
 			return "", 0, 0, pathErr
 		}
-		if _, dup := seen[cleanLower]; dup {
-			return "", 0, 0, fmt.Errorf("%w: duplicate archive entry %q", ErrUnsafeContent, f.Name)
+		if dupErr := recordArchivePath(seen, cleanLower, isDir, f.Name); dupErr != nil {
+			return "", 0, 0, dupErr
 		}
-		seen[cleanLower] = struct{}{}
 
-		inflated, entryErr := inspectArchiveEntryContent(f, cleanLower, cfg.allowMacros, budget-totalUncompressed)
+		inflated, entryErr := inspectArchiveEntryContent(f, cleanLower, isDir, cfg, budget-totalUncompressed)
 		if entryErr != nil {
 			return "", 0, 0, entryErr
 		}
 		totalUncompressed += inflated
-		parts.record(cleanLower)
+		if !isDir {
+			parts.record(cleanLower)
+		}
 	}
 
 	return resolveOOXMLMIME(parts.contentTypes, parts.word, parts.xl, parts.ppt), len(zr.File), totalUncompressed, nil
+}
+
+func recordArchivePath(seen map[string]uint8, cleanLower string, isDir bool, rawName string) error {
+	flags := seen[cleanLower]
+	if flags&archivePathExplicit != 0 {
+		return fmt.Errorf("%w: duplicate archive entry %q", ErrUnsafeContent, rawName)
+	}
+	if !isDir && flags&archivePathImplicitDir != 0 {
+		return fmt.Errorf("%w: duplicate archive entry %q conflicts with directory path", ErrUnsafeContent, rawName)
+	}
+	for i := 0; i < len(cleanLower); i++ {
+		if cleanLower[i] != '/' {
+			continue
+		}
+		ancestor := cleanLower[:i]
+		if seen[ancestor]&archivePathFile != 0 {
+			return fmt.Errorf("%w: duplicate archive entry %q conflicts with file path %q", ErrUnsafeContent, rawName, ancestor)
+		}
+		seen[ancestor] |= archivePathImplicitDir
+	}
+	flags |= archivePathExplicit
+	if !isDir {
+		flags |= archivePathFile
+	}
+	seen[cleanLower] = flags
+	return nil
 }
 
 func validateArchiveEntryPath(f *zip.File, allowMacros bool) (string, error) {
@@ -245,16 +343,59 @@ func validateArchiveEntryPath(f *zip.File, allowMacros bool) (string, error) {
 	if isUnsafeArchivePath(f.Name) {
 		return "", fmt.Errorf("%w: %q", ErrPathTraversal, f.Name)
 	}
-	cleanLower := strings.ToLower(path.Clean(f.Name))
+	cleanLower := foldArchivePath(path.Clean(f.Name))
 	if !allowMacros && isDangerousArchiveEntry(cleanLower) {
 		return "", fmt.Errorf("%w: %q", ErrMacroDetected, f.Name)
 	}
 	return cleanLower, nil
 }
 
-func inspectArchiveEntryContent(f *zip.File, cleanLower string, allowMacros bool, remaining int64) (int64, error) {
-	inspectCT := cleanLower == "[content_types].xml"
-	inspectRels := strings.HasSuffix(cleanLower, ".rels")
+func foldArchivePath(cleaned string) string {
+	var b strings.Builder
+	modified := false
+	for i, r := range cleaned {
+		folded := foldArchiveRune(r)
+		if folded != r {
+			if !modified {
+				b.Grow(len(cleaned))
+				b.WriteString(cleaned[:i])
+				modified = true
+			}
+			b.WriteRune(folded)
+			continue
+		}
+		if modified {
+			b.WriteRune(r)
+		}
+	}
+	if !modified {
+		return cleaned
+	}
+	return b.String()
+}
+
+func foldArchiveRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}
+	best := min(r, unicode.ToLower(r))
+	for cur := unicode.SimpleFold(r); cur != r; cur = unicode.SimpleFold(cur) {
+		if cur < utf8.RuneSelf {
+			return unicode.ToLower(cur)
+		}
+		if cur < best {
+			best = cur
+		}
+	}
+	return best
+}
+
+func inspectArchiveEntryContent(f *zip.File, cleanLower string, isDir bool, cfg config, remaining int64) (int64, error) {
+	inspectCT := !isDir && cleanLower == "[content_types].xml"
+	inspectRels := !isDir && strings.HasSuffix(cleanLower, ".rels")
 	var xmlBuf *bytes.Buffer
 	dst := io.Discard
 	if inspectCT || inspectRels {
@@ -266,13 +407,19 @@ func inspectArchiveEntryContent(f *zip.File, cleanLower string, allowMacros bool
 	if err != nil {
 		return 0, err
 	}
+	if isDir {
+		if inflated > 0 {
+			return 0, fmt.Errorf("%w: directory archive entry %q has non-empty payload", ErrUnsafeContent, f.Name)
+		}
+		return 0, nil
+	}
 	if inspectCT {
-		if ctErr := inspectContentTypesXML(xmlBuf.Bytes(), f.Name, allowMacros); ctErr != nil {
+		if ctErr := inspectContentTypesXML(xmlBuf.Bytes(), f.Name, cfg.allowMacros); ctErr != nil {
 			return 0, ctErr
 		}
 	}
 	if inspectRels {
-		if relErr := inspectRelsXML(xmlBuf.Bytes(), f.Name, allowMacros); relErr != nil {
+		if relErr := inspectRelsXML(xmlBuf.Bytes(), f.Name, cfg); relErr != nil {
 			return 0, relErr
 		}
 	}
@@ -336,7 +483,7 @@ func isUnsafeArchivePath(name string) bool {
 		}
 	}
 	cleaned := path.Clean(name)
-	return cleaned == ".." || strings.HasPrefix(cleaned, "../") || (len(cleaned) >= 2 && cleaned[1] == ':')
+	return cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || (len(cleaned) >= 2 && cleaned[1] == ':')
 }
 
 func isDangerousArchiveEntry(cleanLower string) bool {
@@ -352,8 +499,9 @@ func isDangerousArchiveEntry(cleanLower string) bool {
 		strings.Contains(cleanLower, "oleobject") {
 		return true
 	}
+	extTarget := strings.TrimRight(cleanLower, ". ")
 	for _, ext := range dangerousArchiveExts {
-		if strings.HasSuffix(cleanLower, ext) {
+		if strings.HasSuffix(extTarget, ext) {
 			return true
 		}
 	}

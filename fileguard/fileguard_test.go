@@ -770,6 +770,48 @@ func TestVerify_DuplicateZipArchiveEntries(t *testing.T) {
 				{name: "WORD", content: []byte("collision")},
 			},
 		},
+		{
+			name: "implicit_directory_before_file_collision",
+			entries: []zipEntry{
+				{name: "word/document.xml", content: []byte("<w:doc/>")},
+				{name: "WORD", content: []byte("collision")},
+			},
+		},
+		{
+			name: "file_before_implicit_directory_collision",
+			entries: []zipEntry{
+				{name: "WORD", content: []byte("collision")},
+				{name: "word/document.xml", content: []byte("<w:doc/>")},
+			},
+		},
+		{
+			name: "unicode_long_s_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "word/styles.xml", content: []byte("<w:styles/>")},
+				{name: "word/\u017ftyles.xml", content: []byte("<w:smuggled/>")},
+			},
+		},
+		{
+			name: "unicode_greek_sigma_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "notes/\u03a3.xml", content: []byte("<a/>")},
+				{name: "notes/\u03c2.xml", content: []byte("<b/>")},
+			},
+		},
+		{
+			name: "unicode_micro_sign_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "notes/\u03bc.xml", content: []byte("<a/>")},
+				{name: "notes/\u00b5.xml", content: []byte("<b/>")},
+			},
+		},
+		{
+			name: "unicode_turkish_dotted_i_casefold_duplicate",
+			entries: []zipEntry{
+				{name: "notes/index.xml", content: []byte("<a/>")},
+				{name: "notes/\u0130ndex.xml", content: []byte("<b/>")},
+			},
+		},
 	}
 
 	for _, tc := range duplicateCases {
@@ -786,13 +828,67 @@ func TestVerify_DuplicateZipArchiveEntries(t *testing.T) {
 		})
 	}
 
-	// Legitimate OOXML archive with directory entries and distinct file names continues to pass.
+	// Directory entries cannot spoof OOXML MIME detection or smuggle non-empty payloads.
+	dirSpoofOOXML := buildZipEntries(t, []zipEntry{
+		{name: "[Content_Types].xml/", content: nil},
+		{name: "word/document.xml/", content: nil},
+	})
+	dirSpoofRes, err := fileguard.Verify(dirSpoofOOXML, "application/zip")
+	if err != nil {
+		t.Fatalf("dirSpoofOOXML unexpected err = %v", err)
+	}
+	if dirSpoofRes.DetectedMIME != "application/zip" {
+		t.Fatalf("dirSpoofOOXML DetectedMIME = %q, want application/zip", dirSpoofRes.DetectedMIME)
+	}
+
+	// Crafted directory entry (ModeDir bit set with non-empty payload) fails closed as ErrUnsafeContent.
+	var dirPayloadBuf bytes.Buffer
+	dirZW := zip.NewWriter(&dirPayloadBuf)
+	dirFH := &zip.FileHeader{Name: "word", Method: zip.Store}
+	dirFH.SetMode(fs.ModeDir | 0o755)
+	dirW, err := dirZW.CreateHeader(dirFH)
+	if err != nil {
+		t.Fatalf("dirPayload CreateHeader: %v", err)
+	}
+	if _, err := dirW.Write([]byte("smuggled-dir-bytes")); err != nil {
+		t.Fatalf("dirPayload Write: %v", err)
+	}
+	if err := dirZW.Close(); err != nil {
+		t.Fatalf("dirPayload Close: %v", err)
+	}
+	if _, err := fileguard.Verify(dirPayloadBuf.Bytes(), "application/zip"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+		t.Fatalf("dirPayload err = %v, want ErrUnsafeContent", err)
+	}
+
+	// Root "." and "./" entries fail closed as ErrPathTraversal.
+	for _, rootPath := range []string{".", "./", "././"} {
+		z := buildZipEntries(t, []zipEntry{{name: rootPath, content: nil}})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrPathTraversal) {
+			t.Fatalf("root path %q err = %v, want ErrPathTraversal", rootPath, err)
+		}
+	}
+
+	// Unicode case-folded macro paths and Windows trailing-dot/space executables fail closed as ErrMacroDetected.
+	for _, badEntry := range []string{
+		"xl/macro\u017fheets/s.xml",
+		"bin/evil.p\u017f1",
+		"bin/run.exe.",
+		"bin/run.exe ",
+		"bin/run.ps1. .",
+	} {
+		z := buildZipEntries(t, []zipEntry{{name: badEntry, content: []byte("payload")}})
+		if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrMacroDetected) {
+			t.Fatalf("macro/ext bypass %q err = %v, want ErrMacroDetected", badEntry, err)
+		}
+	}
+
+	// Legitimate OOXML archive with directory entries (both before and after children) continues to pass.
 	validOOXML := buildZipEntries(t, []zipEntry{
 		{name: "_rels/", content: nil},
-		{name: "word/", content: nil},
 		{name: "[Content_Types].xml", content: []byte("<Types/>")},
 		{name: "_rels/.rels", content: []byte(`<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`)},
 		{name: "word/document.xml", content: []byte("<w:doc/>")},
+		{name: "word/", content: nil},
 		{name: "word/styles.xml", content: []byte("<w:styles/>")},
 	})
 	res, err := fileguard.Verify(validOOXML, docxMIME)
@@ -801,6 +897,512 @@ func TestVerify_DuplicateZipArchiveEntries(t *testing.T) {
 	}
 	if res.DetectedMIME != docxMIME || res.ArchiveEntries != 6 {
 		t.Fatalf("validOOXML = %+v, want mime=%q entries=6", res, docxMIME)
+	}
+}
+
+func TestVerify_ExternalOOXMLHyperlinksOLE2LegacyCSVAndTightMarkup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("external_ooxml_hyperlinks_opt_in_and_fail_closed", func(t *testing.T) {
+		t.Parallel()
+
+		buildDocxWithRel := func(relXML string) []byte {
+			return buildZip(t, map[string][]byte{
+				"[Content_Types].xml":          []byte("<Types/>"),
+				"word/document.xml":            []byte("<w:doc/>"),
+				"word/_rels/document.xml.rels": []byte(relXML),
+			})
+		}
+
+		// Valid external https/http hyperlinks (including reverse attribute order and strict OOXML PURL namespace).
+		validRels := []string{
+			`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/docs?q=1#top" TargetMode="External"/></Relationships>`,
+			`<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship TargetMode="External" Target="http://example.com/path" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink" Id="rId2"/></Relationships>`,
+		}
+		for i, rel := range validRels {
+			z := buildDocxWithRel(rel)
+			// Default remains fail-closed.
+			if _, err := fileguard.Verify(z, "application/zip"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("validRel[%d] default err = %v, want ErrUnsafeContent", i, err)
+			}
+			// Opt-in permits strict http(s) hyperlink targets.
+			res, err := fileguard.Verify(z, "application/zip", fileguard.WithAllowExternalOOXMLHyperlinks(true))
+			if err != nil || res.DetectedMIME != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+				t.Fatalf("validRel[%d] opt-in = (%+v, %v)", i, res, err)
+			}
+		}
+
+		// Dangerous external relationships MUST stay rejected even when WithAllowExternalOOXMLHyperlinks(true) is set.
+		badExternalRels := []struct {
+			name        string
+			relType     string
+			target      string
+			allowMacros bool
+			wantErr     error
+		}{
+			{"file_scheme", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "file:///etc/passwd", false, fileguard.ErrUnsafeContent},
+			{"javascript_scheme", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "javascript:alert(1)", false, fileguard.ErrUnsafeContent},
+			{"unc_path", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", `\\fileserver\share\doc.docx`, false, fileguard.ErrUnsafeContent},
+			{"backslash_in_https", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", `https://example.com\evil`, false, fileguard.ErrUnsafeContent},
+			{"space_in_url", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://example.com/bad url", false, fileguard.ErrUnsafeContent},
+			{"empty_target", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "", false, fileguard.ErrUnsafeContent},
+			{"userinfo_in_url", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://user:pass@example.com/", false, fileguard.ErrUnsafeContent},
+			{"empty_host", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https:///only-path", false, fileguard.ErrUnsafeContent},
+			{"invalid_url_parse", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://%zz", false, fileguard.ErrUnsafeContent},
+			{"attached_template", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate", "https://evil.example/t.dotm", false, fileguard.ErrUnsafeContent},
+			{"frame", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/frame", "https://evil.example/f.html", false, fileguard.ErrUnsafeContent},
+			{"sub_document", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/subDocument", "https://evil.example/sub.docx", false, fileguard.ErrUnsafeContent},
+			{"external_ole_object_macros_off", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject", "https://evil.example/o.bin", false, fileguard.ErrMacroDetected},
+			{"external_ole_object_macros_on", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject", "https://evil.example/o.bin", true, fileguard.ErrUnsafeContent},
+			{"macro_sig_in_hyperlink_type", "http://schemas.microsoft.com/office/2006/relationships/vbaProject/hyperlink", "https://evil.example/x", true, fileguard.ErrUnsafeContent},
+			{"spoofed_non_canonical_hyperlink_suffix", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate/hyperlink", "https://evil.example/t.dotm", false, fileguard.ErrUnsafeContent},
+			{"evil_origin_hyperlink_suffix", "https://evil.example/custom/hyperlink", "https://evil.example/x", false, fileguard.ErrUnsafeContent},
+		}
+		for _, tc := range badExternalRels {
+			rel := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="%s" Target="%s" TargetMode="External"/></Relationships>`, tc.relType, tc.target)
+			z := buildDocxWithRel(rel)
+			opts := []fileguard.Option{fileguard.WithAllowExternalOOXMLHyperlinks(true)}
+			if tc.allowMacros {
+				opts = append(opts, fileguard.WithAllowMacros(true))
+			}
+			if _, err := fileguard.Verify(z, "application/zip", opts...); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("badExternalRel %s err = %v, want %v", tc.name, err, tc.wantErr)
+			}
+		}
+
+		// Namespace-qualified duplicate attribute overwrite attempts MUST fail closed.
+		duplicateAttrRels := []struct {
+			name    string
+			relXML  string
+			wantErr error
+		}{
+			{
+				"duplicate_type_macro_overwrite",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" x:Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="vbaProject.bin"/></Relationships>`,
+				fileguard.ErrMacroDetected,
+			},
+			{
+				"duplicate_targetmode_external_overwrite",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="https://evil.example/t.dotm" TargetMode="External" x:TargetMode="Internal"/></Relationships>`,
+				fileguard.ErrUnsafeContent,
+			},
+			{
+				"duplicate_target_overwrite",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="file:///etc/passwd" x:Target="https://example.com" TargetMode="External"/></Relationships>`,
+				fileguard.ErrUnsafeContent,
+			},
+			{
+				"duplicate_type_overwrite_with_external_hyperlink",
+				`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships" xmlns:x="urn:x"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" x:Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>`,
+				fileguard.ErrUnsafeContent,
+			},
+		}
+		for _, tc := range duplicateAttrRels {
+			z := buildDocxWithRel(tc.relXML)
+			if _, err := fileguard.Verify(z, "application/zip", fileguard.WithAllowExternalOOXMLHyperlinks(true)); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("duplicateAttrRel %s err = %v, want %v", tc.name, err, tc.wantErr)
+			}
+		}
+	})
+
+	t.Run("ole2_magic_detection_and_opt_in_legacy_office_mapping", func(t *testing.T) {
+		t.Parallel()
+
+		ole2Bytes := append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, bytes.Repeat([]byte{0x00, 0x01}, 32)...)
+
+		// Default detects application/x-ole-storage and rejects un-opted-in legacy Office or octet-stream claims.
+		if res, err := fileguard.Verify(ole2Bytes, "application/x-ole-storage"); err != nil || res.DetectedMIME != "application/x-ole-storage" {
+			t.Fatalf("ole2 declared x-ole-storage = (%+v, %v)", res, err)
+		}
+		if _, err := fileguard.Verify(ole2Bytes, "application/msword"); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("ole2 default msword err = %v, want ErrMIMEMismatch", err)
+		}
+		if _, err := fileguard.Verify(ole2Bytes, "application/octet-stream"); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("ole2 default octet-stream err = %v, want ErrMIMEMismatch", err)
+		}
+
+		// Explicit WithAllowedMIMEs maps legacy Office MIMEs cleanly.
+		legacyMIMEs := []string{
+			"application/msword",
+			"application/vnd.ms-excel",
+			"application/vnd.ms-powerpoint",
+		}
+		for _, m := range legacyMIMEs {
+			res, err := fileguard.Verify(ole2Bytes, m, fileguard.WithAllowedMIMEs(m))
+			if err != nil || res.DetectedMIME != m {
+				t.Fatalf("ole2 WithAllowedMIMEs(%s) = (%+v, %v)", m, res, err)
+			}
+		}
+		// Disallowed legacy sibling or non-OLE2 declared type fails closed.
+		if _, err := fileguard.Verify(ole2Bytes, "application/vnd.ms-excel", fileguard.WithAllowedMIMEs("application/msword")); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("ole2 wrong allowlist sibling err = %v, want ErrUnsupportedType", err)
+		}
+		if _, err := fileguard.Verify(ole2Bytes, "application/pdf", fileguard.WithAllowedMIMEs("application/msword", "application/pdf")); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("ole2 declaring pdf err = %v, want ErrUnsupportedType", err)
+		}
+
+		// Explicit WithAllowLegacyOLE2(true) works without an allowlist too.
+		res, err := fileguard.Verify(ole2Bytes, "application/msword", fileguard.WithAllowLegacyOLE2(true))
+		if err != nil || res.DetectedMIME != "application/msword" {
+			t.Fatalf("ole2 WithAllowLegacyOLE2(true) = (%+v, %v)", res, err)
+		}
+
+		// Polyglot script embedded inside OLE2 still fails closed with ErrUnsafeContent.
+		polyglotOLE2 := append(bytes.Clone(ole2Bytes), []byte("<script>alert(1)</script>")...)
+		if _, err := fileguard.Verify(polyglotOLE2, "application/msword", fileguard.WithAllowedMIMEs("application/msword")); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("ole2 polyglot err = %v, want ErrUnsafeContent", err)
+		}
+	})
+
+	t.Run("csv_compatibility_and_legacy_single_byte_csv_opt_in", func(t *testing.T) {
+		t.Parallel()
+
+		utf8CSV := []byte("id,name,score\n1,Alice,95\n2,Bob,88\n")
+		if res, err := fileguard.Verify(utf8CSV, "text/csv"); err != nil || res.DetectedMIME != "text/plain" {
+			t.Fatalf("utf8 csv default = (%+v, %v)", res, err)
+		}
+		if res, err := fileguard.Verify(utf8CSV, "text/csv", fileguard.WithAllowedMIMEs("text/csv")); err != nil || res.DetectedMIME != "text/plain" {
+			t.Fatalf("utf8 csv allowlist text/csv = (%+v, %v)", res, err)
+		}
+		if _, err := fileguard.Verify(utf8CSV, "text/plain", fileguard.WithAllowedMIMEs("text/csv")); !errors.Is(err, fileguard.ErrUnsupportedType) {
+			t.Fatalf("text/plain under text/csv allowlist err = %v, want ErrUnsupportedType", err)
+		}
+
+		// Latin-1 / Windows-1252 CSV (é=0xE9, ü=0xFC, €=0x80, smart quotes=0x93/0x94).
+		cp1252CSV := []byte("name,city,note\r\nJos\xe9,M\xfcnchen,\x93\x8050\x94\tclean\n")
+		// Default fails closed (non-UTF-8 -> application/octet-stream -> ErrMIMEMismatch).
+		if _, err := fileguard.Verify(cp1252CSV, "text/csv"); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("cp1252 csv default err = %v, want ErrMIMEMismatch", err)
+		}
+		// Opt-in accepts clean printable single-byte CSV.
+		res, err := fileguard.Verify(cp1252CSV, "text/csv", fileguard.WithAllowLegacySingleByteCSV(true), fileguard.WithAllowedMIMEs("text/csv"))
+		if err != nil || res.DetectedMIME != "text/plain" {
+			t.Fatalf("cp1252 csv opt-in = (%+v, %v)", res, err)
+		}
+		// Opt-in does NOT apply to text/plain declarations.
+		if _, err := fileguard.Verify(cp1252CSV, "text/plain", fileguard.WithAllowLegacySingleByteCSV(true)); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+			t.Fatalf("cp1252 declared text/plain err = %v, want ErrMIMEMismatch", err)
+		}
+		// Rejects NUL bytes, C0/DEL control bytes, and undefined CP1252 control bytes even with opt-in.
+		for _, badByte := range []byte{0x00, 0x07, 0x7F, 0x81, 0x8D, 0x8F, 0x90, 0x9D} {
+			badCSV := append(bytes.Clone(cp1252CSV), badByte)
+			if _, err := fileguard.Verify(badCSV, "text/csv", fileguard.WithAllowLegacySingleByteCSV(true)); !errors.Is(err, fileguard.ErrMIMEMismatch) {
+				t.Fatalf("cp1252 csv with 0x%02X err = %v, want ErrMIMEMismatch", badByte, err)
+			}
+		}
+		// Active markup inside CP1252 CSV still fails closed with ErrUnsafeContent.
+		xssCP1252 := []byte("name,note\nJos\xe9,<script>alert(1)</script>\n")
+		if _, err := fileguard.Verify(xssCP1252, "text/csv", fileguard.WithAllowLegacySingleByteCSV(true)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("cp1252 csv with xss err = %v, want ErrUnsafeContent", err)
+		}
+	})
+
+	t.Run("tightened_markup_avoids_math_and_prose_false_positives", func(t *testing.T) {
+		t.Parallel()
+
+		benignSamples := [][]byte{
+			[]byte("formula: x <a + b"),
+			[]byte("if x <a and y > b then pass"),
+			[]byte("score <math average"),
+			[]byte("if n <math limit and k > 0"),
+			[]byte("id,expr\n1,x <a\n2,val <set of items\n3,x <math_score and id <input_1\n"),
+			[]byte("check <a = 5 > 0"),
+			[]byte("check <a foo"),
+			[]byte("check <a href=1"),
+			[]byte("check <a and <b > 0"),
+			[]byte("report <html_summary"),
+			[]byte("x <a 123 > 0"),
+			[]byte("x <a + b, online=true"),
+		}
+		for i, sample := range benignSamples {
+			if res, err := fileguard.Verify(sample, "text/csv"); err != nil || res.DetectedMIME != "text/plain" {
+				t.Fatalf("benignSamples[%d] (%q) = (%+v, %v), want text/plain", i, string(sample), res, err)
+			}
+		}
+
+		// Real HTML/SVG/MathML tags and active payloads MUST remain blocked.
+		activeSamples := [][]byte{
+			[]byte("<script>alert(1)</script>"),
+			[]byte("<script"),
+			[]byte("<svg onload=alert(1)>"),
+			[]byte("<iframe src=x>"),
+			[]byte("<object data=x>"),
+			[]byte("<embed src=x>"),
+			[]byte("<!doctype html>"),
+			[]byte("<html>"),
+			[]byte(`<a href="https://evil.example">go</a>`),
+			[]byte("<a/href=https://evil.example>"),
+			[]byte("<a >x</a>"),
+			[]byte("<a/>"),
+			[]byte("<math><mi>x</mi></math>"),
+			[]byte(`<math xmlns="http://www.w3.org/1998/Math/MathML">`),
+			[]byte("<img/src=x onerror=alert(1)>"),
+			[]byte("javascript:alert(1)"),
+			[]byte("<div onclick=alert(1)>x</div>"),
+			[]byte(`<?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?><root/>`),
+			[]byte(`<foreignObject><p>x</p></foreignObject>`),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<meta "" http-equiv="refresh" content="0;url=https://evil.example">`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<base 1 href="https://evil.example/">`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<a ""href="https://evil.example">click</a>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<style scoped>@import url(https://evil.example/x.css);</style>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<details open>payload</details>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<details open/>`)...),
+			append(bytes.Repeat([]byte("hello\n"), 100), []byte(`<input autofocus>`)...),
+		}
+		for i, sample := range activeSamples {
+			if _, err := fileguard.Verify(sample, "text/csv"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("activeSamples[%d] (%q) err = %v, want ErrUnsafeContent", i, string(sample), err)
+			}
+		}
+	})
+}
+
+func TestVerify_XMPMetadataAndPolyglotHardening(t *testing.T) {
+	t.Parallel()
+
+	xmpWithXMLDecl := []byte(
+		"<?xpacket begin=\"\xef\xbb\xbf\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+			"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+			"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"XMP Core 6.0\">\n" +
+			"  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:online=\"https://example.com/ns\">\n" +
+			"    <rdf:Description rdf:about=\"\" dc:title=\"Quarterly Report > v1\" online:flag=\"1\"/>\n" +
+			"  </rdf:RDF>\n" +
+			"</x:xmpmeta>\n" +
+			"                    \n" +
+			"<?xpacket end=\"w\"?>",
+	)
+	xmpWithoutXMLDecl := []byte(
+		"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>\n" +
+			"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF/></x:xmpmeta>\n" +
+			"<?xpacket end='r'?>",
+	)
+	xmpWithBOMBeforeXML := []byte(
+		"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+			"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"></x:xmpmeta><?xpacket end=\"w\"?>",
+	)
+
+	jpegHeader := []byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10}
+	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00}
+	pdfHeader := []byte("%PDF-1.7\n1 0 obj\n<< /Type /Metadata /Subtype /XML >>\nstream\n")
+	webpHeader := []byte("RIFF\x24\x00\x00\x00WEBP")
+	gifHeader := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00")
+
+	// 1. Legitimate XMP-bearing JPEG, PNG, PDF, WebP, and GIF payloads MUST be allowed.
+	validCases := []struct {
+		name     string
+		data     []byte
+		declared string
+		wantMIME string
+	}{
+		{"jpeg_xmp_with_xml_decl", append(bytes.Clone(jpegHeader), xmpWithXMLDecl...), "image/jpeg", "image/jpeg"},
+		{"png_xmp_with_bom_xml_decl", append(bytes.Clone(pngHeader), xmpWithBOMBeforeXML...), "image/png", "image/png"},
+		{"pdf_two_xmp_packets", append(append(bytes.Clone(pdfHeader), xmpWithoutXMLDecl...), append([]byte("\nendstream\n"), xmpWithXMLDecl...)...), "application/pdf", "application/pdf"},
+		{"webp_xmp_after_binary_angle_bracket", append(append(bytes.Clone(webpHeader), []byte("<a\x00\x01")...), xmpWithXMLDecl...), "image/webp", "image/webp"},
+		{"gif_xmp_without_xml_decl", append(append(bytes.Clone(gifHeader), []byte("<note>ok</note>")...), xmpWithoutXMLDecl...), "image/gif", "image/gif"},
+	}
+	for _, tc := range validCases {
+		res, err := fileguard.Verify(tc.data, tc.declared)
+		if err != nil || res.DetectedMIME != tc.wantMIME {
+			t.Fatalf("valid %s = (%+v, %v), want %s", tc.name, res, err, tc.wantMIME)
+		}
+	}
+
+	// 2. XXE, active markup, inline event handlers, bare <?xml, and malformed/unclosed XMP MUST be rejected.
+	maliciousCases := []struct {
+		name     string
+		data     []byte
+		declared string
+	}{
+		{
+			"xxe_entity_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><!ENTITY xxe SYSTEM "file:///etc/passwd"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"xxe_param_entity_outside_xmp",
+			append(bytes.Clone(pngHeader), []byte(`<!ENTITY%pe SYSTEM "file:///etc/passwd">`)...),
+			"image/png",
+		},
+		{
+			"doctype_inside_xmp",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><!DOCTYPE rdf [<!ENTITY x "1">]></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"script_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><script>alert(1)</script></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"svg_inside_xmp",
+			append(bytes.Clone(pngHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><svg onload=alert(1)/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/png",
+		},
+		{
+			"iframe_inside_xmp",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><iframe src="https://evil.example"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"javascript_scheme_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description rdf:about="javascript:alert(1)"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"vbscript_scheme_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description rdf:about="vbscript:msgbox(1)"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"event_handler_inside_xmp_quoted_gt",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description title="a>b" onclick="alert(1)"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"event_handler_outside_xmp",
+			append(bytes.Clone(pngHeader), []byte(`<div title="a>b" onload="alert(1)">x</div>`)...),
+			"image/png",
+		},
+		{
+			"event_handler_in_xml_prolog",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0" onload="alert(1)"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"event_handler_in_xpacket_begin_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" onload="alert(1)"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"bare_xml_polyglot_outside_xmp_jpeg",
+			append(bytes.Clone(jpegHeader), []byte(`<?xml version="1.0" encoding="UTF-8"?><root/>`)...),
+			"image/jpeg",
+		},
+		{
+			"bare_xml_polyglot_outside_xmp_pdf",
+			append(bytes.Clone(pdfHeader), []byte(`<?xml version="1.0"?><evil/>`)...),
+			"application/pdf",
+		},
+		{
+			"second_xml_decl_after_xmpmeta",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><?xml version="1.0"?></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"unclosed_xpacket_with_xml",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>`)...),
+			"image/jpeg",
+		},
+		{
+			"unclosed_xpacket_without_xml",
+			append(bytes.Clone(pngHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>`)...),
+			"image/png",
+		},
+		{
+			"unclosed_xpacket_header_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_begin_attr",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_malformed_close_not_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket_bad?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_nested_begin_instead_of_end",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket begin=""?><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_xmpmeta",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><other xmlns="adobe:ns:meta/"></other><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_spoofed_xmpmeta_tag_and_eof",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta_fake/><x:xmpmeta<?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_closing_xmpmeta",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_missing_adobe_namespace",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="https://other.example/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_non_xml_prolog",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?>junk<x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_extra_tag_in_xml_prolog",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><!DOCTYPE x?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_exceeds_max_packet_bytes",
+			append(append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/">`+strings.Repeat(" ", 260<<10)+`</x:xmpmeta><?xpacket end="w"?>`)...), []byte("\n")...),
+			"application/pdf",
+		},
+		{
+			"xpacket_short_body_triggers_index_bounds",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?>x<?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xml_stylesheet_polyglot_in_png",
+			append(bytes.Clone(pngHeader), []byte(`<?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?>`)...),
+			"image/png",
+		},
+		{
+			"xml_stylesheet_inside_xmp",
+			append(bytes.Clone(pdfHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?></x:xmpmeta><?xpacket end="w"?>`)...),
+			"application/pdf",
+		},
+		{
+			"xpacket_control_byte_in_body_with_event_handler",
+			append(bytes.Clone(jpegHeader), []byte("<?xpacket begin=\"\"?><?xml version=\"1.0\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:Description \x01 onclick=\"alert(1)\"/></x:xmpmeta><?xpacket end=\"w\"?>")...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_control_byte_in_begin_pi",
+			append(bytes.Clone(jpegHeader), []byte("<?xpacket begin=\"\x01\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"></x:xmpmeta><?xpacket end=\"w\"?>")...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_gt_in_begin_pi",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="" >"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_trailing_non_whitespace_after_xmpmeta",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><meta http-equiv="refresh" content="0;url=https://evil.example"><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"xpacket_xlink_href_inside_xmp",
+			append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description xlink:href="https://evil.example"/></x:xmpmeta><?xpacket end="w"?>`)...),
+			"image/jpeg",
+		},
+		{
+			"gif_polyglot_details_with_control_byte",
+			append(bytes.Clone(gifHeader), []byte("<details \x01 open ontoggle=alert(1)>")...),
+			"image/gif",
+		},
+	}
+	for _, tc := range maliciousCases {
+		if _, err := fileguard.Verify(tc.data, tc.declared); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("malicious %s err = %v, want ErrUnsafeContent", tc.name, err)
+		}
 	}
 }
 

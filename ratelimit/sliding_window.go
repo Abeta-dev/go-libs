@@ -243,6 +243,21 @@ func (l *SlidingWindowLimiter) Limit() int {
 	return lim
 }
 
+// SetMaxKeys updates the bounded LRU key capacity of the limiter at runtime,
+// immediately evicting the oldest entries if the current window count exceeds n.
+// Non-positive values are ignored.
+func (l *SlidingWindowLimiter) SetMaxKeys(n int) {
+	if l == nil || n <= 0 {
+		return
+	}
+	l.mu.Lock()
+	l.maxKeys = n
+	for len(l.windows) > l.maxKeys {
+		l.evictOldest()
+	}
+	l.mu.Unlock()
+}
+
 // Allow reports whether 1 event may occur now.
 func (l *SlidingWindowLimiter) Allow(key string) bool {
 	return l.AllowN(key, 1)
