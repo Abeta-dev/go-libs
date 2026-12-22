@@ -36,6 +36,14 @@ type LimitReporter interface {
 	Limit() int
 }
 
+// MaxKeysSetter is an optional interface implemented by in-memory limiters
+// (such as *TokenBucketLimiter and *SlidingWindowLimiter) that support applying
+// WithMaxKeys LRU key-capacity limits through middleware constructors such as
+// NewWithLimiterOptions and ginmw.RateLimitWithLimiterOptions.
+type MaxKeysSetter interface {
+	SetMaxKeys(n int)
+}
+
 // KeyFunc extracts a rate limit identifier from an HTTP request.
 type KeyFunc func(r *http.Request) string
 
@@ -58,8 +66,14 @@ func NewWithLimiter(limiter Limiter, keyFunc ...KeyFunc) func(http.Handler) http
 
 // NewWithLimiterOptions creates standard net/http middleware using any Limiter
 // implementation configured with functional options (WithKeyFunc, WithMetrics,
-// WithOnLimitHandler, WithLimitHeaders, WithClock, WithTrustedProxies,
+// WithOnLimitHandler, WithLimitHeaders, WithMaxKeys, WithClock,
+// WithTrustedProxies, WithTrustedPlatformHeader, WithServerlessPlatformHeader,
 // WithIgnoreXRealIP, WithStrictXFFSuffix, WithIPv6PrefixMask).
+//
+// When WithMaxKeys is supplied and limiter implements MaxKeysSetter (including
+// *TokenBucketLimiter and *SlidingWindowLimiter), SetMaxKeys is applied to
+// bound in-memory key cardinality. External limiters that do not implement
+// MaxKeysSetter manage their own storage bounds.
 func NewWithLimiterOptions(limiter Limiter, opts ...Option) Middleware {
 	cfg := applyOptions(opts)
 	return buildLimiterMiddleware(limiter, cfg)
@@ -95,6 +109,12 @@ func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
 		}
 	}
 
+	if cfg.maxKeys > 0 {
+		if mk, ok := limiter.(MaxKeysSetter); ok {
+			mk.SetMaxKeys(cfg.maxKeys)
+		}
+	}
+
 	limit := 0
 	if lr, ok := limiter.(LimitReporter); ok {
 		limit = lr.Limit()
@@ -116,7 +136,8 @@ func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
 					cfg.onLimitHandler(w, r, retryAfter)
 					return
 				}
-				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(`{"error":"too many requests","code":"RATE_LIMITED"}`))
 				return

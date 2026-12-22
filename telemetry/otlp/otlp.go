@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -112,10 +113,13 @@ func WithResourceAttributes(attrs ...attribute.KeyValue) Option {
 
 // WithEndpoint sets the OTLP/HTTP collector base URL for traces and metrics, with the
 // semantics of OTEL_EXPORTER_OTLP_ENDPOINT (/v1/traces and /v1/metrics are appended).
-// A bare host:port uses https, or http when WithInsecure is set.
+// A bare host:port uses https, or http when WithInsecure is set. Explicit http://
+// endpoints targeting non-loopback hosts require WithInsecure or
+// OTEL_EXPORTER_OTLP[_<SIGNAL>]_INSECURE=true to prevent accidental cleartext export.
 func WithEndpoint(endpoint string) Option { return func(c *config) { c.endpoint = endpoint } }
 
-// WithInsecure makes scheme-less endpoints use http instead of https.
+// WithInsecure opts into cleartext http:// export for scheme-less endpoints and
+// non-loopback explicit http:// URLs.
 func WithInsecure() Option { return func(c *config) { c.insecure = true } }
 
 // WithHeaders sets OTLP request headers (for example an authorization token). Header names are
@@ -321,10 +325,22 @@ func (c *config) resolveEndpoint(s signal) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) && !c.isInsecure(s) {
+		sigInsecure := "OTEL_EXPORTER_OTLP_" + s.name + "_INSECURE=true"
+		return "", fmt.Errorf("%w: %s uses cleartext http:// for non-loopback host; use https:// or opt in with WithInsecure(), %s, or OTEL_EXPORTER_OTLP_INSECURE=true", ErrInvalidConfig, source, sigInsecure)
+	}
 	if appendPath {
 		u.Path = strings.TrimRight(u.Path, "/") + s.path
 	}
 	return u.String(), nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
 }
 
 func validateEndpointURL(source, raw string) (*url.URL, error) {

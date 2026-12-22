@@ -95,21 +95,23 @@ authGroup.Use(ginmw.AuthRateLimit())
 
 // Behind a reverse proxy (Caddy, nginx, load balancer) configure trusted proxies explicitly.
 // Without them the key is the direct peer: client-supplied X-Forwarded-For / X-Real-IP are ignored.
-// Add WithStrictXFFSuffix() for fail-closed XFF parsing, WithMaxKeys(...) on Global/Auth (or the
-// underlying limiter) to bound memory under IP floods, and WithIPv6PrefixMask(64) to prevent IPv6
-// /64 host-bit rotation bypass.
+// Add WithStrictXFFSuffix() for fail-closed XFF parsing, WithMaxKeys(...) on Global/Auth or
+// RateLimitWithLimiterOptions (applied via ratelimit.MaxKeysSetter) to bound memory under IP floods,
+// WithServerlessPlatformHeader(...) on serverless runtimes without static proxy CIDRs, and
+// WithIPv6PrefixMask(64) to prevent IPv6 /64 host-bit rotation bypass.
 trusted := []ratelimit.Option{
     ratelimit.WithTrustedProxies("127.0.0.1/32", "10.0.0.0/8"),
     ratelimit.WithStrictXFFSuffix(),
     ratelimit.WithIgnoreXRealIP(),
     ratelimit.WithIPv6PrefixMask(64),
+    ratelimit.WithMaxKeys(100_000),
 }
-router.Use(ginmw.GlobalRateLimitWithOptions(append(trusted, ratelimit.WithMaxKeys(100_000))...))
-authGroup.Use(ginmw.AuthRateLimitWithOptions(append(trusted, ratelimit.WithMaxKeys(100_000))...))
-router.Use(ginmw.RateLimitWithLimiterOptions(limiter, trusted...)) // honours all ratelimit.Option settings
+router.Use(ginmw.GlobalRateLimitWithOptions(trusted...))
+authGroup.Use(ginmw.AuthRateLimitWithOptions(trusted...))
+router.Use(ginmw.RateLimitWithLimiterOptions(limiter, trusted...)) // honours all ratelimit.Option settings including WithMaxKeys
 ```
 
-> **Behaviour change in `v0.16.0`**: `RateLimitWithLimiter` no longer keys by gin's `c.ClientIP()` (which trusts every proxy by default and is therefore spoofable), and both `RateLimitWithLimiter` and `RateLimitWithLimiterOptions` delegate directly to `ratelimit.NewWithLimiterOptions` (atomic `AllowRemaining`, dynamic `Retry-After`, full `RateLimit-*` headers, and full `ratelimit.Option` support). Behind a reverse proxy, use `GlobalRateLimitWithOptions`, `AuthRateLimitWithOptions`, or `RateLimitWithLimiterOptions` with `ratelimit.WithTrustedProxies(...)`, `ratelimit.WithStrictXFFSuffix()`, `ratelimit.WithIgnoreXRealIP()`, and `ratelimit.WithMaxKeys(...)`. Pass `ginmw.LegacyClientIPKeyFunc` to keep the old keying explicitly (deprecated; removal `>= v0.18.0`).
+> **Behaviour change in `v0.16.0`**: `RateLimitWithLimiter` no longer keys by gin's `c.ClientIP()` (which trusts every proxy by default and is therefore spoofable), and both `RateLimitWithLimiter` and `RateLimitWithLimiterOptions` delegate directly to `ratelimit.NewWithLimiterOptions` (atomic `AllowRemaining`, dynamic `Retry-After`, full `RateLimit-*` headers, and full `ratelimit.Option` support including `ratelimit.WithMaxKeys` via `ratelimit.MaxKeysSetter` and `ratelimit.WithServerlessPlatformHeader`). Behind a reverse proxy, use `GlobalRateLimitWithOptions`, `AuthRateLimitWithOptions`, or `RateLimitWithLimiterOptions` with `ratelimit.WithTrustedProxies(...)`, `ratelimit.WithStrictXFFSuffix()`, `ratelimit.WithIgnoreXRealIP()`, and `ratelimit.WithMaxKeys(...)`. Pass `ginmw.LegacyClientIPKeyFunc` to keep the old keying explicitly (deprecated; removal `>= v0.18.0`).
 
 ### Body Limits
 
