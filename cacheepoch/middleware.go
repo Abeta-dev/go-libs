@@ -201,7 +201,7 @@ func mergeExposeHeader(h http.Header, headerName string) {
 		h.Set(headerExposeHeaders, headerName)
 		return
 	}
-	tokens := make([]string, 0, len(existing)+1)
+	var sb strings.Builder
 	for _, raw := range existing {
 		for part := range strings.SplitSeq(raw, ",") {
 			trimmed := strings.TrimSpace(part)
@@ -211,9 +211,15 @@ func mergeExposeHeader(h http.Header, headerName string) {
 			if strings.EqualFold(trimmed, headerName) {
 				return
 			}
-			tokens = append(tokens, trimmed)
+			if sb.Len() > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(trimmed)
 		}
 	}
-	tokens = append(tokens, headerName)
-	h.Set(headerExposeHeaders, strings.Join(tokens, ", "))
+	if sb.Len() > 0 {
+		sb.WriteString(", ")
+	}
+	sb.WriteString(headerName)
+	h.Set(headerExposeHeaders, sb.String())
 }

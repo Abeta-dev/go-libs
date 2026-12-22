@@ -119,6 +119,23 @@ func TestMiddlewareExposeHeaderMerging(t *testing.T) {
 		}
 	})
 
+	t.Run("replaces_blank_comma_only_existing_header", func(t *testing.T) {
+		t.Parallel()
+
+		h := cacheepoch.Middleware(svc, cacheepoch.WithExposeHeader(true))(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Add("Access-Control-Expose-Headers", " , , ")
+				w.WriteHeader(http.StatusOK)
+			}),
+		)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+		if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "X-Cache-Epoch" {
+			t.Fatalf("Access-Control-Expose-Headers = %q, want X-Cache-Epoch", got)
+		}
+	})
+
 	t.Run("deduplicates_case_insensitively", func(t *testing.T) {
 		t.Parallel()
 
