@@ -200,6 +200,8 @@ jobs:
           go test -fuzz=^FuzzSealerAndPKCE$ -fuzztime=100000x ./oauthstate
           go test -fuzz=^FuzzDecodeJSON$ -fuzztime=100000x ./httputil
           go test -fuzz=^FuzzParseHeader$ -fuzztime=100000x ./cacheepoch
+          go test -fuzz=^FuzzVerifyAndDecodeEnvHash$ -fuzztime=100000x ./admintoken
+          go test -fuzz=^FuzzVerifyCookie$ -fuzztime=100000x ./forwardauth
 
   security:
     name: Supply Chain & Vulnerability Scanner

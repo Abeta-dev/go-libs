@@ -1,11 +1,12 @@
 ---
 name: go-libs-data-security
-description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), deep upload content verification & lossless JPEG/PNG metadata stripping (fileguard), OAuth2 CSRF/PKCE/sealed AAD tokens, single-use StateStore/SealedStore, RedactError, safe callback redirect & error classifier (oauthstate), in-process bounded diagnostics ring buffers & RED latency snapshotter (obsring), fail-closed LRU JTI/subject revocation checker (revocation), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + HMAC hex/Base64 + signed JSON tokens + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.19.0 (db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, fileguard, oauthstate, obsring, revocation, telemetry, logger — 100.0% statement coverage).
+description: Database pools (PostgreSQL pgxpool + embedded SQLite WAL helper), transactional helpers (db.WithTx, sqlite.WithImmediateTx), stateless HMAC-SHA256 admin/impersonation bearer tokens & env-safe password verification (admintoken), __Host- HMAC SSO cookie & reverse-proxy forward_auth middleware (forwardauth), deep upload content verification & lossless JPEG/PNG metadata stripping (fileguard), OAuth2 CSRF/PKCE/sealed AAD tokens, single-use StateStore/SealedStore, RedactError, safe callback redirect & error classifier (oauthstate), in-process bounded diagnostics ring buffers & RED latency snapshotter (obsring), fail-closed LRU JTI/subject revocation checker (revocation), HKDF AES-256-GCM field encryption with wire-compat options (fieldcrypto) and multi-KID AEAD FieldCipher + HMAC hex/Base64 + signed JSON tokens + bcrypt cryptography (cryptoutil), HMAC-SHA256 request auth (hmacauth), RBAC authorization, JWKS public key resolution, structured logging with value scrubbing and zero-OTel trace correlation (logger), and OpenTelemetry tracing (telemetry) using github.com/abeta-dev/go-libs@v0.19.0 (admintoken, db, sqlite, rbac, rbaccontext, hmacauth, jwks, cryptoutil, fieldcrypto, fileguard, forwardauth, oauthstate, obsring, revocation, telemetry, logger — 100.0% statement coverage).
 ---
 
 # `go-libs-data-security` Subskill (`@v0.19.0` · `100.0%` coverage)
 
 Packages covered:
+- `github.com/abeta-dev/go-libs/admintoken`
 - `github.com/abeta-dev/go-libs/db`
 - `github.com/abeta-dev/go-libs/sqlite`
 - `github.com/abeta-dev/go-libs/rbac`
@@ -15,6 +16,7 @@ Packages covered:
 - `github.com/abeta-dev/go-libs/cryptoutil`
 - `github.com/abeta-dev/go-libs/fieldcrypto`
 - `github.com/abeta-dev/go-libs/fileguard`
+- `github.com/abeta-dev/go-libs/forwardauth`
 - `github.com/abeta-dev/go-libs/oauthstate`
 - `github.com/abeta-dev/go-libs/obsring`
 - `github.com/abeta-dev/go-libs/revocation`
@@ -61,6 +63,11 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 - **`fileguard`**: Verify untrusted uploads against magic bytes, opt-in legacy OLE2 (`WithAllowLegacyOLE2` / explicit legacy Office `WithAllowedMIMEs`), `text/csv` & opt-in single-byte CSV (`WithAllowLegacySingleByteCSV`), opt-in strict HTTP(S) OOXML hyperlinks (`WithAllowExternalOOXMLHyperlinks`), SVG/HTML/XML masquerades, ZIP/OOXML zip-bomb limits (`WithMaxZipEntries`, `WithMaxUncompressedBytes`, `WithMaxCompressionRatio`), ZipSlip path traversal, Unicode case-folded duplicate archive entries & file-vs-directory collisions, and VBA/ActiveX/OLE/executable macros via `fileguard.New(...)` / `fileguard.Verify(data, declaredMIME, opts...)`, and losslessly strip JPEG/PNG EXIF, IPTC, XMP, comment, and text metadata without re-encoding pixel data via `fileguard.StripImageMetadata(data)` (`ErrMalformedImage`).
 - **`oauthstate`**: Generate RFC 7636 S256 PKCE pairs (`GeneratePKCE`, `VerifyPKCE`), CSRF state tokens (`GenerateState`), AES-256-GCM AAD-bound expiring selection tokens (`NewSealer`, `Seal`, `Open`), replay-proof single-use server-side state persistence (`StateStore`, `HashState`, `NewMemoryStateStore`, `WithStoreClock`, `WithMaxEntries`, `NewSealedStore`, `Issue`, `Consume`), idempotent secret scrubbing (`RedactError`), strict same-origin SPA callback redirects (`BuildSafeCallbackRedirect`), and permanent vs. transient OAuth error classification (`ClassifyOAuthError`, `IsPermanentOAuthError`).
 - **`revocation`**: Enforce fail-closed JTI (`IsTokenRevoked`) and subject-cutoff (`IsSubjectRevokedBefore`) revocation checks backed by a pluggable `Backend` (`MemoryBackend` reference implementation) with bounded positive/negative LRU caching (`NewChecker`, `WithPositiveTTL`, `WithNegativeTTL`, `WithTokenNegativeTTL`, `WithMaxEntries`, `WithFailOpen(false)`).
+
+## 3c. Admin Bearer Tokens & Reverse-Proxy `forward_auth` SSO (`admintoken`, `forwardauth`)
+
+- **`admintoken`**: Mint and verify domain-separated HMAC-SHA256 admin/impersonation bearer tokens via `admintoken.NewCodec(secret, WithPreviousSecrets(...), WithPrefix("adm."), WithIssuer(...), WithAudience(...), WithMaxClockSkew(...), WithDefaultTTL(...))` (`Sign`, `Verify`, `HasPrefix`, `Close`, `Claims.NotBefore`, `MaxTokenLength`, `MaxAllowedClockSkew`), and decode/verify environment-safe `b64:` password hashes via `EncodeEnvHash`, `DecodeEnvHash`, `VerifyPassword`, `VerifyBcrypt`, cost-matched `VerifyCredentialBcrypt`, and `VerifySHA256Hex`.
+- **`forwardauth`**: Issue/verify RFC 6265bis `__Host-` HMAC-SHA256 SSO session cookies (`SetCookie`, `ClearCookie`, `Sign`, `Verify`, `Close`) and serve reverse-proxy `forward_auth` (`ServeHTTP`, `VerifyRequest`, `SanitizeReturnURI`) via `forwardauth.NewHandler(Config{Secret, PreviousSecrets, Cookie, Headers, Revocations, Authorize, TrustedProxies, AllowedHosts, LoginRedirectURL, ReturnURLParam})`, emitting `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Vary: Cookie`, stripping spoofed incoming `X-WEBAUTH-*` headers, rejecting CR/LF/BiDi/UTF-8 injection and open redirects, and wiring `*revocation.Checker` directly into `RevocationChecker` fail-closed (`401`).
 
 ## 4. OpenTelemetry & Context-Aware `slog` Logging (`telemetry`, `logger`)
 

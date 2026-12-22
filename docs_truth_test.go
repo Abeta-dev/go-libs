@@ -421,6 +421,26 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
 		},
 		{
+			packageName: "admintoken",
+			document:    "README.md",
+			exports:     []string{"Codec", "NewCodec", "Claims", "MaxAllowedClockSkew", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "WithDomain", "WithDefaultTTL", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"},
+		},
+		{
+			packageName: "admintoken",
+			document:    "admintoken/README.md",
+			exports:     []string{"Codec", "NewCodec", "Claims", "MaxAllowedClockSkew", "WithPreviousSecrets", "WithClock", "WithMaxClockSkew", "WithIssuer", "WithAudience", "WithPrefix", "WithDomain", "WithDefaultTTL", "EncodeEnvHash", "DecodeEnvHash", "VerifyPassword", "VerifyBcrypt", "VerifyCredentialBcrypt", "VerifySHA256Hex"},
+		},
+		{
+			packageName: "forwardauth",
+			document:    "README.md",
+			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "HeaderConfig", "DefaultHeaderConfig", "Session", "RevocationChecker", "SanitizeReturnURI", "MaxAllowedClockSkew"},
+		},
+		{
+			packageName: "forwardauth",
+			document:    "forwardauth/README.md",
+			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "Session", "RevocationChecker", "SanitizeReturnURI", "MaxAllowedClockSkew"},
+		},
+		{
 			packageName: "telemetry/otlp",
 			document:    "telemetry/otlp/README.md",
 			exports:     []string{"ErrInvalidConfig", "Option", "Provider", "New", "Init", "WithServiceName", "WithServiceVersion", "WithEnvironment", "WithResourceAttributes", "WithEndpoint", "WithInsecure", "WithHeaders", "WithTimeout", "WithCompression", "WithGzip", "WithTLSConfig", "WithHTTPClient", "WithPropagator", "WithSampler", "WithMetricInterval", "WithEnvLookup", "WithSpanExporter", "WithMetricReader"},

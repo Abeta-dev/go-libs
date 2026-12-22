@@ -4,6 +4,7 @@
   "default_owner": "@umesh0492",
   "required_coverage_percent": 100.0,
   "leaf_packages": [
+    "admintoken",
     "apperror",
     "async",
     "batcher",
@@ -23,6 +24,7 @@
     "featureflag",
     "fieldcrypto",
     "fileguard",
+    "forwardauth",
     "fsm",
     "geoutil",
     "health",
@@ -227,6 +229,7 @@
       "skill": "skills/go-libs-data-security/SKILL.md",
       "owner": "@umesh0492",
       "paths": [
+        "admintoken/",
         "db/",
         "sqlite/",
         "rbac/",
@@ -236,6 +239,7 @@
         "cryptoutil/",
         "fieldcrypto/",
         "fileguard/",
+        "forwardauth/",
         "oauthstate/",
         "obsring/",
         "revocation/",
@@ -244,6 +248,7 @@
         "logger/"
       ],
       "packages": [
+        "admintoken",
         "db",
         "sqlite",
         "rbac",
@@ -253,6 +258,7 @@
         "cryptoutil",
         "fieldcrypto",
         "fileguard",
+        "forwardauth",
         "oauthstate",
         "obsring",
         "revocation",
@@ -305,7 +311,7 @@
       "packages": [],
       "rules": [
         "Bash 3.2 compatibility across all scripts/*.sh (scripts/test_shell_compatibility.sh)",
-        "66-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
+        "68-package inventory and version parity across README.md, CHANGELOG.md, and docs/ (scripts/check_version.sh)",
         "SHA-pinned GitHub Actions with explicit least-privilege permissions and Node 24 opt-in",
         "Companion agent skills synchronized with repository APIs and verification gates",
         "GitHub Copilot custom agents (.github/agents/), scoped instructions (.github/instructions/), and fork-safe /ai-review & issue-triage workflows"

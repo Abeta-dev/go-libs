@@ -55,6 +55,8 @@ jobs:
             ./obsring/... \
             ./tokenmgr/... \
             ./revocation/... \
+            ./admintoken/... \
+            ./forwardauth/... \
             ./batcher/... \
             ./runtimesettings/... \
             ./cacheepoch/...
