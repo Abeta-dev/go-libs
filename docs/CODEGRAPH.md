@@ -9,8 +9,8 @@ This deterministic AST index maps every production package, internal/external de
 | Metric | Measured Value |
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.19.0`) |
-| **Indexed Go Packages** | `65` (`52` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1694` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Indexed Go Packages** | `66` (`53` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1754` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -57,6 +57,7 @@ This deterministic AST index maps every production package, internal/external de
 | `markdownutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
 | `metrics` | 0 | 5 | _none (pure leaf)_ | _stdlib only_ | 11 |
 | `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 61 |
+| `obsring` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 60 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 21 |
 | `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 63 |
@@ -333,6 +334,12 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `RedactError` (`oauthstate/callback.go:59`), `BuildSafeCallbackRedirect` (`oauthstate/callback.go:84`), `GeneratePKCE` (`oauthstate/oauthstate.go:73`), `GeneratePKCEFromReader` (`oauthstate/oauthstate.go:79`), `ComputePKCEChallenge` (`oauthstate/oauthstate.go:97`), `VerifyPKCE` (`oauthstate/oauthstate.go:104`), `GenerateState` (`oauthstate/oauthstate.go:130`), `GenerateStateFromReader` (`oauthstate/oauthstate.go:136`), `WithTTL` (`oauthstate/oauthstate.go:165`), `WithNowFunc` (`oauthstate/oauthstate.go:172`), `WithRandReader` (`oauthstate/oauthstate.go:181`), `WithMaxClockSkew` (`oauthstate/oauthstate.go:191`), `NewSealer` (`oauthstate/oauthstate.go:222`), `*Sealer.Seal` (`oauthstate/oauthstate.go:262`), `*Sealer.SealWithTTL` (`oauthstate/oauthstate.go:270`), `*Sealer.Open` (`oauthstate/oauthstate.go:304`), `ClassifyOAuthError` (`oauthstate/oauthstate.go:395`), `IsPermanentOAuthError` (`oauthstate/oauthstate.go:416`), `HashState` (`oauthstate/store.go:48`), `WithStoreClock` (`oauthstate/store.go:76`), `WithMaxEntries` (`oauthstate/store.go:86`), `NewMemoryStateStore` (`oauthstate/store.go:113`), `*MemoryStateStore.Save` (`oauthstate/store.go:143`), `*MemoryStateStore.Consume` (`oauthstate/store.go:188`), `*MemoryStateStore.Len` (`oauthstate/store.go:221`), `WithStateBytes` (`oauthstate/store.go:263`), `WithStateRandReader` (`oauthstate/store.go:271`), `NewSealedStore` (`oauthstate/store.go:290`), `*SealedStore.Issue` (`oauthstate/store.go:319`), `*SealedStore.Consume` (`oauthstate/store.go:357`)
 - **Constants / Vars**: `ErrInvalidCallbackURL` (`oauthstate/callback.go:17`), `KeySize` (`oauthstate/oauthstate.go:28`), `PKCEMethodS256` (`oauthstate/oauthstate.go:30`), `DefaultPKCEVerifierBytes` (`oauthstate/oauthstate.go:32`), `DefaultStateBytes` (`oauthstate/oauthstate.go:34`), `MinStateBytes` (`oauthstate/oauthstate.go:36`), `MaxStateBytes` (`oauthstate/oauthstate.go:38`), `DefaultTTL` (`oauthstate/oauthstate.go:40`), `ErrInvalidKey` (`oauthstate/oauthstate.go:48`), `ErrInvalidToken` (`oauthstate/oauthstate.go:50`), `ErrExpiredToken` (`oauthstate/oauthstate.go:52`), `ErrInvalidTTL` (`oauthstate/oauthstate.go:54`), `ErrInvalidStateSize` (`oauthstate/oauthstate.go:56`), `ErrorClassPermanent` (`oauthstate/oauthstate.go:362`), `ErrorClassTransient` (`oauthstate/oauthstate.go:364`), `ErrorClassUnknown` (`oauthstate/oauthstate.go:366`), `DefaultMaxStoreEntries` (`oauthstate/store.go:19`), `ErrStateNotFound` (`oauthstate/store.go:25`), `ErrStoreFull` (`oauthstate/store.go:27`), `ErrEmptyState` (`oauthstate/store.go:29`), `ErrNilSealer` (`oauthstate/store.go:31`), `ErrNilStore` (`oauthstate/store.go:33`)
 
+### `obsring` (60 symbols)
+
+- **Types / Interfaces / Structs**: `LogEntry` (`obsring/entries.go:31`), `SpanEntry` (`obsring/entries.go:47`), `HubSnapshot` (`obsring/entries.go:58`), `HubOption` (`obsring/entries.go:73`), `Hub` (`obsring/entries.go:127`), `RouteStats` (`obsring/red.go:38`), `RuntimeStats` (`obsring/red.go:51`), `DiagnosticsSnapshot` (`obsring/red.go:62`), `Option` (`obsring/red.go:82`), `Recorder` (`obsring/red.go:215`), `Ring` (`obsring/ring.go:18`)
+- **Functions / Methods**: `LogEntry.Clone` (`obsring/entries.go:41`), `WithLogCapacity` (`obsring/entries.go:77`), `WithSpanCapacity` (`obsring/entries.go:87`), `WithRecorderOptions` (`obsring/entries.go:96`), `WithHubClock` (`obsring/entries.go:105`), `WithValueRedactor` (`obsring/entries.go:116`), `NewHub` (`obsring/entries.go:136`), `*Hub.RecordLog` (`obsring/entries.go:163`), `*Hub.RecordSpan` (`obsring/entries.go:186`), `*Hub.RecentLogs` (`obsring/entries.go:202`), `*Hub.SnapshotLogs` (`obsring/entries.go:211`), `*Hub.RecentSpans` (`obsring/entries.go:219`), `*Hub.SnapshotSpans` (`obsring/entries.go:228`), `*Hub.Snapshot` (`obsring/entries.go:237`), `*Hub.Clear` (`obsring/entries.go:253`), `WithMaxRoutes` (`obsring/red.go:87`), `WithRouteWindowSize` (`obsring/red.go:97`), `WithMaxEvents` (`obsring/red.go:108`), `WithClock` (`obsring/red.go:118`), `NewRecorder` (`obsring/red.go:228`), `*Recorder.IncInFlight` (`obsring/red.go:253`), `*Recorder.DecInFlight` (`obsring/red.go:261`), `*Recorder.RecordRequest` (`obsring/red.go:279`), `*Recorder.IncrementEvent` (`obsring/red.go:308`), `*Recorder.AddEvent` (`obsring/red.go:315`), `*Recorder.HTTPMiddleware` (`obsring/red.go:327`), `*Recorder.Snapshot` (`obsring/red.go:362`), `*Recorder.Reset` (`obsring/red.go:393`), `*statusRecorder.Header` (`obsring/red.go:534`), `*statusRecorder.WriteHeader` (`obsring/red.go:538`), `*statusRecorder.Write` (`obsring/red.go:551`), `*statusRecorder.Flush` (`obsring/red.go:558`), `*statusRecorder.Unwrap` (`obsring/red.go:565`), `NewRing` (`obsring/ring.go:28`), `*Ring.Push` (`obsring/ring.go:40`), `*Ring.Snapshot` (`obsring/ring.go:65`), `*Ring.Recent` (`obsring/ring.go:88`), `*Ring.Len` (`obsring/ring.go:109`), `*Ring.Cap` (`obsring/ring.go:119`), `*Ring.Dropped` (`obsring/ring.go:130`), `*Ring.Clear` (`obsring/ring.go:141`)
+- **Constants / Vars**: `DefaultLogCapacity` (`obsring/entries.go:15`), `DefaultSpanCapacity` (`obsring/entries.go:17`), `DefaultMaxRoutes` (`obsring/red.go:21`), `DefaultRouteWindowSize` (`obsring/red.go:24`), `DefaultMaxEvents` (`obsring/red.go:27`), `OverflowRoute` (`obsring/red.go:30`), `OverflowEvent` (`obsring/red.go:33`), `DefaultRingCapacity` (`obsring/ring.go:13`)
+
 ### `pagination` (21 symbols)
 
 - **Types / Interfaces / Structs**: `CursorParams` (`pagination/cursor.go:11`), `CursorResponse` (`pagination/cursor.go:26`), `TypedCursorResponse` (`pagination/cursor.go:44`), `Params` (`pagination/pagination.go:20`), `Response` (`pagination/pagination.go:52`), `TypedResponse` (`pagination/pagination.go:72`), `PageMeta` (`pagination/slice.go:6`)
@@ -481,7 +488,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`31` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 65-package module (`1694` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.19.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 66-package module (`1754` root symbols).
 
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
 - **Types**: `Option` (`telemetry/otlp/otlp.go:97`), `Provider` (`telemetry/otlp/provider.go:29`)

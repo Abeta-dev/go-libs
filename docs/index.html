@@ -1051,7 +1051,7 @@
       </a>
       <ul class="nav-links">
         <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#packages">Packages (65)</a></li>
+        <li><a href="#packages">Packages (66)</a></li>
         <li><a href="#quickstart">Quick Start</a></li>
         <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#branch-protection">Security Gate</a></li>
@@ -1080,7 +1080,7 @@
     <div class="container">
       <h1>Production-Hardened Go Microservice Foundations</h1>
       <p class="hero-sub">
-        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 65 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
+        Unified, zero-business-logic foundation primitives for high-throughput Go backends. Hardened with verified 100.0% statement coverage across 66 packages, zero heavy dependencies in core leaves, and zero data races under <code>-race</code>.
       </p>
       <div class="hero-meta">
         <span>Release v0.19.0 · Go 1.26.0+ · Single-Module Root BOM + Opt-In <code>telemetry/otlp</code> Submodule</span>
@@ -1245,6 +1245,7 @@
             <span class="pkg-chip">idgen</span>
             <span class="pkg-chip">impersonation</span>
             <span class="pkg-chip">oauthstate</span>
+            <span class="pkg-chip">obsring</span>
             <span class="pkg-chip">revocation</span>
             <span class="pkg-chip">runtimesettings</span>
             <span class="pkg-chip">sliceutil</span>
@@ -1282,10 +1283,10 @@
       </div>
     </section>
 
-    <!-- Interactive Package Directory (65 Packages) -->
+    <!-- Interactive Package Directory (66 Packages) -->
     <section id="packages" class="container page-section">
       <div class="section-head">
-        <h2>Package Directory (65 Packages)</h2>
+        <h2>Package Directory (66 Packages)</h2>
         <p>Explore the complete collection of production-hardened microservice packages with live filtering.</p>
       </div>
 
@@ -1294,14 +1295,14 @@
         <input type="search" id="pkgSearch" class="search-input" placeholder="Search packages by name, exported symbol, or purpose (press / to focus)..." aria-label="Search packages by name, exported symbol, or purpose">
         <div class="filter-meta">
           <div class="category-pills" role="group" aria-label="Filter packages by category">
-            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (65)</button>
+            <button type="button" class="pill-btn active" data-cat="all" aria-pressed="true" onclick="filterCategory('all', this)">All (66)</button>
             <button type="button" class="pill-btn" data-cat="resilience" aria-pressed="false" onclick="filterCategory('resilience', this)">Core Resilience (11)</button>
             <button type="button" class="pill-btn" data-cat="primitives" aria-pressed="false" onclick="filterCategory('primitives', this)">Generics &amp; Primitives (22)</button>
             <button type="button" class="pill-btn" data-cat="http" aria-pressed="false" onclick="filterCategory('http', this)">HTTP &amp; Transport (19)</button>
-            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (11)</button>
+            <button type="button" class="pill-btn" data-cat="security" aria-pressed="false" onclick="filterCategory('security', this)">Data &amp; Security (12)</button>
             <button type="button" class="pill-btn" data-cat="framework" aria-pressed="false" onclick="filterCategory('framework', this)">Framework Adapters (2)</button>
           </div>
-          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 65 of 65 packages</div>
+          <div id="pkgCountStatus" class="pkg-count-status" role="status" aria-live="polite">Showing 65 of 66 packages</div>
         </div>
       </div>
 
@@ -2021,6 +2022,13 @@ func main() {
         coverage: "100.0%",
         desc: "Zero-dependency OAuth 2.0 / OIDC CSRF state generator, RFC 7636 S256 PKCE helpers, AES-256-GCM AAD-bound expiring sealed tokens, replay-proof single-use StateStore & SealedStore, secret-safe RedactError, same-origin BuildSafeCallbackRedirect, and permanent-vs-transient error classifier.",
         exports: ["PKCEPair", "GeneratePKCE", "VerifyPKCE", "GenerateState", "Sealer", "NewSealer", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ClassifyOAuthError", "IsPermanentOAuthError"]
+      },
+      {
+        name: "obsring",
+        category: "security",
+        coverage: "100.0%",
+        desc: "Zero-dependency in-process bounded generic diagnostics ring buffer, cardinality-capped per-route RED latency percentile snapshotter (HTTPMiddleware, lock-free runtime/metrics), and defensive-cloning log/span hub.",
+        exports: ["Ring", "NewRing", "RouteStats", "RuntimeStats", "DiagnosticsSnapshot", "Recorder", "NewRecorder", "HTTPMiddleware", "LogEntry", "SpanEntry", "Hub", "NewHub", "HubSnapshot"]
       },
       {
         name: "pagination",
