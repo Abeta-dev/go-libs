@@ -50,7 +50,7 @@ var (
 	ErrEmptyPayload = errors.New("fileguard: empty payload")
 	// ErrPayloadTooLarge is returned when the payload exceeds the configured maximum byte size.
 	ErrPayloadTooLarge = errors.New("fileguard: payload exceeds maximum size")
-	// ErrUnsafeContent is returned when active or masquerading content (HTML, SVG, XML, script, or corrupt archive) is detected.
+	// ErrUnsafeContent is returned when active or masquerading content (HTML, SVG, XML, script), duplicate archive entries, or corrupt archives are detected.
 	ErrUnsafeContent = errors.New("fileguard: unsafe or active content detected")
 	// ErrZipBomb is returned when an archive exceeds entry count, uncompressed byte, or compression ratio limits.
 	ErrZipBomb = errors.New("fileguard: archive exceeds safe decompression limits")
