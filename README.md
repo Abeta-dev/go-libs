@@ -273,8 +273,8 @@ helm upgrade --install microservice ./deploy/helm/microservice
 | `sliceutil` | `/sliceutil` | `Reduce`, `GroupBy`, `Chunk`, `Unique`, `Flatten`, `First` — generic slice algorithms beyond standard `slices` |
 | `maputil` | `/maputil` | `Merge`, `Filter` — generic type-safe map operations beyond standard `maps` |
 | `apperror` | `/apperror` | `CodeNotFound`, `CodeUnauthorized`, `CodeConflict`, `New`, `Wrap`, `Is` — canonical structured domain errors |
-| `buildinfo` | `/buildinfo` | `Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `Map`, `AnyMap` — zero-dependency process build and VCS metadata extraction with `health` adapters |
-| `configlayer` | `/configlayer` | `MergePolicy`, `IntRule`, `BoolRule`, `StringRule`, `Layer`, `Resolution`, `ResolveInt`, `ResolveBool`, `ResolveString` — generic typed layered configuration resolver with restrictive merge policies, allowlists, and hard bounds clamping |
+| `buildinfo` | `/buildinfo` | `Info`, `Current`, `Merge`, `ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap` — zero-dependency process build and VCS metadata extraction with HTTP-safe header formatting and `health` adapters |
+| `configlayer` | `/configlayer` | `MergePolicy`, `PolicyPositiveCap`, `IntRule`, `Int64Rule`, `BoolRule`, `StringRule`, `Layer`, `Resolution`, `ResolveInt`, `ResolveInt64`, `ResolveBool`, `ResolveString` — generic typed layered configuration resolver with restrictive merge policies, monotonic positive caps, allowlists, and hard bounds clamping |
 | `csvimport` | `/csvimport` | `NormalizeHeader`, `ColumnSpec`, `Options`, `Option`, `DefaultOptions`, `Row`, `Result`, `Parse`, `ParseWithOptions`, `WithLazyQuotes`, `WithTruncateOnRowLimit` — memory-bounded CSV ingestion with UTF-8 BOM handling, header normalization, alias mapping, bare-quote leniency, partial-row truncation, ragged-row safety, and 1-based line numbers |
 | `env` | `/env` | `String`, `Int`, `Float64`, `Bool`, `Duration`, `Slice`, `MustString`, `MustInt`, `LoadDotEnv`, `LoadDotEnvOverload`, `ParseDotEnv` — zero-dependency typed OS environment parsers and `.env` loader |
 | `featureflag` | `/featureflag` | `Source`, `Flag`, `Override`, `Decision`, `Store`, `MemoryStore`, `NewMemoryStore`, `Option`, `WithTTL`, `WithNow`, `Registry`, `NewRegistry`, `Bucket` — deterministic SHA-256 rollout feature-flag registry with TTL caching, write invalidation, and per-tenant overrides |
@@ -403,7 +403,7 @@ Coverage across all 64 packages in `go-libs` is measured using Go's official sta
 | `async` | Panic-safe goroutines and bounded concurrency orchestration | **100.0%** |
 | `batcher` | Generic bounded asynchronous event batcher with O(1) ring buffer, overflow policies & graceful drain | **100.0%** |
 | `bodylimit` | HTTP middleware to cap request body sizes | **100.0%** |
-| `buildinfo` | Process build & VCS metadata extraction (`Current`, `Merge`, `Map`, `AnyMap`) | **100.0%** |
+| `buildinfo` | Process build & VCS metadata extraction (`Current`, `Merge`, `HeaderValue`, `Map`, `AnyMap`) | **100.0%** |
 | `cache` | Generic singleflight stampede-protected multi-policy cache with prefix/tag invalidation and `FetchStatus` | **100.0%** |
 | `circuitbreaker` | Outbound resilience 3-state machine (Consecutive & Failure Ratio algorithms) | **100.0%** |
 | `clock` | Deterministic mockable time abstraction with RealClock and advanceable FakeClock | **100.0%** |
