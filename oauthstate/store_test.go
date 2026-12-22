@@ -442,22 +442,68 @@ func TestSealedStore_ErrorsAndNilSafety(t *testing.T) {
 		t.Fatalf("ioErr Consume = %v, want %v", err, ioErr)
 	}
 
-	// Verify stored payload in MemoryStateStore is encrypted (not plaintext).
+	// Verify stored payload in MemoryStateStore is encrypted (not plaintext),
+	// and that ciphertext is bound to HashState(rawState) + domain separation
+	// (preventing key-swap attacks and standalone Sealer token transplantation).
 	inspectStore := oauthstate.NewMemoryStateStore()
 	ssInspect, err := oauthstate.NewSealedStore(sealer, inspectStore)
 	if err != nil {
 		t.Fatalf("NewSealedStore(inspect): %v", err)
 	}
-	rawState, err := ssInspect.Issue(context.Background(), map[string]string{"verifier": "sensitive-pkce-secret"}, []byte("aad"), time.Minute)
+	rawStateA, err := ssInspect.Issue(context.Background(), map[string]string{"verifier": "sensitive-pkce-secret"}, []byte("aad"), time.Minute)
 	if err != nil {
-		t.Fatalf("Issue(inspect): %v", err)
+		t.Fatalf("Issue(inspect A): %v", err)
 	}
-	storedBytes, err := inspectStore.Consume(context.Background(), rawState)
+	rawStateB, err := ssInspect.Issue(context.Background(), map[string]string{"verifier": "attacker-pkce-secret"}, []byte("aad"), time.Minute)
 	if err != nil {
-		t.Fatalf("inspectStore.Consume: %v", err)
+		t.Fatalf("Issue(inspect B): %v", err)
 	}
-	if bytes.Contains(storedBytes, []byte("sensitive-pkce-secret")) {
+	storedBytesA, err := inspectStore.Consume(context.Background(), rawStateA)
+	if err != nil {
+		t.Fatalf("inspectStore.Consume(A): %v", err)
+	}
+	if bytes.Contains(storedBytesA, []byte("sensitive-pkce-secret")) {
 		t.Fatal("stored payload leaked plaintext verifier")
+	}
+	storedBytesB, err := inspectStore.Consume(context.Background(), rawStateB)
+	if err != nil {
+		t.Fatalf("inspectStore.Consume(B): %v", err)
+	}
+	// Simulate compromised store swapping B's ciphertext under A's key with identical caller AAD.
+	if err := inspectStore.Save(context.Background(), rawStateA, storedBytesB, time.Minute); err != nil {
+		t.Fatalf("inspectStore.Save(swapped): %v", err)
+	}
+	var swappedOut map[string]string
+	if err := ssInspect.Consume(context.Background(), rawStateA, []byte("aad"), &swappedOut); !errors.Is(err, oauthstate.ErrInvalidToken) {
+		t.Fatalf("key-swapped Consume err = %v, want ErrInvalidToken", err)
+	}
+	// Simulate transplanting a standalone Sealer.Seal token into StateStore.
+	standaloneTok, err := sealer.Seal(map[string]string{"verifier": "standalone"}, []byte("aad"))
+	if err != nil {
+		t.Fatalf("sealer.Seal: %v", err)
+	}
+	if err := inspectStore.Save(context.Background(), rawStateB, []byte(standaloneTok), time.Minute); err != nil {
+		t.Fatalf("inspectStore.Save(standalone): %v", err)
+	}
+	if err := ssInspect.Consume(context.Background(), rawStateB, []byte("aad"), &swappedOut); !errors.Is(err, oauthstate.ErrInvalidToken) {
+		t.Fatalf("transplanted standalone token Consume err = %v, want ErrInvalidToken", err)
+	}
+	// Verify SealedStore.Consume trims surrounding whitespace before delegating to custom StateStore.
+	var seenKey string
+	trimStore := stubStateStore{
+		saveFn: func(context.Context, string, []byte, time.Duration) error { return nil },
+		consumeFn: func(_ context.Context, rawState string) ([]byte, error) {
+			seenKey = rawState
+			return nil, oauthstate.ErrStateNotFound
+		},
+	}
+	ssTrim, err := oauthstate.NewSealedStore(sealer, trimStore)
+	if err != nil {
+		t.Fatalf("NewSealedStore(trim): %v", err)
+	}
+	_ = ssTrim.Consume(context.Background(), "  padded-state\t ", []byte("aad"), nil)
+	if seenKey != "padded-state" {
+		t.Fatalf("custom store received %q, want trimmed %q", seenKey, "padded-state")
 	}
 }
 

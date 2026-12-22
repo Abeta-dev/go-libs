@@ -76,9 +76,21 @@ func TestRedactError(t *testing.T) {
 		},
 		{
 			name:      "url_embedded_userinfo_credentials",
-			in:        "dial https://cid_user:super_secret_pw@idp.example.com/token failed",
-			forbidden: []string{"cid_user", "super_secret_pw"},
-			wantSub:   []string{"https://[REDACTED]@idp.example.com/token"},
+			in:        "dial https://cid_user:super_secret_pw@idp.example.com/token and https://ghp_single_secret@api.github.com/user?email=alice@example.com failed",
+			forbidden: []string{"cid_user", "super_secret_pw", "ghp_single_secret"},
+			wantSub:   []string{"https://[REDACTED]@idp.example.com/token", "https://[REDACTED]@api.github.com/user?email=alice@example.com"},
+		},
+		{
+			name:      "query_authorization_scheme_and_percent_encoded_secrets",
+			in:        "GET https://idp.example.com/cb?authorization=Bearer eyJ_leaked_1&x=1; authorization=Basic dXNlcjpwYXNz; authorization=DPoP dpop_q_1; redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb%3Fcode%3Denc_code_1%26client_secret%3Denc_sec_2%26state%3Dok",
+			forbidden: []string{"eyJ_leaked_1", "dXNlcjpwYXNz", "dpop_q_1", "enc_code_1", "enc_sec_2"},
+			wantSub:   []string{"authorization=[REDACTED]&x=1", "authorization=[REDACTED];", "code%3D[REDACTED]%26client_secret%3D[REDACTED]%26state%3Dok"},
+		},
+		{
+			name:      "dpop_headers_json_password_and_escaped_quotes",
+			in:        `Authorization: DPoP dpop_hdr_1; DPoP dpop_bare_2; {"secret":"j_sec_1","password":"j_pw_2"}; "{\"client_secret\":\"s\\\"quoted\\\"4\",\"password\":\"esc_pw_5\",\"error\":\"invalid_grant\"}"; api_key: ak_col_1, password: pw_col_2, secret: sec_col_3`,
+			forbidden: []string{"dpop_hdr_1", "dpop_bare_2", "j_sec_1", "j_pw_2", "quoted", "esc_pw_5", "ak_col_1", "pw_col_2", "sec_col_3"},
+			wantSub:   []string{"Authorization: [REDACTED];", "DPoP [REDACTED];", `"secret":"[REDACTED]"`, `"password":"[REDACTED]"`, `\"client_secret\":\"[REDACTED]\"`, `\"password\":\"[REDACTED]\"`, `\"error\":\"invalid_grant\"`, "api_key: [REDACTED]", "password: [REDACTED]", "secret: [REDACTED]"},
 		},
 	}
 
@@ -222,12 +234,29 @@ func TestBuildSafeCallbackRedirect_RejectsUnsafeInputs(t *testing.T) {
 		"https://app.example.com:65536",
 		"https://app.example.com:123456",
 		"https://app.example.com:abc",
+		"https://-leading.example.com",
+		"https://trailing-.example.com",
+		"https://" + strings.Repeat("a", 64) + ".example.com",
+		"https://" + strings.Repeat("a.", 127) + "com",
+		"https://app.example.com\u200b",
+		"https://app.example.com\ufeff",
+		"https://app.example.com\xff",
 	}
 
 	for _, origin := range badOrigins {
 		if got, err := oauthstate.BuildSafeCallbackRedirect(origin, "/cb", nil); !errors.Is(err, oauthstate.ErrInvalidCallbackURL) || got != "" {
 			t.Fatalf("unsafe origin %q = (%q, %v), want (\"\", ErrInvalidCallbackURL)", origin, got, err)
 		}
+	}
+
+	// Defense-in-depth unit checks for internal origin host and port validators.
+	for _, badBracketed := range []string{"not-an-ip", "127.0.0.1", "fe80::1%eth0"} {
+		if _, ok := oauthstate.NormalizeOriginHostForTest(badBracketed, true); ok {
+			t.Fatalf("NormalizeOriginHostForTest(%q, true) = ok, want false", badBracketed)
+		}
+	}
+	if oauthstate.IsValidPortForTest("44a") {
+		t.Fatal("IsValidPortForTest(\"44a\") = true, want false")
 	}
 
 	badPaths := []string{
@@ -261,6 +290,10 @@ func TestBuildSafeCallbackRedirect_RejectsUnsafeInputs(t *testing.T) {
 		"/%00",
 		"/%0d%0aX:y",
 		"/%ZZ",
+		"/%c0%af",
+		"/cb\xff",
+		"/cb\u200b",
+		"/cb\ufeff",
 	}
 
 	for _, p := range badPaths {

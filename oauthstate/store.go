@@ -18,6 +18,8 @@ import (
 // DefaultMaxStoreEntries is the default capacity cap for MemoryStateStore.
 const DefaultMaxStoreEntries = 10_000
 
+const sealedStoreAADDomain = "oauthstate:sealed-store:v1:"
+
 var (
 	// ErrStateNotFound is returned when a state token does not exist, has expired, or was already consumed.
 	ErrStateNotFound = errors.New("oauthstate: state not found or expired")
@@ -44,8 +46,21 @@ type StateStore interface {
 // after trimming leading and trailing whitespace. StateStore implementations
 // should persist only this digest so plaintext state tokens are never stored at rest.
 func HashState(rawState string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(rawState)))
+	return hashNormalizedState(strings.TrimSpace(rawState))
+}
+
+func hashNormalizedState(trimmed string) string {
+	sum := sha256.Sum256([]byte(trimmed))
 	return hex.EncodeToString(sum[:])
+}
+
+func bindStateAAD(stateHash string, aad []byte) []byte {
+	out := make([]byte, 0, len(sealedStoreAADDomain)+len(stateHash)+1+len(aad))
+	out = append(out, sealedStoreAADDomain...)
+	out = append(out, stateHash...)
+	out = append(out, ':')
+	out = append(out, aad...)
+	return out
 }
 
 type storeConfig struct {
@@ -132,14 +147,15 @@ func (m *MemoryStateStore) Save(ctx context.Context, rawState string, payload []
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
-	if strings.TrimSpace(rawState) == "" {
+	trimmed := strings.TrimSpace(rawState)
+	if trimmed == "" {
 		return ErrEmptyState
 	}
 	if ttl <= 0 {
 		return ErrInvalidTTL
 	}
 
-	key := HashState(rawState)
+	key := hashNormalizedState(trimmed)
 	copied := bytes.Clone(payload)
 
 	m.mu.Lock()
@@ -176,11 +192,12 @@ func (m *MemoryStateStore) Consume(ctx context.Context, rawState string) ([]byte
 	if err := checkContext(ctx); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(rawState) == "" {
+	trimmed := strings.TrimSpace(rawState)
+	if trimmed == "" {
 		return nil, ErrStateNotFound
 	}
 
-	key := HashState(rawState)
+	key := hashNormalizedState(trimmed)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -313,11 +330,14 @@ func (s *SealedStore) Issue(ctx context.Context, payload any, aad []byte, ttl ti
 		return "", ErrInvalidTTL
 	}
 
-	sealed, err := s.sealer.SealWithTTL(payload, aad, ttl)
+	rawState, err := GenerateStateFromReader(s.randReader, s.stateBytes)
 	if err != nil {
 		return "", err
 	}
-	rawState, err := GenerateStateFromReader(s.randReader, s.stateBytes)
+	boundAAD := bindStateAAD(hashNormalizedState(rawState), aad)
+	defer clear(boundAAD)
+
+	sealed, err := s.sealer.SealWithTTL(payload, boundAAD, ttl)
 	if err != nil {
 		return "", err
 	}
@@ -331,8 +351,9 @@ func (s *SealedStore) Issue(ctx context.Context, payload any, aad []byte, ttl ti
 }
 
 // Consume atomically removes rawState from the backing StateStore and opens the
-// sealed ciphertext under aad, verifying AEAD integrity and TTL expiry before
-// unmarshaling the payload into dst. Replays and tampered/mismatched AAD fail closed.
+// sealed ciphertext under a domain-separated AAD binding HashState(rawState)
+// and aad, verifying AEAD integrity and TTL expiry before unmarshaling the
+// payload into dst. Replays, store key swaps, and tampered/mismatched AAD fail closed.
 func (s *SealedStore) Consume(ctx context.Context, rawState string, aad []byte, dst any) error {
 	if s == nil || s.store == nil {
 		return ErrNilStore
@@ -343,11 +364,12 @@ func (s *SealedStore) Consume(ctx context.Context, rawState string, aad []byte, 
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
-	if strings.TrimSpace(rawState) == "" {
+	trimmed := strings.TrimSpace(rawState)
+	if trimmed == "" {
 		return ErrStateNotFound
 	}
 
-	sealed, err := s.store.Consume(ctx, rawState)
+	sealed, err := s.store.Consume(ctx, trimmed)
 	if err != nil {
 		return err
 	}
@@ -356,5 +378,7 @@ func (s *SealedStore) Consume(ctx context.Context, rawState string, aad []byte, 
 	if len(sealed) == 0 {
 		return ErrInvalidToken
 	}
-	return s.sealer.Open(string(sealed), aad, dst)
+	boundAAD := bindStateAAD(hashNormalizedState(trimmed), aad)
+	defer clear(boundAAD)
+	return s.sealer.Open(string(sealed), boundAAD, dst)
 }

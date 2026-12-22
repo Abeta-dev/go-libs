@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ErrInvalidCallbackURL is returned by BuildSafeCallbackRedirect when baseOrigin
@@ -16,35 +17,45 @@ import (
 var ErrInvalidCallbackURL = errors.New("oauthstate: invalid callback redirect URL")
 
 var (
-	urlUserInfoRedact = regexp.MustCompile(`(?i)(https?://)[^/\s@"'<>]+:[^/\s@"'<>]+@`)
+	urlUserInfoRedact = regexp.MustCompile(`(?i)(https?://)[^/\s@"'<>?#]+@`)
 
 	jsonSecretRedact = regexp.MustCompile(
-		`(?i)(["'](?:client_secret|access_token|refresh_token|id_token|code_verifier|code|authorization|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token)["']\s*:\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`,
+		`(?i)(["'](?:client_secret|access_token|refresh_token|id_token|code_verifier|code|authorization|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token|secret|password)["']\s*:\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`,
 	)
 
 	escapedJSONSecretRedact = regexp.MustCompile(
-		`(?i)(\\"(?:client_secret|access_token|refresh_token|id_token|code_verifier|code|authorization|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token)\\"\s*:\s*)\\"(?:[^"\\]|\\[^"])*\\"`,
+		`(?i)(\\"(?:client_secret|access_token|refresh_token|id_token|code_verifier|code|authorization|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token|secret|password)\\"\s*:\s*)\\"(?:\\\\\\"|\\\\|\\[^"]|[^"\\])*\\"`,
+	)
+
+	queryAuthSecretRedact = regexp.MustCompile(
+		`(?i)(^|[?&#,\s;({\["'|<])(authorization)=[ \t]*(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:bearer|basic|token|digest|oauth|dpop)(?:[ \t]+|%20|\+))?[^\s&"',;}\])#<>]+)`,
 	)
 
 	querySecretRedact = regexp.MustCompile(
-		`(?i)(^|[?&#,\s;({\["'|<])(client_secret|access_token|refresh_token|id_token|code_verifier|code|authorization|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token|secret|password)=[ \t]*(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^&\s"',;}\])#<>]+)`,
+		`(?i)(^|[?&#,\s;({\["'|<])(client_secret|access_token|refresh_token|id_token|code_verifier|code|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token|secret|password)=[ \t]*(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^&\s"',;}\])#<>]+)`,
+	)
+
+	percentQuerySecretRedact = regexp.MustCompile(
+		`(?i)(^|%3f|%26|%23|[?&#,\s;({\["'|<])(client_secret|access_token|refresh_token|id_token|code_verifier|code|authorization|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|token|secret|password)%3d(?:\[REDACTED\]|(?:[^%&\s"',;}\])#<>]|%(?:[1456789a-f][0-9a-f]|0[0-9bce-f]|2[145789a-f]|3[0-9ad]))+)`,
 	)
 
 	authHeaderRedact = regexp.MustCompile(
-		`(?i)(^|[\s,;({\["'|<])(authorization)\s*:\s*(?:\[REDACTED\]|\[(?:(?:bearer|basic|token|digest|oauth)\s+)?[^\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:bearer|basic|token|digest|oauth)\s+)?[^\s"',;&}\])<>]+)`,
+		`(?i)(^|[\s,;({\["'|<])(authorization)\s*:\s*(?:\[REDACTED\]|\[(?:(?:bearer|basic|token|digest|oauth|dpop)\s+)?[^\]]*\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?:bearer|basic|token|digest|oauth|dpop)\s+)?[^\s"',;&}\])<>]+)`,
 	)
 
 	colonSecretRedact = regexp.MustCompile(
-		`(?i)(^|[\s,;({\["'|<])(client_secret|access_token|refresh_token|id_token|code_verifier|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token)\s*:\s*(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;&}\])<>]+)`,
+		`(?i)(^|[\s,;({\["'|<])(client_secret|access_token|refresh_token|id_token|code_verifier|client_assertion|fb_exchange_token|oauth_token_secret|oauth_token|api_key|apikey|secret|password)\s*:\s*(?:\[REDACTED\]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;&}\])<>]+)`,
 	)
 
 	bearerTokenRedact = regexp.MustCompile(`(?i)\bbearer\s+(?:\[REDACTED\]|[^\s"',;&}\])<>]+)`)
+	dpopTokenRedact   = regexp.MustCompile(`(?i)\bdpop\s+(?:\[REDACTED\]|[^\s"',;&}\])<>]+)`)
 )
 
 // RedactError scrubs OAuth credentials and query secrets (client_secret,
 // access_token, refresh_token, id_token, code, code_verifier, authorization,
-// Bearer tokens, and embedded URL credentials) from raw provider error text so
-// failures can be safely logged or surfaced. RedactError is idempotent.
+// Bearer/DPoP tokens, percent-encoded query secrets, and embedded URL credentials)
+// from raw provider error text so failures can be safely logged or surfaced.
+// RedactError is idempotent.
 func RedactError(raw string) string {
 	if raw == "" {
 		return ""
@@ -52,10 +63,13 @@ func RedactError(raw string) string {
 	clean := urlUserInfoRedact.ReplaceAllString(raw, "${1}[REDACTED]@")
 	clean = jsonSecretRedact.ReplaceAllString(clean, `${1}"[REDACTED]"`)
 	clean = escapedJSONSecretRedact.ReplaceAllString(clean, `${1}\"[REDACTED]\"`)
+	clean = queryAuthSecretRedact.ReplaceAllString(clean, "${1}${2}=[REDACTED]")
 	clean = querySecretRedact.ReplaceAllString(clean, "${1}${2}=[REDACTED]")
+	clean = percentQuerySecretRedact.ReplaceAllString(clean, "${1}${2}%3D[REDACTED]")
 	clean = authHeaderRedact.ReplaceAllString(clean, "${1}${2}: [REDACTED]")
 	clean = colonSecretRedact.ReplaceAllString(clean, "${1}${2}: [REDACTED]")
 	clean = bearerTokenRedact.ReplaceAllString(clean, "Bearer [REDACTED]")
+	clean = dpopTokenRedact.ReplaceAllString(clean, "DPoP [REDACTED]")
 	return clean
 }
 
@@ -98,7 +112,7 @@ func canonicalizeOrigin(raw string) (string, error) {
 }
 
 func parseOriginURL(raw string) (*url.URL, error) {
-	if hasControlBackslashOrBidi(raw) {
+	if !utf8.ValidString(raw) || hasControlBackslashOrBidi(raw) {
 		return nil, ErrInvalidCallbackURL
 	}
 	trimmed := strings.Trim(raw, " ")
@@ -138,24 +152,34 @@ func normalizeOriginHost(host string, bracketed bool) (string, bool) {
 		return "", false
 	}
 	if bracketed {
-		if addr, err := netip.ParseAddr(host); err == nil {
-			host = addr.String()
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", false
 		}
-		return host, true
+		return addr.String(), true
 	}
-	if strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+	if len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
 		return "", false
 	}
-	for i := 0; i < len(host); i++ {
-		if !isHostnameByte(host[i]) {
+	for label := range strings.SplitSeq(host, ".") {
+		if !isValidDNSLabel(label) {
 			return "", false
 		}
 	}
 	return host, true
 }
 
-func isHostnameByte(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'
+func isValidDNSLabel(label string) bool {
+	if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return false
+	}
+	for i := range len(label) {
+		c := label[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func isValidPort(port string) bool {
@@ -166,19 +190,23 @@ func isValidPort(port string) bool {
 		return false
 	}
 	var n int
-	for i := 0; i < len(port); i++ {
-		n = n*10 + int(port[i]-'0')
+	for i := range len(port) {
+		c := port[i]
+		if c < '0' || c > '9' {
+			return false
+		}
+		n = n*10 + int(c-'0')
 	}
 	return n <= 65535
 }
 
 func validateCallbackPath(callbackPath string) (string, error) {
-	if callbackPath == "" || hasForbiddenPathRune(callbackPath) || !isSafeRelativePath(callbackPath) {
+	if callbackPath == "" || !utf8.ValidString(callbackPath) || hasForbiddenPathRune(callbackPath) || !isSafeRelativePath(callbackPath) {
 		return "", ErrInvalidCallbackURL
 	}
 	if strings.Contains(callbackPath, "%") {
 		decoded, err := url.PathUnescape(callbackPath)
-		if err != nil || strings.Contains(decoded, "%") || hasForbiddenPathRune(decoded) || !isSafeRelativePath(decoded) {
+		if err != nil || !utf8.ValidString(decoded) || strings.Contains(decoded, "%") || hasForbiddenPathRune(decoded) || !isSafeRelativePath(decoded) {
 			return "", ErrInvalidCallbackURL
 		}
 	}
@@ -203,7 +231,7 @@ func isSafeRelativePath(p string) bool {
 
 func hasControlBackslashOrBidi(s string) bool {
 	for _, r := range s {
-		if r == '\\' || unicode.IsControl(r) || isBidiRune(r) {
+		if r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return true
 		}
 	}
@@ -221,10 +249,4 @@ func hasWhitespaceRune(s string) bool {
 
 func hasForbiddenPathRune(s string) bool {
 	return hasControlBackslashOrBidi(s) || hasWhitespaceRune(s)
-}
-
-func isBidiRune(r rune) bool {
-	return (r >= 0x202A && r <= 0x202E) ||
-		(r >= 0x2066 && r <= 0x2069) ||
-		r == 0x200E || r == 0x200F || r == 0x061C
 }
