@@ -228,12 +228,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "configlayer",
 			document:    "README.md",
-			exports:     []string{"MergePolicy", "IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+			exports:     []string{"MergePolicy", "PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"},
 		},
 		{
 			packageName: "configlayer",
 			document:    "configlayer/README.md",
-			exports:     []string{"IntRule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveBool", "ResolveString"},
+			exports:     []string{"PolicyPositiveCap", "IntRule", "Int64Rule", "BoolRule", "StringRule", "Layer", "Resolution", "ResolveInt", "ResolveInt64", "ResolveBool", "ResolveString"},
 		},
 		{
 			packageName: "geoutil",
@@ -323,22 +323,32 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fileguard",
 			document:    "README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "fileguard",
 			document:    "fileguard/README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "oauthstate",
 			document:    "README.md",
-			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
+			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "WithStoreClock", "WithMaxEntries", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ErrStateNotFound", "ErrStoreFull", "ErrInvalidCallbackURL", "ClassifyOAuthError", "IsPermanentOAuthError"},
 		},
 		{
 			packageName: "oauthstate",
 			document:    "oauthstate/README.md",
-			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
+			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "WithStoreClock", "WithMaxEntries", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ErrStateNotFound", "ErrStoreFull", "ErrInvalidCallbackURL", "ClassifyOAuthError", "IsPermanentOAuthError"},
+		},
+		{
+			packageName: "obsring",
+			document:    "README.md",
+			exports:     []string{"Ring", "NewRing", "RouteStats", "RuntimeStats", "DiagnosticsSnapshot", "Recorder", "NewRecorder", "WithMaxRoutes", "WithRouteWindowSize", "WithMaxEvents", "WithClock", "LogEntry", "SpanEntry", "Hub", "NewHub", "HubSnapshot", "WithLogCapacity", "WithSpanCapacity", "WithRecorderOptions", "WithHubClock"},
+		},
+		{
+			packageName: "obsring",
+			document:    "obsring/README.md",
+			exports:     []string{"Ring", "NewRing", "RouteStats", "RuntimeStats", "DiagnosticsSnapshot", "Recorder", "NewRecorder", "WithMaxRoutes", "WithRouteWindowSize", "WithMaxEvents", "WithClock", "LogEntry", "SpanEntry", "Hub", "NewHub", "HubSnapshot", "WithLogCapacity", "WithSpanCapacity", "WithRecorderOptions", "WithHubClock"},
 		},
 		{
 			packageName: "tokenmgr",
@@ -373,12 +383,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "runtimesettings",
 			document:    "README.md",
-			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+			exports:     []string{"Source", "MapSource", "FuncSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "WithClock", "Kind", "Definition", "Entry", "Registry", "NewRegistry", "NewHTTPHandler", "HTTPOption", "WithActorFunc", "WithMaxBodyBytes"},
 		},
 		{
 			packageName: "runtimesettings",
 			document:    "runtimesettings/README.md",
-			exports:     []string{"Source", "MapSource", "FuncSource", "Store", "New", "WithTTL", "WithClock"},
+			exports:     []string{"Source", "MapSource", "FuncSource", "WritableSource", "WritableMapSource", "NewWritableMapSource", "Store", "New", "WithTTL", "WithClock", "Kind", "KindInt", "KindFloat", "KindBool", "KindString", "KindDuration", "KindEnum", "RedactedValue", "Definition", "Entry", "Registry", "NewRegistry", "ErrNilStore", "ErrUnknownKey", "ErrInvalidDefinition", "ErrInvalidValue", "ErrReadOnlySource", "DefaultMaxHTTPBodyBytes", "HTTPOption", "WithActorFunc", "WithMaxBodyBytes", "NewHTTPHandler"},
 		},
 		{
 			packageName: "idgen",
@@ -399,6 +409,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			packageName: "buildinfo",
 			document:    "buildinfo/README.md",
 			exports:     []string{"Info", "Current", "Merge"},
+		},
+		{
+			packageName: "cacheepoch",
+			document:    "README.md",
+			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
+		},
+		{
+			packageName: "cacheepoch",
+			document:    "cacheepoch/README.md",
+			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
 		},
 		{
 			packageName: "admintoken",

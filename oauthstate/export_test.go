@@ -32,3 +32,15 @@ func SetCipherNewGCMForTest(fn func(cipher.Block) (cipher.AEAD, error)) {
 func ResetCipherNewGCMForTest() {
 	cipherNewGCM = cipher.NewGCM
 }
+
+func NewSealedStoreWithNilSealerForTest(store StateStore) *SealedStore {
+	return &SealedStore{store: store}
+}
+
+func NormalizeOriginHostForTest(host string, bracketed bool) (string, bool) {
+	return normalizeOriginHost(host, bracketed)
+}
+
+func IsValidPortForTest(port string) bool {
+	return isValidPort(port)
+}
