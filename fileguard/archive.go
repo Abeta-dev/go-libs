@@ -15,7 +15,9 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 var macroContentTypeSignatures = []string{
@@ -267,6 +269,12 @@ func maxArchiveUncompressedBudget(compressedSize int64, cfg config) int64 {
 	return budget
 }
 
+const (
+	archivePathExplicit uint8 = 1 << iota
+	archivePathFile
+	archivePathImplicitDir
+)
+
 func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, totalUncompressed int64, err error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -277,33 +285,117 @@ func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, tot
 	}
 
 	budget := maxArchiveUncompressedBudget(int64(len(data)), cfg)
+	seen := make(map[string]uint8, len(zr.File))
 	var parts ooxmlParts
 	for _, f := range zr.File {
-		inflated, cleanLower, entryErr := inspectArchiveEntry(f, cfg, budget-totalUncompressed)
+		isDir := f.Mode().IsDir()
+		cleanLower, pathErr := validateArchiveEntryPath(f, cfg.allowMacros)
+		if pathErr != nil {
+			return "", 0, 0, pathErr
+		}
+		if dupErr := recordArchivePath(seen, cleanLower, isDir, f.Name); dupErr != nil {
+			return "", 0, 0, dupErr
+		}
+
+		inflated, entryErr := inspectArchiveEntryContent(f, cleanLower, isDir, cfg, budget-totalUncompressed)
 		if entryErr != nil {
 			return "", 0, 0, entryErr
 		}
 		totalUncompressed += inflated
-		parts.record(cleanLower)
+		if !isDir {
+			parts.record(cleanLower)
+		}
 	}
 
 	return resolveOOXMLMIME(parts.contentTypes, parts.word, parts.xl, parts.ppt), len(zr.File), totalUncompressed, nil
 }
 
-func inspectArchiveEntry(f *zip.File, cfg config, remaining int64) (inflated int64, cleanLower string, err error) {
+func recordArchivePath(seen map[string]uint8, cleanLower string, isDir bool, rawName string) error {
+	flags := seen[cleanLower]
+	if flags&archivePathExplicit != 0 {
+		return fmt.Errorf("%w: duplicate archive entry %q", ErrUnsafeContent, rawName)
+	}
+	if !isDir && flags&archivePathImplicitDir != 0 {
+		return fmt.Errorf("%w: duplicate archive entry %q conflicts with directory path", ErrUnsafeContent, rawName)
+	}
+	for i := 0; i < len(cleanLower); i++ {
+		if cleanLower[i] != '/' {
+			continue
+		}
+		ancestor := cleanLower[:i]
+		if seen[ancestor]&archivePathFile != 0 {
+			return fmt.Errorf("%w: duplicate archive entry %q conflicts with file path %q", ErrUnsafeContent, rawName, ancestor)
+		}
+		seen[ancestor] |= archivePathImplicitDir
+	}
+	flags |= archivePathExplicit
+	if !isDir {
+		flags |= archivePathFile
+	}
+	seen[cleanLower] = flags
+	return nil
+}
+
+func validateArchiveEntryPath(f *zip.File, allowMacros bool) (string, error) {
 	if f.Mode()&fs.ModeSymlink != 0 {
-		return 0, "", fmt.Errorf("%w: symlink entry %q", ErrPathTraversal, f.Name)
+		return "", fmt.Errorf("%w: symlink entry %q", ErrPathTraversal, f.Name)
 	}
 	if isUnsafeArchivePath(f.Name) {
-		return 0, "", fmt.Errorf("%w: %q", ErrPathTraversal, f.Name)
+		return "", fmt.Errorf("%w: %q", ErrPathTraversal, f.Name)
 	}
-	if !cfg.allowMacros && isDangerousArchiveEntry(f.Name) {
-		return 0, "", fmt.Errorf("%w: %q", ErrMacroDetected, f.Name)
+	cleanLower := foldArchivePath(path.Clean(f.Name))
+	if !allowMacros && isDangerousArchiveEntry(cleanLower) {
+		return "", fmt.Errorf("%w: %q", ErrMacroDetected, f.Name)
 	}
+	return cleanLower, nil
+}
 
-	cleanLower = strings.ToLower(path.Clean(f.Name))
-	inspectCT := cleanLower == "[content_types].xml"
-	inspectRels := strings.HasSuffix(cleanLower, ".rels")
+func foldArchivePath(cleaned string) string {
+	var b strings.Builder
+	modified := false
+	for i, r := range cleaned {
+		folded := foldArchiveRune(r)
+		if folded != r {
+			if !modified {
+				b.Grow(len(cleaned))
+				b.WriteString(cleaned[:i])
+				modified = true
+			}
+			b.WriteRune(folded)
+			continue
+		}
+		if modified {
+			b.WriteRune(r)
+		}
+	}
+	if !modified {
+		return cleaned
+	}
+	return b.String()
+}
+
+func foldArchiveRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}
+	best := min(r, unicode.ToLower(r))
+	for cur := unicode.SimpleFold(r); cur != r; cur = unicode.SimpleFold(cur) {
+		if cur < utf8.RuneSelf {
+			return unicode.ToLower(cur)
+		}
+		if cur < best {
+			best = cur
+		}
+	}
+	return best
+}
+
+func inspectArchiveEntryContent(f *zip.File, cleanLower string, isDir bool, cfg config, remaining int64) (int64, error) {
+	inspectCT := !isDir && cleanLower == "[content_types].xml"
+	inspectRels := !isDir && strings.HasSuffix(cleanLower, ".rels")
 	var xmlBuf *bytes.Buffer
 	dst := io.Discard
 	if inspectCT || inspectRels {
@@ -311,21 +403,27 @@ func inspectArchiveEntry(f *zip.File, cfg config, remaining int64) (inflated int
 		dst = xmlBuf
 	}
 
-	inflated, err = readArchiveEntryBounded(f, remaining, dst)
+	inflated, err := readArchiveEntryBounded(f, remaining, dst)
 	if err != nil {
-		return 0, "", err
+		return 0, err
+	}
+	if isDir {
+		if inflated > 0 {
+			return 0, fmt.Errorf("%w: directory archive entry %q has non-empty payload", ErrUnsafeContent, f.Name)
+		}
+		return 0, nil
 	}
 	if inspectCT {
 		if ctErr := inspectContentTypesXML(xmlBuf.Bytes(), f.Name, cfg.allowMacros); ctErr != nil {
-			return 0, "", ctErr
+			return 0, ctErr
 		}
 	}
 	if inspectRels {
 		if relErr := inspectRelsXML(xmlBuf.Bytes(), f.Name, cfg); relErr != nil {
-			return 0, "", relErr
+			return 0, relErr
 		}
 	}
-	return inflated, cleanLower, nil
+	return inflated, nil
 }
 
 func readArchiveEntryBounded(f *zip.File, remaining int64, dst io.Writer) (int64, error) {
@@ -385,25 +483,25 @@ func isUnsafeArchivePath(name string) bool {
 		}
 	}
 	cleaned := path.Clean(name)
-	return cleaned == ".." || strings.HasPrefix(cleaned, "../") || (len(cleaned) >= 2 && cleaned[1] == ':')
+	return cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || (len(cleaned) >= 2 && cleaned[1] == ':')
 }
 
-func isDangerousArchiveEntry(name string) bool {
-	lower := strings.ToLower(path.Clean(name))
-	if strings.Contains(lower, "vbaproject") ||
-		strings.Contains(lower, "vbadata.xml") ||
-		strings.HasPrefix(lower, "activex/") ||
-		strings.Contains(lower, "/activex/") ||
-		strings.Contains(lower, "/embeddings/") ||
-		strings.HasPrefix(lower, "embeddings/") ||
-		strings.Contains(lower, "xl/macrosheets/") ||
-		strings.Contains(lower, "xl/intlmacrosheets/") ||
-		strings.Contains(lower, "xl/dialogsheets/") ||
-		strings.Contains(lower, "oleobject") {
+func isDangerousArchiveEntry(cleanLower string) bool {
+	if strings.Contains(cleanLower, "vbaproject") ||
+		strings.Contains(cleanLower, "vbadata.xml") ||
+		strings.HasPrefix(cleanLower, "activex/") ||
+		strings.Contains(cleanLower, "/activex/") ||
+		strings.Contains(cleanLower, "/embeddings/") ||
+		strings.HasPrefix(cleanLower, "embeddings/") ||
+		strings.Contains(cleanLower, "xl/macrosheets/") ||
+		strings.Contains(cleanLower, "xl/intlmacrosheets/") ||
+		strings.Contains(cleanLower, "xl/dialogsheets/") ||
+		strings.Contains(cleanLower, "oleobject") {
 		return true
 	}
+	extTarget := strings.TrimRight(cleanLower, ". ")
 	for _, ext := range dangerousArchiveExts {
-		if strings.HasSuffix(lower, ext) {
+		if strings.HasSuffix(extTarget, ext) {
 			return true
 		}
 	}

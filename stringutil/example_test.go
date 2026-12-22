@@ -18,6 +18,20 @@ func ExampleOrDefault() {
 
 func ExampleMaskEmail() {
 	fmt.Println(stringutil.MaskEmail("alice.smith@example.com"))
+	fmt.Println(stringutil.MaskEmail("a@example.com"))
+	fmt.Println(stringutil.MaskEmail("ab@example.com"))
 	// Output:
 	// al*********@example.com
+	// *@example.com
+	// a*@example.com
+}
+
+func ExampleMaskPhone() {
+	fmt.Println(stringutil.MaskPhone("+919876543210"))
+	fmt.Println(stringutil.MaskPhone("1234"))
+	fmt.Println(stringutil.MaskPhone("+1234"))
+	// Output:
+	// +********3210
+	// ****
+	// ****
 }

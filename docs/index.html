@@ -2130,8 +2130,8 @@ func main() {
         name: "sse",
         category: "http",
         coverage: "100.0%",
-        desc: "First-class Server-Sent Events (text/event-stream) streaming, upstream relay, and sharded pub/sub Hub with oldest-stream eviction, slow-consumer close, PublishAll, monotonic event IDs, quotas, silent observers, and Last-Event-ID.",
-        exports: ["NewStream", "Handler", "RelayStream", "Hub", "NewHub", "WithEvictOldest", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithMaxForKey", "PublishAll", "Subscribe", "Publish", "WithSilent", "Event"]
+        desc: "First-class Server-Sent Events (text/event-stream) streaming, upstream relay, and sharded pub/sub Hub with isolated silent-subscriber quotas, oldest-stream eviction, slow-consumer close, deduplicated PublishToKeys, PublishAll, restart-safe monotonic event ID prefixes, silent observers, and Last-Event-ID.",
+        exports: ["NewStream", "Handler", "RelayStream", "Hub", "NewHub", "WithMaxSilentPerKey", "WithEvictOldest", "WithSlowConsumerPolicy", "WithMonotonicEventIDs", "WithEventIDPrefix", "WithMaxForKey", "WithSilentMaxForKey", "PublishToKeys", "PublishAll", "Subscribe", "Publish", "WithSilent", "Event"]
       },
       {
         name: "stringutil",

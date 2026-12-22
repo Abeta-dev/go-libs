@@ -12,6 +12,8 @@ import (
 	"io"
 	"math/big"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // OrDefault returns s if non-empty, otherwise returns the defaultVal.
@@ -37,42 +39,104 @@ func Truncate(s string, n int) string {
 }
 
 // MaskEmail masks an email address for safe logging.
-// "john.doe@example.com" → "jo******@example.com"
+// Empty or whitespace-only inputs return "". Malformed non-empty inputs
+// (missing local part or domain around '@', or containing internal whitespace
+// or control characters) return "**@**".
+// Local parts always mask at least one rune so short addresses never pass
+// through unmasked:
+//   - 1 rune:   "a@example.com"        -> "*@example.com"
+//   - 2 runes:  "ab@example.com"       -> "a*@example.com"
+//   - 3+ runes: "john.doe@example.com" -> "jo******@example.com"
 func MaskEmail(email string) string {
-	at := strings.LastIndex(email, "@")
-	if at < 1 {
+	trimmed := strings.TrimSpace(email)
+	if trimmed == "" {
+		return ""
+	}
+	at := strings.LastIndexByte(trimmed, '@')
+	if at < 0 {
 		return "**@**"
 	}
-	local := email[:at]
-	domain := email[at:]
-	runes := []rune(local)
-	visible := 2
-	if len(runes) < visible {
-		visible = len(runes)
+	local := strings.TrimSpace(trimmed[:at])
+	domain := strings.TrimSpace(trimmed[at+1:])
+	if local == "" || domain == "" || hasControlOrSpace(local) || hasControlOrSpace(domain) {
+		return "**@**"
 	}
-	return string(runes[:visible]) + strings.Repeat("*", len(runes)-visible) + domain
+	runeCount := utf8.RuneCountInString(local)
+	switch runeCount {
+	case 1:
+		return "*@" + domain
+	case 2:
+		_, s1 := utf8.DecodeRuneInString(local)
+		return local[:s1] + "*@" + domain
+	default:
+		_, s1 := utf8.DecodeRuneInString(local)
+		_, s2 := utf8.DecodeRuneInString(local[s1:])
+		maskLen := runeCount - 2
+		var b strings.Builder
+		b.Grow(s1 + s2 + maskLen + 1 + len(domain))
+		b.WriteString(local[:s1+s2])
+		for range maskLen {
+			b.WriteByte('*')
+		}
+		b.WriteByte('@')
+		b.WriteString(domain)
+		return b.String()
+	}
+}
+
+func hasControlOrSpace(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // MaskPhone masks a phone number for safe logging.
-// Preserves leading '+' if present and masks all characters except the last 4 digits.
+// Empty or whitespace-only inputs return "".
+// Non-empty inputs with 4 or fewer digits (unicode.IsDigit) return "****" so
+// short, formatted, or non-numeric inputs never leak digits or raw text.
+// Longer inputs preserve a leading '+' if present, mask all leading digits
+// with '*', and retain only the last 4 digits.
 func MaskPhone(phone string) string {
-	runes := []rune(phone)
-	if len(runes) < 4 {
+	trimmed := strings.TrimSpace(phone)
+	if trimmed == "" {
+		return ""
+	}
+	prefix := ""
+	body := trimmed
+	if trimmed[0] == '+' {
+		prefix = "+"
+		body = trimmed[1:]
+	}
+	var tail [4]rune
+	digitCount := 0
+	for _, r := range body {
+		if unicode.IsDigit(r) {
+			tail[digitCount%4] = r
+			digitCount++
+		}
+	}
+	if digitCount <= 4 {
 		return "****"
 	}
-	hasPlus := len(runes) > 0 && runes[0] == '+'
-	if hasPlus {
-		if len(runes) < 5 {
-			return "****"
-		}
-		suffix := string(runes[len(runes)-4:])
-		maskLen := len(runes) - 5
-		return "+" + strings.Repeat("*", maskLen) + suffix
+	maskLen := digitCount - 4
+	tailBytes := 0
+	for _, r := range tail {
+		tailBytes += utf8.RuneLen(r)
 	}
-
-	suffix := string(runes[len(runes)-4:])
-	maskLen := len(runes) - 4
-	return strings.Repeat("*", maskLen) + suffix
+	var b strings.Builder
+	b.Grow(len(prefix) + maskLen + tailBytes)
+	b.WriteString(prefix)
+	for range maskLen {
+		b.WriteByte('*')
+	}
+	start := digitCount % 4
+	for i := range 4 {
+		b.WriteRune(tail[(start+i)%4])
+	}
+	return b.String()
 }
 
 // TrimAndLower trims whitespace and lowercases a string.
