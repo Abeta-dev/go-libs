@@ -191,23 +191,14 @@ func parseLogRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 		return 0, false
 	}
 	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if secs <= 0 {
-			return 0, true
-		}
-		const maxSecs = int64(math.MaxInt64 / time.Second)
-		if secs > maxSecs {
-			secs = maxSecs
-		}
-		return time.Duration(secs) * time.Second, true
+		clamped := min(max(secs, 0), int64(math.MaxInt64/time.Second))
+		return time.Duration(clamped) * time.Second, true
 	}
-	if ts, err := http.ParseTime(v); err == nil {
-		delta := ts.Sub(now)
-		if delta <= 0 {
-			return 0, true
-		}
-		return delta, true
+	ts, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
 	}
-	return 0, false
+	return max(ts.Sub(now), 0), true
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {
