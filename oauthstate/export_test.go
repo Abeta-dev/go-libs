@@ -32,3 +32,7 @@ func SetCipherNewGCMForTest(fn func(cipher.Block) (cipher.AEAD, error)) {
 func ResetCipherNewGCMForTest() {
 	cipherNewGCM = cipher.NewGCM
 }
+
+func NewSealedStoreWithNilSealerForTest(store StateStore) *SealedStore {
+	return &SealedStore{store: store}
+}

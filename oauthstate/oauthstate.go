@@ -3,6 +3,8 @@
 // Package oauthstate provides zero-dependency OAuth 2.0 / OIDC security
 // primitives: CSPRNG CSRF state generation, RFC 7636 PKCE S256 verifier and
 // challenge helpers, AES-256-GCM AAD-bound sealed tokens with TTL expiration,
+// replay-proof single-use StateStore and SealedStore persistence, secret-safe
+// provider error redaction, same-origin SPA callback redirect construction,
 // and permanent-vs-transient OAuth error classification.
 package oauthstate
 

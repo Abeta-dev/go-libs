@@ -333,12 +333,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "oauthstate",
 			document:    "README.md",
-			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
+			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "WithStoreClock", "WithMaxEntries", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ErrStateNotFound", "ErrStoreFull", "ErrInvalidCallbackURL", "ClassifyOAuthError", "IsPermanentOAuthError"},
 		},
 		{
 			packageName: "oauthstate",
 			document:    "oauthstate/README.md",
-			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "ClassifyOAuthError", "IsPermanentOAuthError"},
+			exports:     []string{"PKCEPair", "GeneratePKCE", "VerifyPKCE", "Sealer", "NewSealer", "WithNowFunc", "StateStore", "HashState", "MemoryStateStore", "NewMemoryStateStore", "WithStoreClock", "WithMaxEntries", "SealedStore", "NewSealedStore", "RedactError", "BuildSafeCallbackRedirect", "ErrStateNotFound", "ErrStoreFull", "ErrInvalidCallbackURL", "ClassifyOAuthError", "IsPermanentOAuthError"},
 		},
 		{
 			packageName: "tokenmgr",
