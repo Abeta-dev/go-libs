@@ -15,6 +15,7 @@ import (
 
 const (
 	shortCommitLen    = 7
+	maxHeaderValueLen = 128
 	defaultAppVersion = "dev"
 )
 
@@ -121,16 +122,22 @@ func (i Info) AppVersion() string {
 	return defaultAppVersion
 }
 
-// HeaderValue returns a sanitized, single-line HTTP response header value
-// suitable for X-App-Version, X-API-Version, or X-Build-Version headers.
+// HeaderValue returns a sanitized, single-token, length-bounded HTTP response
+// header value (at most 128 bytes) suitable for X-App-Version, X-API-Version,
+// or X-Build-Version headers.
 //
-// Both Version and Commit are stripped of whitespace, control characters
-// (including CR, LF, NUL, and DEL), and non-ASCII bytes so HTTP header
-// injection and obs-fold are impossible, with the commit truncated to 7
+// Both Version and Commit are restricted to RFC 9110 Section 5.6.2 HTTP token
+// characters (tchar), rejecting whitespace, control characters (CR, LF, NUL,
+// DEL), non-ASCII / obs-text / BiDi bytes, and HTTP delimiters (semicolons,
+// commas, quotes, backslashes, colons, parentheses, etc.). Once any token byte
+// has been accepted, scanning stops at CR, LF, or NUL so injected header lines
+// are discarded rather than concatenated. The commit is truncated to 7
 // characters. When both sanitized version and short commit are non-empty,
-// distinct, and version does not already contain "+<shortCommit>", HeaderValue
-// returns "<version>+<shortCommit>". When only one is present it returns that
-// component, falling back to "dev" when both are empty.
+// distinct, and version does not already contain an exact "+<shortCommit>" or
+// matching commit-prefix metadata segment, HeaderValue returns
+// "<version>+<shortCommit>" (clamped to 128 bytes without trailing "+"). When
+// only one is present it returns that component, falling back to "dev" when
+// both are empty.
 func (i Info) HeaderValue() string {
 	version := sanitizeHeaderToken(i.Version)
 	commit := sanitizeHeaderToken(i.Commit)
@@ -141,8 +148,15 @@ func (i Info) HeaderValue() string {
 
 	switch {
 	case version != "" && shortCommit != "":
-		if version == shortCommit || version == commit || containsPlusCommit(version, shortCommit) {
+		if version == shortCommit || version == commit || containsPlusCommit(version, commit, shortCommit) {
 			return version
+		}
+		maxVerLen := maxHeaderValueLen - 1 - len(shortCommit)
+		if len(version) > maxVerLen {
+			version = strings.TrimRight(version[:maxVerLen], "+")
+			if version == "" {
+				return shortCommit
+			}
 		}
 		return version + "+" + shortCommit
 	case version != "":
@@ -205,35 +219,65 @@ func pickNonBlank(primary, fallback string) string {
 }
 
 func sanitizeHeaderToken(s string) string {
-	for i := 0; i < len(s); i++ {
-		if isHeaderVChar(s[i]) {
-			continue
-		}
-		var b strings.Builder
-		b.Grow(len(s) - 1)
-		b.WriteString(s[:i])
-		for j := i + 1; j < len(s); j++ {
-			if isHeaderVChar(s[j]) {
-				b.WriteByte(s[j])
+	if len(s) <= maxHeaderValueLen {
+		clean := true
+		for i := 0; i < len(s); i++ {
+			if !isHeaderTChar(s[i]) {
+				clean = false
+				break
 			}
 		}
-		return b.String()
+		if clean {
+			return s
+		}
 	}
-	return s
+
+	var buf [maxHeaderValueLen]byte
+	n := 0
+	for i := 0; i < len(s) && n < maxHeaderValueLen; i++ {
+		b := s[i]
+		if isHeaderTChar(b) {
+			buf[n] = b
+			n++
+			continue
+		}
+		if n > 0 && (b == '\r' || b == '\n' || b == 0) {
+			break
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return string(buf[:n])
 }
 
-func isHeaderVChar(b byte) bool {
-	return b >= 0x21 && b <= 0x7e
+// isHeaderTChar reports whether b is an RFC 9110 Section 5.6.2 HTTP token
+// character (tchar), excluding all control bytes, whitespace, non-ASCII /
+// obs-text bytes, and HTTP delimiters.
+func isHeaderTChar(b byte) bool {
+	if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+		return true
+	}
+	switch b {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
 }
 
-func containsPlusCommit(version, shortCommit string) bool {
+func containsPlusCommit(version, commit, shortCommit string) bool {
 	for rest := version; ; {
 		idx := strings.IndexByte(rest, '+')
 		if idx < 0 {
 			return false
 		}
 		rest = rest[idx+1:]
-		if strings.HasPrefix(rest, shortCommit) {
+		seg := rest
+		if next := strings.IndexByte(seg, '+'); next >= 0 {
+			seg = seg[:next]
+		}
+		if seg == shortCommit || (len(seg) >= len(shortCommit) && strings.HasPrefix(commit, seg)) {
 			return true
 		}
 	}

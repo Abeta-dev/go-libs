@@ -7,7 +7,7 @@ The `buildinfo` package provides zero-dependency process build metadata extracti
 - **Zero External & Internal Dependencies (Depth-0 Pure Leaf)**: Imports only Go standard library packages.
 - **Automatic Binary & VCS Introspection (`Info`, `Current`)**: Extracts `GoVersion`, `ModulePath`, `Version` (ignoring `"(devel)"`), `Commit` (`vcs.revision`), `BuildTime` (`vcs.time`), and `Dirty` (`vcs.modified`).
 - **Linker-Flag Override Merging (`Merge`)**: Cleanly overlays non-empty `-ldflags` metadata and `Extra` labels onto `Current()` without mutating input maps.
-- **Health, HTTP Header & Observability Adapters (`ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap`)**: Produces sanitized single-line HTTP response header values (`HeaderValue`, e.g. `v1.4.2+a1b2c3d` with CR/LF/NUL/control/whitespace/non-ASCII stripping and `"dev"` fallback), compact `AppVersion` strings, `map[string]string` label maps, and `map[string]any` payloads ready for `health.WithMetadata` and `health.WithBuildInfo`.
+- **Health, HTTP Header & Observability Adapters (`ShortCommit`, `AppVersion`, `HeaderValue`, `Map`, `AnyMap`)**: Produces sanitized, length-bounded (max 128 bytes) single-token RFC 9110 `tchar` HTTP response header values (`HeaderValue`, e.g. `v1.4.2+a1b2c3d`, discarding post-CRLF/NUL injected lines and stripping whitespace, controls, non-ASCII/BiDi, and HTTP delimiters `;`, `,`, `"`, `\`, `:` with `"dev"` fallback), compact `AppVersion` strings, `map[string]string` label maps, and `map[string]any` payloads ready for `health.WithMetadata` and `health.WithBuildInfo`.
 
 ## Usage
 
