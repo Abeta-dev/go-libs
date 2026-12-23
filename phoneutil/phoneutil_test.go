@@ -74,6 +74,9 @@ func TestNormalizeE164(t *testing.T) {
 		{name: "00_prefix_too_short", raw: "00123456", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "00_only", raw: "00", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "00_prefix_16_digits_invalid", raw: "001234567890123456", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "punctuation_separated_zeros_hyphen_rejected", raw: "0-0-9876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "punctuation_separated_zeros_paren_rejected", raw: "0 (098) 76543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "paren_zero_then_zero_rejected", raw: "(0) 09876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
 
 		// National numbers with default country code.
 		{name: "national_with_cc_no_plus", raw: "9876543210", cc: "91", want: "+919876543210"},
@@ -107,7 +110,17 @@ func TestNormalizeE164(t *testing.T) {
 		// Error cases: invalid phone inputs.
 		{name: "national_without_default_cc", raw: "9876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "plus_only", raw: "+", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
-		{name: "punctuation_only", raw: "--- ( ) .", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "punctuation_only", raw: "--- .", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "empty_parens_only", raw: "--- ( ) .", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "plus_followed_by_hyphen_rejected", raw: "+-919876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "plus_followed_by_space_rejected", raw: "+ 91 98765 43210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "plus_followed_by_paren_rejected", raw: "+(91)9876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "unclosed_paren_rejected", raw: "+1 (415 555-0199", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "unmatched_close_paren_rejected", raw: "+1 415) 555-0199", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "reversed_parens_rejected", raw: "+1 )415( 555-0199", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "nested_empty_parens_after_plus_rejected", raw: "+((()))919876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "nested_parens_rejected", raw: "+1 ((415)) 555-0199", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "empty_parens_inside_number_rejected", raw: "+1 () 415-555-0199", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "double_plus", raw: "++919876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "interior_plus", raw: "91+9876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "plus_leading_zero", raw: "+09876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
@@ -212,6 +225,9 @@ func TestMask(t *testing.T) {
 		{name: "13_digits_de_with_plus", in: "+4915123456789", want: "+49*******6789"},
 		{name: "15_digits_max_with_plus", in: "+919876543210123", want: "+91*********0123"},
 		{name: "over_15_digits_no_prefix", in: "+1234567890123456", want: "+************3456"},
+		{name: "plus_leading_zero_no_prefix", in: "+012345678901", want: "+********8901"},
+		{name: "oversized_raw_dos_bounded", in: strings.Repeat("9", 10000), want: "****"},
+		{name: "over_32_digits_bounded", in: strings.Repeat("9", 33), want: "****"},
 		{name: "log_injection_sanitized", in: "+919876543210\r\nINJECTED", want: "+91******3210"},
 		{name: "non_ascii_digits_safe", in: "١٢٣٤٥٦٧٨٩٠", want: "****"},
 	}
@@ -250,6 +266,8 @@ func TestMaskPreserveLast(t *testing.T) {
 		{name: "single_digit_never_leaks", in: "5", suffix: 4, want: "*"},
 		{name: "single_digit_with_plus", in: "+5", suffix: 4, want: "+*"},
 		{name: "no_plus_formatted", in: "98765-43210", suffix: 4, want: "******3210"},
+		{name: "oversized_raw_dos_bounded", in: strings.Repeat("9", 10000), suffix: 4, want: "****"},
+		{name: "over_32_digits_bounded", in: strings.Repeat("9", 33), suffix: 4, want: "****"},
 	}
 
 	for _, tc := range tests {
@@ -300,10 +318,16 @@ func TestSplitCountryCode(t *testing.T) {
 		{
 			name:         "ignores_invalid_codes_and_matches_valid",
 			e164:         "+442079460958",
-			codes:        []string{"", "+", "044", "4a", "442079460958", "44"},
+			codes:        []string{"", "+", "044", "4a", "4420", "442079460958", "44"},
 			wantCC:       "44",
 			wantNational: "2079460958",
 			wantOK:       true,
+		},
+		{
+			name:   "rejects_codes_longer_than_3_digits",
+			e164:   "+919876543210",
+			codes:  []string{"4420", "91987654321", "911234"},
+			wantOK: false,
 		},
 		{
 			name:   "invalid_e164",
@@ -461,6 +485,9 @@ func FuzzMask(f *testing.F) {
 				}
 				continue
 			}
+			if len(masked) > 33 {
+				t.Fatalf("masked output %q exceeded bounded max length 33 (len=%d)", masked, len(masked))
+			}
 			stars, digits := 0, 0
 			for i := 0; i < len(masked); i++ {
 				b := masked[i]
@@ -498,6 +525,9 @@ func FuzzSplitCountryCode(f *testing.F) {
 		}
 		if !phoneutil.IsValidE164(e164) {
 			t.Fatalf("SplitCountryCode returned ok=true for invalid E.164 %q", e164)
+		}
+		if len(cc) < phoneutil.MinCountryCodeDigits || len(cc) > phoneutil.MaxCountryCodeDigits {
+			t.Fatalf("SplitCountryCode(%q) returned out-of-range cc %q (len=%d)", e164, cc, len(cc))
 		}
 		if cc == "" || national == "" || "+"+cc+national != e164 {
 			t.Fatalf("SplitCountryCode(%q) = (%q, %q) does not reconstruct input", e164, cc, national)

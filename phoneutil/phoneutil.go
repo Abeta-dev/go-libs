@@ -21,6 +21,7 @@ const (
 
 	maxRawLength         = 128
 	maxExtractedDigits   = MaxDigits + 2 // allows "00" international dialing prefix + 15 E.164 digits
+	maxMaskDigits        = 32            // caps masked digit output at 33 bytes ('+' + 32 digits)
 	minPrefixedDigitsLen = 11            // avoids double-prefixing 11..15 digit international inputs without '+'
 	maxMaskPrefixDigits  = 2
 	maskedFallback       = "****"
@@ -49,10 +50,14 @@ func IsValidE164(s string) bool {
 // NormalizeE164 normalizes raw into a canonical ITU-T E.164 string ("+<digits>").
 //
 // It trims surrounding whitespace, strips ASCII formatting punctuation
-// (' ', '-', '(', ')', '.'), rejects letters, control bytes, non-ASCII bytes,
-// and misplaced '+' signs, and handles international and national forms:
-//   - Inputs beginning with '+' are validated directly as E.164 without applying defaultCountryCode.
-//   - Inputs beginning with the "00" international dialing prefix are converted to '+' directly.
+// (' ', '-', '(', ')', '.') while enforcing balanced, non-empty, non-nested
+// parentheses, rejects letters, control bytes, non-ASCII bytes, and misplaced
+// '+' signs, and handles international and national forms:
+//   - Inputs beginning with '+' must be followed immediately by an ASCII digit
+//     and are validated directly as E.164 without applying defaultCountryCode.
+//   - Inputs beginning literally with the "00" international dialing prefix
+//     (before stripping separators) are converted to '+' directly; punctuation-
+//     separated leading zeros such as "0-0-..." are rejected fail-closed.
 //   - Other inputs require a valid non-empty defaultCountryCode (1..3 ASCII digits,
 //     first digit '1'..'9', optional leading '+'). A single leading trunk '0' is
 //     stripped before prepending defaultCountryCode (for example, "09876543210"
@@ -83,11 +88,11 @@ func NormalizeE164(raw, defaultCountryCode string) (string, error) {
 		return trimmed, nil
 	}
 
-	digitBuf, n, hasPlus, ok := extractNormalizedDigits(trimmed)
+	digitBuf, n, hasPlus, hasIntl00, ok := extractNormalizedDigits(trimmed)
 	if !ok {
 		return "", ErrInvalidPhone
 	}
-	return formatE164(digitBuf[:n], hasPlus, cc)
+	return formatE164(digitBuf[:n], hasPlus, hasIntl00, cc)
 }
 
 // StripPlus validates that e164 is a strictly valid E.164 phone number and
@@ -106,27 +111,29 @@ func StripPlus(e164 string) (string, error) {
 // Mask returns a privacy-safe (DPDP/GDPR) masked phone representation suitable
 // for logs and UI display.
 //
-// Empty or whitespace-only inputs return "". Inputs containing fewer than
-// MinDigits ASCII digits return "****" so short or malformed values never leak
-// raw digits or text. Inputs starting with '+' and having 11..15 ASCII digits
-// preserve up to 2 leading country-code digits and the last 4 digits while
-// masking at least half of all digits (for example, "+919876543210" ->
-// "+91******3210", "+14155550199" -> "+1******0199"). All other inputs with at
-// least MinDigits ASCII digits preserve an optional leading '+' and up to the
-// last 4 digits while guaranteeing at least half of all digits are masked.
+// Empty or whitespace-only inputs return "". Inputs exceeding 128 trimmed
+// bytes, containing more than 32 ASCII digits, or containing fewer than
+// MinDigits ASCII digits fail closed and return "****" so oversized, short, or
+// malformed values never allocate unbounded output or leak raw digits or text.
+// Inputs starting with '+' followed by a non-zero digit and having 11..15 ASCII
+// digits preserve up to 2 leading country-code digits and the last 4 digits
+// while masking at least half of all digits (for example, "+919876543210" ->
+// "+91******3210", "+14155550199" -> "+1******0199"). All other bounded inputs
+// with at least MinDigits ASCII digits preserve an optional leading '+' and up
+// to the last 4 digits while guaranteeing at least half of all digits are
+// masked.
 func Mask(raw string) string {
-	var buf [32]byte
-	hasPlus, digits, empty := extractMaskInput(raw, buf[:0])
+	digitBuf, n, hasPlus, empty, tooLong := extractMaskInput(raw)
 	if empty {
 		return ""
 	}
-	n := len(digits)
-	if n < MinDigits {
+	if tooLong || n < MinDigits {
 		return maskedFallback
 	}
+	digits := digitBuf[:n]
 	suffix := min(DefaultVisibleSuffix, n/2)
 	prefix := 0
-	if hasPlus && n >= minPrefixedDigitsLen && n <= MaxDigits {
+	if hasPlus && n >= minPrefixedDigitsLen && n <= MaxDigits && digits[0] != '0' {
 		prefix = min(maxMaskPrefixDigits, n/2-suffix)
 	}
 	return formatMasked(hasPlus, digits, prefix, suffix)
@@ -136,31 +143,32 @@ func Mask(raw string) string {
 // preserves an optional leading '+' and up to visibleSuffix trailing ASCII
 // digits while masking all preceding digits with '*'.
 //
-// Empty or whitespace-only inputs return "". Non-empty inputs containing no
-// ASCII digits return "****". visibleSuffix is clamped to [0, digitCount/2]
-// so at least half of all digits are always masked and the full number is
-// never exposed.
+// Empty or whitespace-only inputs return "". Non-empty inputs exceeding 128
+// trimmed bytes, containing more than 32 ASCII digits, or containing no ASCII
+// digits fail closed and return "****". visibleSuffix is clamped to
+// [0, digitCount/2] so at least half of all digits are always masked and the
+// full number is never exposed.
 func MaskPreserveLast(raw string, visibleSuffix int) string {
-	var buf [32]byte
-	hasPlus, digits, empty := extractMaskInput(raw, buf[:0])
+	digitBuf, n, hasPlus, empty, tooLong := extractMaskInput(raw)
 	if empty {
 		return ""
 	}
-	n := len(digits)
-	if n == 0 {
+	if tooLong || n == 0 {
 		return maskedFallback
 	}
 	keep := max(0, min(visibleSuffix, n/2))
-	return formatMasked(hasPlus, digits, 0, keep)
+	return formatMasked(hasPlus, digitBuf[:n], 0, keep)
 }
 
 // SplitCountryCode splits a strictly valid E.164 phone number into its
-// digits-only country calling code and national significant number using
-// longest-prefix matching against caller-supplied knownCodes (for example,
-// "1", "44", "91", "971", with or without a leading '+').
+// digits-only country calling code (1..3 digits per ITU-T E.164) and national
+// significant number using longest-prefix matching against caller-supplied
+// knownCodes (for example, "1", "44", "91", "971", with or without a leading '+').
 //
-// Invalid entries in knownCodes are ignored. Returns ("", "", false) if e164
-// is not strictly valid E.164 or no supplied code matches a proper prefix.
+// Invalid entries in knownCodes (including empty strings, non-digit entries,
+// leading zeros, or codes longer than MaxCountryCodeDigits) are ignored.
+// Returns ("", "", false) if e164 is not strictly valid E.164 or no valid
+// supplied code matches a prefix.
 func SplitCountryCode(e164 string, knownCodes ...string) (countryCode, nationalNumber string, ok bool) {
 	if !IsValidE164(e164) {
 		return "", "", false
@@ -168,8 +176,8 @@ func SplitCountryCode(e164 string, knownCodes ...string) (countryCode, nationalN
 	digits := e164[1:]
 	bestLen := 0
 	for _, rawCode := range knownCodes {
-		code := strings.TrimPrefix(strings.TrimSpace(rawCode), "+")
-		if len(code) >= len(digits) || !isASCIIDigitsNoLeadingZero(code) {
+		code, err := parseCountryCode(rawCode)
+		if err != nil {
 			continue
 		}
 		if len(code) > bestLen && strings.HasPrefix(digits, code) {
@@ -182,12 +190,16 @@ func SplitCountryCode(e164 string, knownCodes ...string) (countryCode, nationalN
 	return digits[:bestLen], digits[bestLen:], true
 }
 
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
 func isASCIIDigitsNoLeadingZero(s string) bool {
-	if s == "" || s[0] < '1' || s[0] > '9' {
+	if s[0] < '1' || s[0] > '9' {
 		return false
 	}
 	for i := 1; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
+		if !isASCIIDigit(s[i]) {
 			return false
 		}
 	}
@@ -202,43 +214,83 @@ func parseCountryCode(raw string) (string, error) {
 	return cc, nil
 }
 
-func extractNormalizedDigits(trimmed string) (digits [maxExtractedDigits]byte, n int, hasPlus, ok bool) {
-	if len(trimmed) > maxRawLength {
-		return digits, 0, false, false
+type parenState struct {
+	open   bool
+	digits int
+}
+
+func (p *parenState) step(b byte) bool {
+	switch b {
+	case '(':
+		if p.open {
+			return false
+		}
+		p.open = true
+		p.digits = 0
+	case ')':
+		if !p.open || p.digits == 0 {
+			return false
+		}
+		p.open = false
 	}
-	start := 0
+	return true
+}
+
+func parseLeadingPrefix(trimmed string) (start int, hasPlus, hasIntl00, ok bool) {
 	if trimmed[0] == '+' {
-		hasPlus = true
-		start = 1
+		if len(trimmed) < 2 || !isASCIIDigit(trimmed[1]) {
+			return 0, false, false, false
+		}
+		return 1, true, false, true
 	}
+	return 0, false, strings.HasPrefix(trimmed, "00"), true
+}
+
+func isSeparator(b byte) bool {
+	return b == ' ' || b == '-' || b == '.'
+}
+
+func extractNormalizedDigits(trimmed string) (digits [maxExtractedDigits]byte, n int, hasPlus, hasIntl00, ok bool) {
+	if len(trimmed) > maxRawLength {
+		return digits, 0, false, false, false
+	}
+	start, hasPlus, hasIntl00, prefixOK := parseLeadingPrefix(trimmed)
+	if !prefixOK {
+		return digits, 0, false, false, false
+	}
+	var parens parenState
 	for i := start; i < len(trimmed); i++ {
 		b := trimmed[i]
 		switch {
-		case b >= '0' && b <= '9':
+		case isASCIIDigit(b):
 			if n >= len(digits) {
-				return digits, 0, false, false
+				return digits, 0, false, false, false
 			}
 			digits[n] = b
 			n++
-		case isFormattingPunct(b):
+			parens.digits++
+		case b == '(' || b == ')':
+			if !parens.step(b) {
+				return digits, 0, false, false, false
+			}
+		case isSeparator(b):
 			continue
 		default:
-			return digits, 0, false, false
+			return digits, 0, false, false, false
 		}
 	}
-	return digits, n, hasPlus, n > 0
+	return digits, n, hasPlus, hasIntl00, n > 0 && !parens.open
 }
 
-func isFormattingPunct(b byte) bool {
-	return b == ' ' || b == '-' || b == '(' || b == ')' || b == '.'
-}
-
-func formatE164(digits []byte, hasPlus bool, cc string) (string, error) {
+func formatE164(digits []byte, hasPlus, hasIntl00 bool, cc string) (string, error) {
 	if hasPlus {
 		return finalizeE164(digits)
 	}
-	if len(digits) >= 2 && digits[0] == '0' && digits[1] == '0' {
+	if hasIntl00 {
 		return finalizeE164(digits[2:])
+	}
+	if len(digits) >= 2 && digits[0] == '0' && digits[1] == '0' {
+		return "", ErrInvalidPhone
 	}
 	if cc == "" {
 		return "", ErrInvalidPhone
@@ -283,42 +335,47 @@ func hasPrefixString(b []byte, prefix string) bool {
 	return true
 }
 
-func extractMaskInput(raw string, dst []byte) (hasPlus bool, digits []byte, empty bool) {
+func extractMaskInput(raw string) (digits [maxMaskDigits]byte, n int, hasPlus, empty, tooLong bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return false, nil, true
+		return digits, 0, false, true, false
+	}
+	if len(trimmed) > maxRawLength {
+		return digits, 0, false, false, true
 	}
 	if trimmed[0] == '+' {
 		hasPlus = true
 		trimmed = trimmed[1:]
 	}
 	for i := 0; i < len(trimmed); i++ {
-		if b := trimmed[i]; b >= '0' && b <= '9' {
-			dst = append(dst, b)
+		if isASCIIDigit(trimmed[i]) {
+			if n >= len(digits) {
+				return digits, 0, false, false, true
+			}
+			digits[n] = trimmed[i]
+			n++
 		}
 	}
-	return hasPlus, dst, false
+	return digits, n, hasPlus, false, false
 }
 
 func formatMasked(hasPlus bool, digits []byte, visiblePrefix, visibleSuffix int) string {
-	maskedCount := len(digits) - visiblePrefix - visibleSuffix
-	total := len(digits)
+	var out [maxMaskDigits + 1]byte
+	pos := 0
 	if hasPlus {
-		total++
-	}
-	var b strings.Builder
-	b.Grow(total)
-	if hasPlus {
-		b.WriteByte('+')
+		out[pos] = '+'
+		pos++
 	}
 	if visiblePrefix > 0 {
-		b.Write(digits[:visiblePrefix])
+		pos += copy(out[pos:], digits[:visiblePrefix])
 	}
+	maskedCount := len(digits) - visiblePrefix - visibleSuffix
 	for range maskedCount {
-		b.WriteByte('*')
+		out[pos] = '*'
+		pos++
 	}
 	if visibleSuffix > 0 {
-		b.Write(digits[len(digits)-visibleSuffix:])
+		pos += copy(out[pos:], digits[len(digits)-visibleSuffix:])
 	}
-	return b.String()
+	return string(out[:pos])
 }

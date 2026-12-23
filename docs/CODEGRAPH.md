@@ -370,8 +370,8 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ### `phoneutil` (14 symbols)
 
-- **Functions / Methods**: `IsValidE164` (`phoneutil/phoneutil.go:42`), `NormalizeE164` (`phoneutil/phoneutil.go:67`), `StripPlus` (`phoneutil/phoneutil.go:96`), `Mask` (`phoneutil/phoneutil.go:117`), `MaskPreserveLast` (`phoneutil/phoneutil.go:143`), `SplitCountryCode` (`phoneutil/phoneutil.go:164`)
-- **Constants / Vars**: `MinDigits` (`phoneutil/phoneutil.go:12`), `MaxDigits` (`phoneutil/phoneutil.go:14`), `MinCountryCodeDigits` (`phoneutil/phoneutil.go:16`), `MaxCountryCodeDigits` (`phoneutil/phoneutil.go:18`), `DefaultVisibleSuffix` (`phoneutil/phoneutil.go:20`), `ErrEmptyPhone` (`phoneutil/phoneutil.go:31`), `ErrInvalidPhone` (`phoneutil/phoneutil.go:33`), `ErrInvalidCountryCode` (`phoneutil/phoneutil.go:35`)
+- **Functions / Methods**: `IsValidE164` (`phoneutil/phoneutil.go:43`), `NormalizeE164` (`phoneutil/phoneutil.go:72`), `StripPlus` (`phoneutil/phoneutil.go:101`), `Mask` (`phoneutil/phoneutil.go:125`), `MaskPreserveLast` (`phoneutil/phoneutil.go:151`), `SplitCountryCode` (`phoneutil/phoneutil.go:172`)
+- **Constants / Vars**: `MinDigits` (`phoneutil/phoneutil.go:12`), `MaxDigits` (`phoneutil/phoneutil.go:14`), `MinCountryCodeDigits` (`phoneutil/phoneutil.go:16`), `MaxCountryCodeDigits` (`phoneutil/phoneutil.go:18`), `DefaultVisibleSuffix` (`phoneutil/phoneutil.go:20`), `ErrEmptyPhone` (`phoneutil/phoneutil.go:32`), `ErrInvalidPhone` (`phoneutil/phoneutil.go:34`), `ErrInvalidCountryCode` (`phoneutil/phoneutil.go:36`)
 
 ### `piimask` (23 symbols)
 
