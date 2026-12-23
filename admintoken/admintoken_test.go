@@ -250,13 +250,20 @@ func TestCodecExpirySkewIssuerAudienceAndTamper(t *testing.T) {
 		t.Fatalf("Verify wrong audience error = %v, want ErrAudienceMismatch", err)
 	}
 
-	// Tampered payload or signature.
+	// Tampered payload or signature (flip byte 0 to a distinct base64url char
+	// so random JTI/HMAC encodings never collide with the unmodified token).
 	parts := strings.Split(tok, ".")
-	tamperedPayload := parts[0][:len(parts[0])-1] + "A." + parts[1]
+	flipFirst := func(s string) string {
+		if s[0] == 'A' {
+			return "B" + s[1:]
+		}
+		return "A" + s[1:]
+	}
+	tamperedPayload := flipFirst(parts[0]) + "." + parts[1]
 	if _, err := codec.Verify(tamperedPayload); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("tampered payload error = %v, want ErrInvalidToken", err)
 	}
-	tamperedSig := parts[0] + "." + parts[1][:len(parts[1])-1] + "A"
+	tamperedSig := parts[0] + "." + flipFirst(parts[1])
 	if _, err := codec.Verify(tamperedSig); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("tampered sig error = %v, want ErrInvalidToken", err)
 	}
