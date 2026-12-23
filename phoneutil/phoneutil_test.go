@@ -106,12 +106,19 @@ func TestNormalizeE164(t *testing.T) {
 		{name: "invalid_cc_too_long", raw: "9876543210", cc: "1234", wantErr: phoneutil.ErrInvalidCountryCode},
 		{name: "invalid_cc_non_digit_tail", raw: "9876543210", cc: "9a", wantErr: phoneutil.ErrInvalidCountryCode},
 		{name: "invalid_cc_double_plus", raw: "9876543210", cc: "++91", wantErr: phoneutil.ErrInvalidCountryCode},
+		{name: "invalid_cc_exceeds_max_raw_length", raw: "9876543210", cc: strings.Repeat(" ", 130) + "91", wantErr: phoneutil.ErrInvalidCountryCode},
 
 		// Error cases: invalid phone inputs.
 		{name: "national_without_default_cc", raw: "9876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "plus_only", raw: "+", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "punctuation_only", raw: "--- .", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "empty_parens_only", raw: "--- ( ) .", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "leading_hyphen_rejected", raw: "-9876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "trailing_hyphen_rejected", raw: "9876543210-", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "leading_dot_rejected", raw: ".9876543210", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "trailing_dot_rejected", raw: "9876543210.", cc: "91", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "plus_trailing_hyphen_rejected", raw: "+919876543210-", cc: "", wantErr: phoneutil.ErrInvalidPhone},
+		{name: "plus_trailing_dot_rejected", raw: "+919876543210.", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "plus_followed_by_hyphen_rejected", raw: "+-919876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "plus_followed_by_space_rejected", raw: "+ 91 98765 43210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
 		{name: "plus_followed_by_paren_rejected", raw: "+(91)9876543210", cc: "", wantErr: phoneutil.ErrInvalidPhone},
@@ -220,12 +227,17 @@ func TestMask(t *testing.T) {
 		{name: "10_digits_no_plus", in: "9876543210", want: "******3210"},
 		{name: "10_digits_with_plus", in: "+6581234567", want: "+******4567"},
 		{name: "11_digits_us_with_plus", in: "+14155550199", want: "+1******0199"},
+		{name: "12_digits_zone1_no_area_code_leak", in: "+141555501990", want: "+1*******1990"},
+		{name: "15_digits_zone1_no_area_code_leak", in: "+141555501991234", want: "+1**********1234"},
+		{name: "11_digits_zone7_with_plus", in: "+79161234567", want: "+7******4567"},
+		{name: "12_digits_zone7_no_area_code_leak", in: "+770123456789", want: "+7*******6789"},
 		{name: "12_digits_in_with_plus", in: "+919876543210", want: "+91******3210"},
 		{name: "12_digits_formatted", in: " +91 98765-43210 ", want: "+91******3210"},
 		{name: "13_digits_de_with_plus", in: "+4915123456789", want: "+49*******6789"},
 		{name: "15_digits_max_with_plus", in: "+919876543210123", want: "+91*********0123"},
 		{name: "over_15_digits_no_prefix", in: "+1234567890123456", want: "+************3456"},
 		{name: "plus_leading_zero_no_prefix", in: "+012345678901", want: "+********8901"},
+		{name: "plus_double_zero_no_prefix", in: "+00919876543210", want: "+**********3210"},
 		{name: "oversized_raw_dos_bounded", in: strings.Repeat("9", 10000), want: "****"},
 		{name: "over_32_digits_bounded", in: strings.Repeat("9", 33), want: "****"},
 		{name: "log_injection_sanitized", in: "+919876543210\r\nINJECTED", want: "+91******3210"},
@@ -261,10 +273,10 @@ func TestMaskPreserveLast(t *testing.T) {
 		{name: "keep_6_exact_half", in: "+919876543210", suffix: 6, want: "+******543210"},
 		{name: "clamped_to_half", in: "+919876543210", suffix: 12, want: "+******543210"},
 		{name: "short_4_digits_clamped", in: "1234", suffix: 4, want: "**34"},
-		{name: "short_3_digits_clamped", in: "123", suffix: 4, want: "**3"},
-		{name: "short_2_digits_clamped", in: "12", suffix: 4, want: "*2"},
-		{name: "single_digit_never_leaks", in: "5", suffix: 4, want: "*"},
-		{name: "single_digit_with_plus", in: "+5", suffix: 4, want: "+*"},
+		{name: "short_3_digits_fail_closed", in: "123", suffix: 4, want: "****"},
+		{name: "short_2_digits_fail_closed", in: "12", suffix: 4, want: "****"},
+		{name: "single_digit_fail_closed", in: "5", suffix: 4, want: "****"},
+		{name: "single_digit_with_plus_fail_closed", in: "+5", suffix: 4, want: "****"},
 		{name: "no_plus_formatted", in: "98765-43210", suffix: 4, want: "******3210"},
 		{name: "oversized_raw_dos_bounded", in: strings.Repeat("9", 10000), suffix: 4, want: "****"},
 		{name: "over_32_digits_bounded", in: strings.Repeat("9", 33), suffix: 4, want: "****"},
@@ -352,6 +364,14 @@ func TestSplitCountryCode(t *testing.T) {
 			e164:   "+1234567",
 			codes:  []string{"1234567"},
 			wantOK: false,
+		},
+		{
+			name:         "ignores_oversized_raw_code",
+			e164:         "+919876543210",
+			codes:        []string{strings.Repeat(" ", 130) + "91", "91"},
+			wantCC:       "91",
+			wantNational: "9876543210",
+			wantOK:       true,
 		},
 	}
 
@@ -472,13 +492,21 @@ func FuzzNormalizeE164(f *testing.F) {
 
 func FuzzMask(f *testing.F) {
 	f.Add("+919876543210", 4)
+	f.Add("+141555501990", 4)
+	f.Add("+770123456789", 4)
 	f.Add("+14155550199", 2)
+	f.Add("123", 4)
 	f.Add("1234", 4)
 	f.Add("abc\r\n", 10)
 	f.Add("", 0)
 
 	f.Fuzz(func(t *testing.T, raw string, visibleSuffix int) {
-		for _, masked := range []string{phoneutil.Mask(raw), phoneutil.MaskPreserveLast(raw, visibleSuffix)} {
+		maskOut := phoneutil.Mask(raw)
+		if (strings.HasPrefix(maskOut, "+1") || strings.HasPrefix(maskOut, "+7")) && (len(maskOut) < 3 || maskOut[2] != '*') {
+			t.Fatalf("Mask(%q) = %q leaked subscriber digit after 1-digit zone calling code", raw, maskOut)
+		}
+		preserveOut := phoneutil.MaskPreserveLast(raw, visibleSuffix)
+		for _, masked := range []string{maskOut, preserveOut} {
 			if strings.TrimSpace(raw) == "" {
 				if masked != "" {
 					t.Fatalf("expected empty mask for blank input %q, got %q", raw, masked)
@@ -504,6 +532,9 @@ func FuzzMask(f *testing.F) {
 			}
 			if stars < digits {
 				t.Fatalf("masked output %q exposed more digits (%d) than masked (%d)", masked, digits, stars)
+			}
+			if masked != "****" && stars+digits < phoneutil.DefaultVisibleSuffix {
+				t.Fatalf("masked output %q leaked short length (%d digits)", masked, stars+digits)
 			}
 		}
 	})
