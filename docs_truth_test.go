@@ -471,6 +471,16 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 			exports:     []string{"Handler", "NewHandler", "Config", "CookieConfig", "DefaultCookieConfig", "Session", "RevocationChecker", "SanitizeReturnURI", "MaxAllowedClockSkew"},
 		},
 		{
+			packageName: "phoneutil",
+			document:    "README.md",
+			exports:     []string{"MinDigits", "MaxDigits", "MinCountryCodeDigits", "MaxCountryCodeDigits", "DefaultVisibleSuffix", "ErrEmptyPhone", "ErrInvalidPhone", "ErrInvalidCountryCode", "NormalizeE164", "IsValidE164", "StripPlus", "Mask", "MaskPreserveLast", "SplitCountryCode"},
+		},
+		{
+			packageName: "phoneutil",
+			document:    "phoneutil/README.md",
+			exports:     []string{"MinDigits", "MaxDigits", "DefaultVisibleSuffix", "NormalizeE164", "IsValidE164", "StripPlus", "Mask", "MaskPreserveLast", "SplitCountryCode"},
+		},
+		{
 			packageName: "telemetry/otlp",
 			document:    "telemetry/otlp/README.md",
 			exports:     []string{"ErrInvalidConfig", "Option", "Provider", "New", "Init", "WithServiceName", "WithServiceVersion", "WithEnvironment", "WithResourceAttributes", "WithEndpoint", "WithInsecure", "WithHeaders", "WithTimeout", "WithCompression", "WithGzip", "WithTLSConfig", "WithHTTPClient", "WithPropagator", "WithSampler", "WithMetricInterval", "WithEnvLookup", "WithSpanExporter", "WithMetricReader", "DefaultLogBatchSize", "DefaultLogFlushInterval", "DefaultLogQueueSize", "DefaultLogMaxPayloadBytes", "DefaultLogMaxRetries", "DefaultLogMaxAttributes", "DefaultLogMaxAttributeDepth", "LogRecord", "LogOption", "LogExporter", "NewLogExporter", "WithLogEndpoint", "WithLogInsecure", "WithLogHeaders", "WithLogCompression", "WithLogGzip", "WithLogTimeout", "WithLogTLSConfig", "WithLogBatchSize", "WithLogFlushInterval", "WithLogQueueSize", "WithLogMaxPayloadBytes", "WithLogMaxRetries", "WithLogMaxAttributes", "WithLogMaxAttributeDepth", "WithLogRedactedKeys", "WithLogValueScrubber", "WithLogHTTPClient", "WithLogResourceAttributes", "WithLogServiceName", "WithLogServiceVersion", "WithLogEnvironment", "WithLogOnError", "WithLogEnvLookup", "SlogHandler", "NewSlogHandler"},

@@ -202,6 +202,9 @@ jobs:
           go test -fuzz=^FuzzParseHeader$ -fuzztime=100000x ./cacheepoch
           go test -fuzz=^FuzzVerifyAndDecodeEnvHash$ -fuzztime=100000x ./admintoken
           go test -fuzz=^FuzzVerifyCookie$ -fuzztime=100000x ./forwardauth
+          go test -fuzz=^FuzzNormalizeE164$ -fuzztime=100000x ./phoneutil
+          go test -fuzz=^FuzzMask$ -fuzztime=100000x ./phoneutil
+          go test -fuzz=^FuzzSplitCountryCode$ -fuzztime=100000x ./phoneutil
 
   security:
     name: Supply Chain & Vulnerability Scanner

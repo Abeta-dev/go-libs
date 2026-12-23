@@ -1,16 +1,16 @@
-# CodeGraph & Exported Symbol Index — `go-libs` (v0.20.0)
+# CodeGraph & Exported Symbol Index — `go-libs` (v0.21.0)
 
 > **Step 5 of the Mandatory Grounding Order** (`AGENTS.md` -> `docs/ARCHITECTURE.md` -> `docs/FLOWS.md` -> `skills/*/SKILL.md` -> **`docs/CODEGRAPH.md`** -> targeted source reads only for verification).
 
-This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.20.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
+This deterministic AST index maps every production package, internal/external dependency edge, and exported symbol with exact `file:line` coordinates for `github.com/abeta-dev/go-libs` (`v0.21.0`, Go `1.26.0`). Use it to jump directly to verified targets instead of scanning entire source trees.
 
 ## 1. Graph Summary
 
 | Metric | Measured Value |
 | :--- | :--- |
-| **Module** | `github.com/abeta-dev/go-libs` (`v0.20.0`) |
-| **Indexed Go Packages** | `69` (`56` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1868` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Module** | `github.com/abeta-dev/go-libs` (`v0.21.0`) |
+| **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
+| **Exported AST Symbols** | `1882` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -62,6 +62,7 @@ This deterministic AST index maps every production package, internal/external de
 | `oauthstate` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 61 |
 | `obsring` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 60 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 25 |
+| `phoneutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 63 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
@@ -367,6 +368,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Functions / Methods**: `ParseCursor` (`pagination/cursor.go:36`), `NewCursorResponse` (`pagination/cursor.go:56`), `NewTypedCursorResponse` (`pagination/cursor.go:74`), `EncodeCursor` (`pagination/cursor.go:84`), `DecodeCursor` (`pagination/cursor.go:89`), `EncodeTimeIDCursor` (`pagination/cursor.go:99`), `DecodeTimeIDCursor` (`pagination/cursor.go:108`), `Parse` (`pagination/pagination.go:28`), `Params.Offset` (`pagination/pagination.go:40`), `TotalPages` (`pagination/pagination.go:45`), `NewResponse` (`pagination/pagination.go:66`), `NewTypedResponse` (`pagination/pagination.go:86`), `PaginateSlice` (`pagination/slice.go:17`)
 - **Constants / Vars**: `ErrInvalidCursor` (`pagination/cursor.go:17`), `DefaultPage` (`pagination/pagination.go:15`), `DefaultLimit` (`pagination/pagination.go:16`), `MaxLimit` (`pagination/pagination.go:17`)
 
+### `phoneutil` (14 symbols)
+
+- **Functions / Methods**: `IsValidE164` (`phoneutil/phoneutil.go:43`), `NormalizeE164` (`phoneutil/phoneutil.go:74`), `StripPlus` (`phoneutil/phoneutil.go:103`), `Mask` (`phoneutil/phoneutil.go:128`), `MaskPreserveLast` (`phoneutil/phoneutil.go:153`), `SplitCountryCode` (`phoneutil/phoneutil.go:174`)
+- **Constants / Vars**: `MinDigits` (`phoneutil/phoneutil.go:12`), `MaxDigits` (`phoneutil/phoneutil.go:14`), `MinCountryCodeDigits` (`phoneutil/phoneutil.go:16`), `MaxCountryCodeDigits` (`phoneutil/phoneutil.go:18`), `DefaultVisibleSuffix` (`phoneutil/phoneutil.go:20`), `ErrEmptyPhone` (`phoneutil/phoneutil.go:32`), `ErrInvalidPhone` (`phoneutil/phoneutil.go:34`), `ErrInvalidCountryCode` (`phoneutil/phoneutil.go:36`)
+
 ### `piimask` (23 symbols)
 
 - **Types / Interfaces / Structs**: `ScrubCategory` (`piimask/scrub_text.go:26`), `ScrubOption` (`piimask/scrub_text.go:118`)
@@ -509,7 +515,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.20.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 69-package module (`1868` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.21.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1882` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)

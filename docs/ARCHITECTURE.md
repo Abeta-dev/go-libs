@@ -59,7 +59,7 @@ Layer 1: Low-Level Foundation & Primitives (Zero internal/external dependencies)
          ├── clock (Clock, RealClock, FakeClock mockable time abstraction)
          ├── metrics (Counter, Gauge, Histogram interfaces & noop fallbacks)
          ├── apperror (canonical application error codes)
-         ├── admintoken, buildinfo, configlayer, csvimport, deltasync, featureflag, fieldcrypto, fileguard, geoutil, idgen, impersonation, markdownutil, oauthstate, obsring, piimask, revocation, runtimesettings, sliceutil, spacedrep, maputil, stringutil, timeutil, cryptoutil, uuidutil
+         ├── admintoken, buildinfo, configlayer, csvimport, deltasync, featureflag, fieldcrypto, fileguard, geoutil, idgen, impersonation, markdownutil, oauthstate, obsring, phoneutil, piimask, revocation, runtimesettings, sliceutil, spacedrep, maputil, stringutil, timeutil, cryptoutil, uuidutil
          ├── env (typed OS environment parsing & zero-dep .env loader)
          └── logger (contextual slog wrapper with sampling and redaction)
 ```
@@ -105,7 +105,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 
 ---
 
-## 4. Master Module Directory (69 Packages)
+## 4. Master Module Directory (70 Packages)
 
 | Package | Layer | Primary Responsibility | Key Types / Constructors |
 |---|:---:|---|---|
@@ -153,6 +153,7 @@ requestid ➔ bodylimit ➔ cors ➔ recovery ➔ logger ➔ telemetry ➔ ratel
 | `oauthstate` | 1 | Zero-dependency OAuth 2.0 CSRF state, RFC 7636 PKCE, AES-256-GCM AAD sealed tokens, single-use `StateStore`/`SealedStore`, secret-safe `RedactError`, same-origin SPA callback redirects & permanent-error classifier | `PKCEPair`, `GeneratePKCE`, `VerifyPKCE`, `GenerateState`, `Sealer`, `NewSealer`, `StateStore`, `HashState`, `MemoryStateStore`, `NewMemoryStateStore`, `SealedStore`, `NewSealedStore`, `RedactError`, `BuildSafeCallbackRedirect`, `ClassifyOAuthError`, `IsPermanentOAuthError` |
 | `obsring` | 1 | Zero-dependency bounded generic diagnostics ring buffer, cardinality-capped per-route RED latency percentile snapshotter (`HTTPMiddleware`, lock-free `runtime/metrics`) & defensive-cloning log/span hub | `Ring`, `NewRing`, `RouteStats`, `RuntimeStats`, `DiagnosticsSnapshot`, `Recorder`, `NewRecorder`, `WithMaxRoutes`, `WithRouteWindowSize`, `WithMaxEvents`, `WithClock`, `LogEntry`, `SpanEntry`, `Hub`, `NewHub`, `HubSnapshot` |
 | `pagination` | 3 | Clamped offset and composite `(time.Time, ID)` cursor pagination and SQL calculations | `Parse`, `Offset`, `Response`, `ParseCursor`, `EncodeCursor`, `DecodeCursor`, `TimeIDCursor`, `EncodeTimeIDCursor`, `DecodeTimeIDCursor`, `ErrInvalidCursor` |
+| `phoneutil` | 1 | Zero-dependency ITU-T E.164 international phone normalization, strict validation, gateway `+` stripping, longest-prefix country calling code splitting & DPDP/GDPR-safe masking | `MinDigits`, `MaxDigits`, `MinCountryCodeDigits`, `MaxCountryCodeDigits`, `DefaultVisibleSuffix`, `ErrEmptyPhone`, `ErrInvalidPhone`, `ErrInvalidCountryCode`, `NormalizeE164`, `IsValidE164`, `StripPlus`, `Mask`, `MaskPreserveLast`, `SplitCountryCode` |
 | `piimask` | 1 | Rune-safe person name/identifier masking, salted SHA-256 IP digests, OTP/secret scrubbing, configurable free-text & contact-link PII scrubbing with per-category placeholders, and recursive map redaction | `MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets`, `ScrubText`, `ScrubTextWithOptions`, `ScrubCategory`, `WithPlaceholder`, `WithCategoryPlaceholder`, `WithRedactContactLinks`, `ScrubOption`, `ScrubMap` |
 | `ratelimit` | 3 | In-memory IP/keyed rate limiting (TokenBucket, SlidingWindow) with bounded `WithMaxKeys` (`MaxKeysSetter`), atomic `AllowRemaining`, dynamic `Retry-After`, and fail-closed `RealIPStrict` / `RealIPWithOptions` / `WithTrustedPlatformHeader` / `WithServerlessPlatformHeader` | `NewTokenBucket`, `NewSlidingWindow`, `NewWithLimiterOptions`, `MaxKeysSetter`, `RealIPStrict`, `StrictRealIPOptions`, `RealIPWithOptions`, `WithTrustedPlatformHeader`, `WithServerlessPlatformHeader`, `WithMaxKeys`, `WithKeyFunc`, `WithOnLimitHandler` |
 | `rbac` | 3 | Multi-segment wildcard permission evaluator | `Match`, `HasPermission` |
@@ -319,11 +320,11 @@ func main() {
 
 ## 8. AI Agent Skills & Context Routing (`AGENTS.md` + `skills/`)
 
-To prevent LLM context bloat across all 69 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
-- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 69-package router and truth-gate guide
+To prevent LLM context bloat across all 70 packages, `go-libs` ships progressive-disclosure Agent Skills (`SKILL.md`) routed via the root [`AGENTS.md`](../AGENTS.md):
+- [`skills/go-libs/SKILL.md`](../skills/go-libs/SKILL.md) — Umbrella 70-package router and truth-gate guide
 - [`skills/go-libs-resilience/SKILL.md`](../skills/go-libs-resilience/SKILL.md) — Layer 2 resilience, caching (prefix/tag invalidation + `FetchStatus` + `GetOrFetchSWR`), bounded async `batcher`, UTC daily spend `budgetguard`, anti-stampede `tokenmgr`, concurrency, and deterministic time
 - [`skills/go-libs-http-gin/SKILL.md`](../skills/go-libs-http-gin/SKILL.md) — Layer 3 & 4 Gin & stdlib `httpmw` pipelines (including `RequireFeature`, `ImpersonationGuard`, and SLI `Snapshot`/`Quantile`/`WithRuntimeMetrics`), `cacheepoch` (`X-Cache-Epoch` invalidation protocol), SSE-safe `compress` + `PrecompressedFileServer`, `etag`, `loopbackguard`, `reverseproxy`, `sse` (`RelayStream` + sharded `Hub`), `tenantguard`, `urlguard`, `ginmw.EdgeCache`, HTTP client/utilities, `recovery` panic hooks, `securityheaders` dynamic CSP, idempotency, and pagination
 - [`skills/go-libs-data-security/SKILL.md`](../skills/go-libs-data-security/SKILL.md) — PostgreSQL `db.DBTX`, embedded `sqlite` WAL helper, `admintoken`, `forwardauth`, `fileguard`, `oauthstate`, `obsring`, `revocation`, `hmacauth`, `fieldcrypto`, JWKS, dynamic RBAC, `cryptoutil` (AEAD/HMAC/signed tokens/bcrypt), `logger`, and `telemetry`
-- [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `buildinfo`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `idgen`, `impersonation`, `markdownutil`, `runtimesettings`, `sliceutil`, `spacedrep`, `maputil`, `stringutil` (`PrefixedID`, `FirstNonEmpty`, `NullIfBlank`), `piimask` (`ScrubText`, `ScrubTextWithOptions`, `ScrubMap`), `timeutil` (`CalendarDaysBetween`, `FiscalYearRange`), and `uuidutil`
+- [`skills/go-libs-foundation/SKILL.md`](../skills/go-libs-foundation/SKILL.md) — Layer 1 `apperror`, `buildinfo`, `configlayer`, `csvimport`, `deltasync`, `env`, `featureflag`, `geoutil`, `idgen`, `impersonation`, `markdownutil`, `phoneutil`, `runtimesettings`, `sliceutil`, `spacedrep`, `maputil`, `stringutil` (`PrefixedID`, `FirstNonEmpty`, `NullIfBlank`), `piimask` (`ScrubText`, `ScrubTextWithOptions`, `ScrubMap`), `timeutil` (`CalendarDaysBetween`, `FiscalYearRange`), and `uuidutil`
 
 

@@ -1,11 +1,11 @@
 # `telemetry/otlp` — Optional OTLP/HTTP Bootstrap Submodule
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` is an **opt-in OpenTelemetry OTLP/HTTP bootstrap** for traces, metrics, and structured logs (`/v1/logs` JSON batching exporter + `log/slog` handler bridge). It lives in its own Go module (`telemetry/otlp/go.mod`, released under synchronized dual tags `v0.20.0` and `telemetry/otlp/v0.20.0`) so the heavy OpenTelemetry SDK and exporter dependency graph never leaks into consumers of the root `github.com/abeta-dev/go-libs` module or its dependency-light [`telemetry`](../README.md) package.
+`github.com/abeta-dev/go-libs/telemetry/otlp` is an **opt-in OpenTelemetry OTLP/HTTP bootstrap** for traces, metrics, and structured logs (`/v1/logs` JSON batching exporter + `log/slog` handler bridge). It lives in its own Go module (`telemetry/otlp/go.mod`, released under synchronized dual tags `v0.21.0` and `telemetry/otlp/v0.21.0`) so the heavy OpenTelemetry SDK and exporter dependency graph never leaks into consumers of the root `github.com/abeta-dev/go-libs` module or its dependency-light [`telemetry`](../README.md) package.
 
 ## Install
 
 ```bash
-go get github.com/abeta-dev/go-libs/telemetry/otlp@v0.20.0
+go get github.com/abeta-dev/go-libs/telemetry/otlp@v0.21.0
 ```
 
 Because `telemetry/otlp` has zero `replace` directives and does not depend on the root `github.com/abeta-dev/go-libs` module, importing it does not pull `gin` or `pgx` into your service.
