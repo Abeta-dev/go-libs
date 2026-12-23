@@ -586,7 +586,7 @@ for agent in activated_agents:
                 "check_version", ["./scripts/check_version.sh"]
             )
             if rc_ver == 0:
-                domain_checks.append("Version & 69-pkg parity")
+                domain_checks.append("Version & 70-pkg parity")
             else:
                 domain_passed = False
                 overall_passed = False

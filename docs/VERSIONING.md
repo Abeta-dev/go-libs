@@ -6,7 +6,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 ## 1. Pre-1.0 Versioning Contract (`v0.x.y`)
 
-`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.20.0` / `v0.20.x`), consumers should be aware of the following expectations:
+`go-libs` follows [Semantic Versioning 2.0.0](https://semver.org/). Because the library is currently pre-1.0 (`v0.21.0` / `v0.21.x`), consumers should be aware of the following expectations:
 
 - **Minor Releases (`v0.X.0`)**: May introduce new packages, enhancements, or breaking API refactorings as APIs are consolidated for long-term maintainability.
 - **Patch Releases (`v0.x.Y`)**: Strictly reserved for backward-compatible bug fixes, performance improvements, and security patches. Zero breaking API changes occur in patch releases.
@@ -15,7 +15,7 @@ This document outlines the versioning guarantees, breaking change communication 
   - **Strict `N + 2` Deprecation Window (`./scripts/check_deprecation.sh`)**: Any symbol slated for deprecation must carry a machine-verifiable Godoc annotation matching the exact format:
     `// Deprecated: Since vX.Y.Z (remove in >= vA.B.C). Use <NewSymbol> instead.`
     where `(A > X) || (A == X && B >= Y + 2)` (at least **2 minor releases** between initial deprecation and removal). CI (`./scripts/check_deprecation.sh`) rejects malformed deprecation comments, windows shorter than `N + 2` minor releases, and premature symbol removals against the previous release tag.
-  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **56 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **63 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
+  - **Leaf Import & Depth-0 DAG Isolation (`./scripts/check_leaf_imports.sh`)**: CI enforces that all **57 Depth-0 pure internal leaf packages** maintain zero internal `github.com/abeta-dev/go-libs/*` production imports and all **64 minimal-footprint leaf packages** resolve in an isolated `go.mod` sandbox with zero `gin`, `pgx`, or `otel` dependencies.
   - Compile-time breaking changes are never introduced in patch releases.
 
 ---
@@ -28,7 +28,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
-### Complete Inventory (69 Packages: 28 Stable, 41 Early, 0 Deprecated)
+### Complete Inventory (70 Packages: 28 Stable, 42 Early, 0 Deprecated)
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
@@ -101,6 +101,7 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 | `obsring` | **Early** | 100.0% | Zero-dependency generic bounded diagnostics ring buffer (`Ring[T]`), cardinality-capped per-route RED latency percentile `Recorder` (`HTTPMiddleware`, lock-free `runtime/metrics`), and defensive-cloning log/span diagnostics `Hub`. |
 | `admintoken` | **Early** | 100.0% | Stateless HMAC-SHA256 admin/impersonation bearer codec with key rotation, issuer/audience binding, `b64:` env-safe hash decoding, and constant-time password verification. |
 | `forwardauth` | **Early** | 100.0% | Zero-dependency `__Host-` HMAC-SHA256 SSO cookie issuer/verifier and reverse-proxy `forward_auth` handler with fail-closed revocation, spoofed header stripping, and CR/LF rejection. |
+| `phoneutil` | **Early** | 100.0% | Zero-dependency pure-stdlib ITU-T E.164 international phone normalization, strict validation, gateway `+` stripping, longest-prefix country code splitting, and DPDP/GDPR-safe log/UI masking. |
 
 ---
 
