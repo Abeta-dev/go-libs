@@ -198,13 +198,15 @@ func WithImagePolyglotScanBytes(n int) Option {
 // text and CSV uploads to the leading n bytes after trimming leading UTF-8 BOMs,
 // whitespace, and control/format characters. It screens leading HTML comments
 // ("<!--"), active document prefixes (<!doctype, <html, <svg, <script, <?xml,
-// <?php, <?=, <iframe, <body, <head, <object, <embed, <!entity), UTF-16
-// active-document prefixes, binary magic headers (MZ, ELF, ZIP, PDF, PNG, JPEG,
-// GIF, WebP, OLE2), and http.DetectContentType on the trimmed prefix, allowing
-// legitimate CSV exports containing HTML columns (such as Shopify "Body (HTML)")
-// to pass natively while blocking HTML/SVG/PHP/binary smuggling. Zero (the
-// default) scans the entire payload for full backward compatibility. Negative
-// values are ignored.
+// <?php, <?=, <iframe, <body, <head, <object, <embed, <applet, <frameset,
+// <foreignobject, <!entity), leading active HTML/XSS tags at document start,
+// UTF-16 active-document prefixes (skipping Unicode whitespace/control/format
+// prologs), binary magic headers (MZ, ELF, ZIP, PDF, PNG, JPEG, GIF, WebP,
+// OLE2), and http.DetectContentType on the trimmed prolog, allowing legitimate
+// CSV exports containing HTML columns (such as Shopify "Body (HTML)") to pass
+// natively while blocking HTML/SVG/PHP/binary smuggling. Zero (the default)
+// scans the entire payload for full backward compatibility. Negative values are
+// ignored.
 func WithTextMarkupPrefixBytes(n int) Option {
 	return func(c *config) {
 		if n >= 0 {
@@ -434,15 +436,11 @@ func sniffTextPrefixMode(data []byte, declared string, cfg config) (string, erro
 		return "", fmt.Errorf("%w: active markup or binary signature found in prefix", ErrUnsafeContent)
 	}
 	if len(trimmed) > 0 {
-		prefix := trimmed[:min(len(trimmed), cfg.textMarkupPrefixBytes)]
-		if sniffed := normalizeMIME(http.DetectContentType(prefix)); isForbiddenMIME(sniffed) {
+		if sniffed := normalizeMIME(http.DetectContentType(trimmed)); isForbiddenMIME(sniffed) {
 			return "", fmt.Errorf("%w: detected %q", ErrUnsafeContent, sniffed)
 		}
 	}
 	detected := normalizeMIME(http.DetectContentType(data))
-	if isForbiddenMIME(detected) {
-		return "", fmt.Errorf("%w: detected %q", ErrUnsafeContent, detected)
-	}
 	if detected == mimeText {
 		return classifyPlainText(data, declared, cfg), nil
 	}

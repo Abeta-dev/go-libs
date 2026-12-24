@@ -170,14 +170,37 @@ func (w *epochResponseWriter) Write(p []byte) (int, error) {
 }
 
 func (w *epochResponseWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *epochResponseWriter) FlushError() error {
+	if !supportsFlush(w.w) {
+		return http.ErrNotSupported
+	}
 	if !w.headerWritten {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.w).Flush()
+	return http.NewResponseController(w.w).Flush()
 }
 
 func (w *epochResponseWriter) Unwrap() http.ResponseWriter {
 	return w.w
+}
+
+func supportsFlush(w http.ResponseWriter) bool {
+	for w != nil {
+		switch u := w.(type) {
+		case interface{ FlushError() error }:
+			return true
+		case http.Flusher:
+			return true
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = u.Unwrap()
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func (w *epochResponseWriter) stamp() {

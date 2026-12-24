@@ -1669,6 +1669,10 @@ func TestVerify_TextMarkupPrefixBytesAndBinarySmuggling(t *testing.T) {
 			{"utf8_bom_shopify_csv", append([]byte{0xEF, 0xBB, 0xBF}, shopifyCSV...), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
 			{"utf8_non_ascii_leading_header_csv", []byte("\u00c9clair,Body (HTML)\nPastry,\"<p>Rich cream</p>\"\n"), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
 			{"header_tag_not_head_and_html_ident", []byte("id,col\n1,<header>ok</header> <html_summary>\n"), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_benign_math_expr", []byte("<math + x\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_benign_header_tag", []byte("<header>ok</header>\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_non_tag_lt_digit", []byte("<123,col\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_unclosed_nested_lt", []byte("<foo <bar>\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
 			{"whitespace_only", []byte("  \t\r\n  "), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
 			{"cp1252_leading_high_byte_csv", []byte("\xe9,Body (HTML)\nJos\xe9,\"<p>Hola</p><a href='https://example.com'>x</a>\"\n"), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64), fileguard.WithAllowLegacySingleByteCSV(true)}},
 		} {
@@ -1691,7 +1695,7 @@ func TestVerify_TextMarkupPrefixBytesAndBinarySmuggling(t *testing.T) {
 	t.Run("active_document_prefixes_comments_php_binary_magic_and_detect_content_type_blocked", func(t *testing.T) {
 		t.Parallel()
 
-		encodeUTF16 := func(s string, le, withBOM bool) []byte {
+		encodeUTF16Runes := func(runes []rune, le, withBOM bool) []byte {
 			var out []byte
 			if withBOM {
 				if le {
@@ -1700,12 +1704,26 @@ func TestVerify_TextMarkupPrefixBytesAndBinarySmuggling(t *testing.T) {
 					out = append(out, 0xFE, 0xFF)
 				}
 			}
-			for i := 0; i < len(s); i++ {
+			for _, r := range runes {
+				u := uint16(r)
 				if le {
-					out = append(out, s[i], 0x00)
+					out = append(out, byte(u), byte(u>>8))
 				} else {
-					out = append(out, 0x00, s[i])
+					out = append(out, byte(u>>8), byte(u))
 				}
+			}
+			return out
+		}
+		encodeUTF16 := func(s string, le, withBOM bool) []byte {
+			return encodeUTF16Runes([]rune(s), le, withBOM)
+		}
+		repeatRune := func(r rune, n int, suffix string) []rune {
+			out := make([]rune, 0, n+len(suffix))
+			for range n {
+				out = append(out, r)
+			}
+			for _, sr := range suffix {
+				out = append(out, sr)
 			}
 			return out
 		}
@@ -1728,13 +1746,27 @@ func TestVerify_TextMarkupPrefixBytesAndBinarySmuggling(t *testing.T) {
 			{"head", []byte("<head><title>x</title></head>"), 64},
 			{"object", []byte("<object data='x'></object>"), 64},
 			{"embed", []byte("<embed src='x'>"), 64},
+			{"applet", []byte("row1,<applet code='Evil.class'></applet>"), 64},
+			{"frameset", []byte("row1,<frameset><frame src='javascript:alert(1)'></frameset>"), 64},
+			{"foreignobject", []byte("row1,<foreignObject></foreignObject>"), 64},
 			{"entity", []byte(`<!ENTITY xxe SYSTEM "file:///etc/passwd">`), 64},
 			{"entity_param", []byte(`<!ENTITY%pe SYSTEM "file:///etc/passwd">`), 64},
 			{"ns_svg_script", []byte(`<svg:script>alert(1)</svg:script>`), 64},
+			{"leading_img_onerror", []byte(`<img src=x onerror=alert(1)>`), 64},
+			{"leading_details_ontoggle", []byte(`<details open ontoggle=alert(1)>`), 64},
+			{"leading_meta_refresh", []byte(`<meta http-equiv="refresh" content="0;url=javascript:alert(1)">`), 64},
+			{"leading_anchor_slash_js", []byte(`<a/href="javascript:alert(1)">click</a>`), 64},
+			{"leading_style_slash_onload", []byte(`<style/onload=alert(1)>`), 64},
+			{"leading_p_slash_onclick", []byte(`<p/onclick=alert(1)>hi</p>`), 64},
+			{"leading_div_tab_padding_script", []byte("<div\tclass=\"" + strings.Repeat(" ", 120) + "\"><script>alert(1)</script></div>"), 64},
+			{"leading_custom_tag_quoted_gt_onclick", []byte(`<custom title=">" onclick=alert(1)>hi</custom>`), 64},
+			{"leading_custom_tag_xlink", []byte(`<custom xlink:href="javascript:alert(1)">`), 64},
 			{"leading_comment_before_html", []byte("<!-- comment --><html></html>"), 64},
 			{"leading_comment_unclosed", []byte("<!-- unclosed comment"), 64},
 			{"leading_bom_ctrl_format_space_before_svg", []byte("\xEF\xBB\xBF\xEF\xBB\xBF\x00\x7F\u00A0\u0085\u200B\u202E  <svg/>"), 64},
 			{"leading_bom_detect_content_type_p", []byte("\xEF\xBB\xBF<p>hidden html fragment</p>"), 64},
+			{"leading_bom_tiny_prefix_p", []byte("\xEF\xBB\xBF<p>hidden html fragment</p>"), 2},
+			{"leading_bom_unclosed_p_detect_content_type", []byte("\xEF\xBB\xBF<p hidden html fragment without closing bracket"), 2},
 			{"tiny_prefix_detect_content_type_fallback", []byte("<p>hidden html fragment</p>"), 2},
 			{"raw_mz_pe", append([]byte("MZ\x90\x00"), bytes.Repeat([]byte{0x00}, 16)...), 64},
 			{"raw_elf", append([]byte{0x7F, 'E', 'L', 'F'}, bytes.Repeat([]byte{0x00}, 16)...), 64},
@@ -1747,12 +1779,22 @@ func TestVerify_TextMarkupPrefixBytesAndBinarySmuggling(t *testing.T) {
 			{"bom_gif", []byte("\xEF\xBB\xBFGIF89a"), 64},
 			{"bom_webp", []byte("\xEF\xBB\xBFRIFF\x24\x00\x00\x00WEBP"), 64},
 			{"utf16le_bom_padded_script", encodeUTF16(strings.Repeat(" ", 300)+"<script>alert(1)</script>", true, true), 64},
+			{"utf16le_nbsp_padded_script", encodeUTF16Runes(repeatRune('\u00A0', 300, "<script>alert(1)</script>"), true, true), 64},
+			{"utf16be_zwsp_padded_php", encodeUTF16Runes(repeatRune('\u200B', 300, "<?php echo 1; ?>"), false, true), 64},
 			{"utf16be_bom_php", encodeUTF16("  <?php echo 1; ?>", false, true), 64},
+			{"utf16le_large_prefix_no_overflow", encodeUTF16("  <script>alert(1)</script>", true, true), math.MaxInt/2 - 33},
+			{"utf16le_max_int_prefix_no_overflow", encodeUTF16("  <script>alert(1)</script>", true, true), math.MaxInt},
+			{"utf16le_large_mid_prefix_cap", encodeUTF16(strings.Repeat("x", 260)+"<script>alert(1)</script>"+strings.Repeat("y", 400), true, false), 300},
 		}
 		for _, tc := range blocked {
 			if _, err := fileguard.Verify(tc.data, "text/csv", fileguard.WithTextMarkupPrefixBytes(tc.n)); !errors.Is(err, fileguard.ErrUnsafeContent) {
 				t.Fatalf("blocked %s err = %v, want ErrUnsafeContent", tc.name, err)
 			}
+		}
+		// Large mid-prefix scan cap branch (< len(data)/2) on a clean UTF-16-like buffer with NUL bytes.
+		cleanWithNul := append(bytes.Repeat([]byte("a"), 2000), 0x00)
+		if res, err := fileguard.Verify(cleanWithNul, "application/octet-stream", fileguard.WithTextMarkupPrefixBytes(300)); err != nil || res.DetectedMIME != "application/octet-stream" {
+			t.Fatalf("cleanWithNul large prefix = (%+v, %v), want application/octet-stream", res, err)
 		}
 	})
 }
@@ -1854,8 +1896,8 @@ func TestVerify_MaxZipEntryBytesAndOOXMLSpoofedHeaderGuard(t *testing.T) {
 			fileguard.WithMaxUncompressedBytes(50<<20),
 			fileguard.WithMaxCompressionRatio(1000.0),
 			fileguard.WithMaxZipEntryBytes(1024),
-		); err == nil {
-			t.Fatalf("spoofedSize=%d: expected rejection on spoofed OOXML entry inflating past maxEntryBytes, got nil", spoofedSize)
+		); !errors.Is(err, fileguard.ErrZipBomb) && !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("spoofedSize=%d: err = %v, want ErrZipBomb or ErrUnsafeContent on spoofed OOXML entry inflating past maxEntryBytes", spoofedSize, err)
 		}
 	}
 }

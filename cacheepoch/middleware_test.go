@@ -45,6 +45,24 @@ func (u *unwrapOnlyWriter) WriteHeader(code int)        { u.w.WriteHeader(code) 
 func (u *unwrapOnlyWriter) Write(p []byte) (int, error) { return u.w.Write(p) }
 func (u *unwrapOnlyWriter) Unwrap() http.ResponseWriter { return u.w }
 
+// flushErrorWriter models a Go 1.20+ ResponseWriter implementing FlushError() error.
+type flushErrorWriter struct {
+	header      http.Header
+	status      int
+	headerAtFlu string
+	flushed     bool
+	flushErr    error
+}
+
+func (f *flushErrorWriter) Header() http.Header         { return f.header }
+func (f *flushErrorWriter) WriteHeader(code int)        { f.status = code }
+func (f *flushErrorWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (f *flushErrorWriter) FlushError() error {
+	f.flushed = true
+	f.headerAtFlu = f.header.Get(cacheepoch.DefaultHeaderName)
+	return f.flushErr
+}
+
 func TestMiddlewareStampsGlobalAndUserEpochs(t *testing.T) {
 	t.Parallel()
 
@@ -669,4 +687,71 @@ func TestMiddlewareFlushUnwrapOnlyAnd1xxInformational(t *testing.T) {
 			t.Fatalf("101 X-Cache-Epoch = %q, want g:1", got)
 		}
 	})
+
+	t.Run("response_controller_flush_error_and_non_flusher_semantics", func(t *testing.T) {
+		t.Parallel()
+
+		mem := cacheepoch.NewMemoryStore()
+		_, _ = mem.BumpGlobal(context.Background())
+		svc, err := cacheepoch.NewService(mem)
+		if err != nil {
+			t.Fatalf("NewService err = %v", err)
+		}
+
+		// 1. Non-flusher returns http.ErrNotSupported without prematurely committing 200.
+		nf := &nonFlusherWriter{header: make(http.Header)}
+		hNF := cacheepoch.Middleware(svc, cacheepoch.WithGlobalOnly(true))(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := http.NewResponseController(w).Flush(); !errors.Is(err, http.ErrNotSupported) {
+					t.Errorf("non-flusher Flush err = %v, want http.ErrNotSupported", err)
+				}
+				w.WriteHeader(http.StatusNotImplemented)
+			}),
+		)
+		hNF.ServeHTTP(nf, httptest.NewRequest(http.MethodGet, "/noflush", nil))
+		if nf.status != http.StatusNotImplemented {
+			t.Fatalf("non-flusher status = %d, want 501 (Flush must not commit 200 on ErrNotSupported)", nf.status)
+		}
+		if got := nf.header.Get(cacheepoch.DefaultHeaderName); got != "g:1" {
+			t.Fatalf("non-flusher X-Cache-Epoch = %q, want g:1", got)
+		}
+
+		// 2. Nil unwrap target returns http.ErrNotSupported safely.
+		hNilUnwrap := cacheepoch.Middleware(svc, cacheepoch.WithGlobalOnly(true))(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := http.NewResponseController(w).Flush(); !errors.Is(err, http.ErrNotSupported) {
+					t.Errorf("nil-unwrap Flush err = %v, want http.ErrNotSupported", err)
+				}
+			}),
+		)
+		nilWrap := &nilUnwrapNonFlusher{header: make(http.Header)}
+		hNilUnwrap.ServeHTTP(nilWrap, httptest.NewRequest(http.MethodGet, "/nilunwrap", nil))
+		if got := nilWrap.header.Get(cacheepoch.DefaultHeaderName); got != "g:1" {
+			t.Fatalf("nil-unwrap X-Cache-Epoch = %q, want g:1", got)
+		}
+
+		// 3. FlushError writer stamps X-Cache-Epoch BEFORE flush and propagates underlying errors.
+		wantErr := errors.New("broken pipe")
+		few := &flushErrorWriter{header: make(http.Header), flushErr: wantErr}
+		hFE := cacheepoch.Middleware(svc, cacheepoch.WithGlobalOnly(true))(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := http.NewResponseController(w).Flush(); !errors.Is(err, wantErr) {
+					t.Errorf("FlushError err = %v, want %v", err, wantErr)
+				}
+			}),
+		)
+		hFE.ServeHTTP(few, httptest.NewRequest(http.MethodGet, "/flusherr", nil))
+		if !few.flushed || few.status != http.StatusOK || few.headerAtFlu != "g:1" {
+			t.Fatalf("flushErrorWriter state = (flushed=%v status=%d headerAtFlush=%q), want (true, 200, g:1)", few.flushed, few.status, few.headerAtFlu)
+		}
+	})
 }
+
+type nilUnwrapNonFlusher struct {
+	header http.Header
+}
+
+func (n *nilUnwrapNonFlusher) Header() http.Header         { return n.header }
+func (n *nilUnwrapNonFlusher) WriteHeader(int)             {}
+func (n *nilUnwrapNonFlusher) Write(p []byte) (int, error) { return len(p), nil }
+func (n *nilUnwrapNonFlusher) Unwrap() http.ResponseWriter { return nil }
