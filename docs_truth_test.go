@@ -353,12 +353,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "fileguard",
 			document:    "README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxZipEntryBytes", "WithImagePolyglotScanBytes", "WithTextMarkupPrefixBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "fileguard",
 			document:    "fileguard/README.md",
-			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
+			exports:     []string{"Verify", "New", "Verifier", "Result", "StripImageMetadata", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxZipEntryBytes", "WithImagePolyglotScanBytes", "WithTextMarkupPrefixBytes", "WithMaxCompressionRatio", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "ErrUnsafeContent", "ErrZipBomb", "ErrMacroDetected", "ErrPathTraversal", "ErrMIMEMismatch", "ErrEmptyPayload", "ErrMalformedImage"},
 		},
 		{
 			packageName: "oauthstate",
@@ -443,12 +443,12 @@ func TestDocumentationCatalogMatchesExportedAPIs(t *testing.T) {
 		{
 			packageName: "cacheepoch",
 			document:    "README.md",
-			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
+			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "FormatGlobalHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader", "WithGlobalOnly", "WithOmitZeroUser"},
 		},
 		{
 			packageName: "cacheepoch",
 			document:    "cacheepoch/README.md",
-			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"},
+			exports:     []string{"DefaultHeaderName", "Epochs", "FormatHeader", "FormatGlobalHeader", "ParseHeader", "ErrInvalidHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "WithTTL", "WithMaxEntries", "WithClock", "WithReadTimeout", "WithOnError", "Middleware", "MiddlewareOption", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader", "WithGlobalOnly", "WithOmitZeroUser"},
 		},
 		{
 			packageName: "admintoken",

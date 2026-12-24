@@ -44,33 +44,6 @@ var structuralActiveTagNames = []string{
 	"set",
 }
 
-var polyglotTagNames = []string{
-	"script",
-	"!doctype",
-	"!entity",
-	"html",
-	"svg",
-	"iframe",
-	"object",
-	"embed",
-	"?xml",
-	"img",
-	"body",
-	"applet",
-	"frameset",
-	"foreignobject",
-	"details",
-	"dialog",
-	"marquee",
-	"template",
-	"style",
-}
-
-const (
-	maxXMPPacketBytes = 256 << 10
-	maxXMPHeaderBytes = 256
-)
-
 var dangerousDataURIMIMEs = []string{
 	"text/html",
 	"image/svg+xml",
@@ -149,243 +122,6 @@ func scanActiveMarkup(data []byte) bool {
 		}
 	}
 	return false
-}
-
-func hasPolyglotActiveMarkup(data []byte) bool {
-	return scanPolyglot(data, true)
-}
-
-func scanPolyglot(data []byte, allowXMP bool) bool {
-	inTag := false
-	var quote byte
-	for i := 0; i < len(data); i++ {
-		b := data[i]
-		updatePolyglotTagState(&inTag, &quote, b)
-		if b == '<' {
-			if allowXMP && isXPacketStart(data[i:]) {
-				packetLen, ok := matchSafeXMPPacket(data[i:])
-				if !ok {
-					return true
-				}
-				i += packetLen - 1
-				inTag, quote = false, 0
-				continue
-			}
-			if matchPolyglotTag(data[i:]) {
-				return true
-			}
-			if quote == 0 && i+1 < len(data) && isTagNameStartByte(data[i+1]) {
-				inTag, quote = true, 0
-			}
-			continue
-		}
-		if allowXMP {
-			if matchPolyglotSchemeOrEvent(data, i, inTag) {
-				return true
-			}
-		} else if matchActiveAttrOrScheme(data, i, inTag) {
-			return true
-		}
-	}
-	return false
-}
-
-func updatePolyglotTagState(inTag *bool, quote *byte, b byte) {
-	if !*inTag {
-		return
-	}
-	switch b {
-	case '"', '\'':
-		updateQuote(quote, b)
-	case '>':
-		if *quote == 0 {
-			*inTag = false
-		}
-	default:
-		if b < 0x20 && !isASCIIWhitespace(b) {
-			*inTag = false
-			*quote = 0
-		}
-	}
-}
-
-func matchPolyglotSchemeOrEvent(data []byte, i int, inTag bool) bool {
-	tail := data[i:]
-	switch asciiLower(data[i]) {
-	case 'j':
-		_, ok := matchSchemeFoldASCII(tail, "javascript")
-		return ok
-	case 'v':
-		_, ok := matchSchemeFoldASCII(tail, "vbscript")
-		return ok
-	case 'd':
-		return matchDangerousDataURI(tail)
-	case 'o':
-		return inTag && isAttrBoundaryBefore(data, i) && matchInlineEventHandler(tail)
-	default:
-		return false
-	}
-}
-
-func hasPolyglotSchemeOrEventInTag(inner []byte) bool {
-	for i := range inner {
-		if matchPolyglotSchemeOrEvent(inner, i, true) {
-			return true
-		}
-	}
-	return false
-}
-
-func isXPacketStart(s []byte) bool {
-	const prefix = "<?xpacket"
-	return len(s) > len(prefix) && hasPrefixFoldASCII(s, prefix) && isASCIIWhitespace(s[len(prefix)])
-}
-
-func parseXPacketPI(s []byte, requiredAttr string) (int, bool) {
-	const prefix = "<?xpacket"
-	if !isXPacketStart(s) {
-		return 0, false
-	}
-	limit := min(len(s), maxXMPHeaderBytes)
-	end := bytes.Index(s[len(prefix):limit], []byte("?>"))
-	if end < 0 {
-		return 0, false
-	}
-	inner := s[len(prefix) : len(prefix)+end]
-	if bytes.IndexByte(inner, '<') >= 0 || bytes.IndexByte(inner, '>') >= 0 ||
-		hasForbiddenXMLControlByte(inner) ||
-		indexFoldASCII(inner, requiredAttr) < 0 ||
-		hasPolyglotSchemeOrEventInTag(inner) {
-		return 0, false
-	}
-	return len(prefix) + end + 2, true
-}
-
-func hasForbiddenXMLControlByte(data []byte) bool {
-	for _, b := range data {
-		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
-			return true
-		}
-	}
-	return false
-}
-
-func matchSafeXMPPacket(s []byte) (int, bool) {
-	openLen, ok := parseXPacketPI(s, "begin=")
-	if !ok {
-		return 0, false
-	}
-	limit := min(len(s), maxXMPPacketBytes)
-	relEnd := indexFoldASCII(s[openLen:limit], "<?xpacket")
-	if relEnd < 0 {
-		return 0, false
-	}
-	endStart := openLen + relEnd
-	closeLen, ok := parseXPacketPI(s[endStart:limit], "end=")
-	if !ok {
-		return 0, false
-	}
-	if !isSafeXMPBody(s[openLen:endStart]) {
-		return 0, false
-	}
-	return endStart + closeLen, true
-}
-
-func isSafeXMPBody(body []byte) bool {
-	if hasForbiddenXMLControlByte(body) {
-		return false
-	}
-	metaStart := findXMPMetaStart(body)
-	if metaStart < 0 || !isBenignXMPProlog(body[:metaStart]) {
-		return false
-	}
-	const closeTag = "</x:xmpmeta>"
-	relClose := indexFoldASCII(body[metaStart:], closeTag)
-	if relClose < 0 || indexFoldASCII(body[metaStart:metaStart+relClose], "adobe:ns:meta/") < 0 {
-		return false
-	}
-	if len(trimASCIIWhitespace(body[metaStart+relClose+len(closeTag):])) != 0 {
-		return false
-	}
-	return !scanPolyglot(body[metaStart:metaStart+relClose], false)
-}
-
-func isBenignXMPProlog(prolog []byte) bool {
-	trimmed := trimASCIIWhitespace(bytes.TrimPrefix(trimASCIIWhitespace(prolog), utf8BOM))
-	if len(trimmed) == 0 {
-		return true
-	}
-	if len(trimmed) < 7 || !hasPrefixFoldASCII(trimmed, "<?xml") || !isASCIIWhitespace(trimmed[5]) || !bytes.HasSuffix(trimmed, []byte("?>")) {
-		return false
-	}
-	inner := trimmed[5 : len(trimmed)-2]
-	if bytes.IndexByte(inner, '<') >= 0 || bytes.IndexByte(inner, '>') >= 0 {
-		return false
-	}
-	return !hasPolyglotSchemeOrEventInTag(inner)
-}
-
-func findXMPMetaStart(body []byte) int {
-	const tag = "<x:xmpmeta"
-	for offset := 0; offset < len(body); {
-		rel := indexFoldASCII(body[offset:], tag)
-		if rel < 0 {
-			return -1
-		}
-		pos := offset + rel
-		after := pos + len(tag)
-		if after < len(body) && (body[after] == '>' || isASCIIWhitespace(body[after])) {
-			return pos
-		}
-		offset = after
-	}
-	return -1
-}
-
-func indexFoldASCII(data []byte, lowerSub string) int {
-	if len(data) < len(lowerSub) {
-		return -1
-	}
-	first := lowerSub[0]
-	for i := 0; i <= len(data)-len(lowerSub); i++ {
-		if asciiLower(data[i]) == first && hasPrefixFoldASCII(data[i:], lowerSub) {
-			return i
-		}
-	}
-	return -1
-}
-
-func trimASCIIWhitespace(b []byte) []byte {
-	start := 0
-	for start < len(b) && isASCIIWhitespace(b[start]) {
-		start++
-	}
-	end := len(b)
-	for end > start && isASCIIWhitespace(b[end-1]) {
-		end--
-	}
-	return b[start:end]
-}
-
-func matchPolyglotTag(s []byte) bool {
-	rest := stripXMLNamespacePrefix(s[1:])
-	for _, tag := range polyglotTagNames {
-		if !hasPrefixFoldASCII(rest, tag) || len(rest) <= len(tag) {
-			continue
-		}
-		next := rest[len(tag)]
-		if isPolyglotTagDelim(tag, next) {
-			return true
-		}
-	}
-	return false
-}
-
-func isPolyglotTagDelim(tag string, next byte) bool {
-	if tag == "?xml" && !isASCIIAlphaNum(next) {
-		return true
-	}
-	return next == '>' || next == '/' || next == '%' || isASCIIWhitespace(next)
 }
 
 func stripXMLNamespacePrefix(rest []byte) []byte {
@@ -598,6 +334,31 @@ func matchInlineEventHandler(tail []byte) bool {
 		j++
 	}
 	return j < len(tail) && tail[j] == '='
+}
+
+func indexFoldASCII(data []byte, lowerSub string) int {
+	if len(data) < len(lowerSub) {
+		return -1
+	}
+	first := lowerSub[0]
+	for i := 0; i <= len(data)-len(lowerSub); i++ {
+		if asciiLower(data[i]) == first && hasPrefixFoldASCII(data[i:], lowerSub) {
+			return i
+		}
+	}
+	return -1
+}
+
+func trimASCIIWhitespace(b []byte) []byte {
+	start := 0
+	for start < len(b) && isASCIIWhitespace(b[start]) {
+		start++
+	}
+	end := len(b)
+	for end > start && isASCIIWhitespace(b[end-1]) {
+		end--
+	}
+	return b[start:end]
 }
 
 func hasPrefixFoldASCII(data []byte, lowerPrefix string) bool {

@@ -1406,6 +1406,502 @@ func TestVerify_XMPMetadataAndPolyglotHardening(t *testing.T) {
 	}
 }
 
+func TestVerify_ImagePolyglotScanBytesAndTruncatedXMP(t *testing.T) {
+	t.Parallel()
+
+	jpegHeader := []byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10}
+	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00}
+	gifHeader := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00")
+	webpHeader := []byte("RIFF\x24\x00\x00\x00WEBP")
+	pdfHeader := []byte("%PDF-1.7\n")
+
+	t.Run("entropy_after_header_passes_with_cap_and_reverts_on_zero", func(t *testing.T) {
+		t.Parallel()
+
+		entropyTail := append(bytes.Repeat([]byte{0x41, 0x42, 0x43, 0x44}, 1030), []byte("<script>entropy</script>javascript:x")...)
+		jpegWithEntropy := append(bytes.Clone(jpegHeader), entropyTail...)
+		pngWithEntropy := append(bytes.Clone(pngHeader), entropyTail...)
+
+		// Default (0) scans full buffer and rejects.
+		if _, err := fileguard.Verify(jpegWithEntropy, "image/jpeg"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("default jpeg entropy err = %v, want ErrUnsafeContent", err)
+		}
+		// Negative value is ignored; 0 resets back to full-buffer scan.
+		if _, err := fileguard.Verify(jpegWithEntropy, "image/jpeg",
+			fileguard.WithImagePolyglotScanBytes(4096),
+			fileguard.WithImagePolyglotScanBytes(-1),
+			fileguard.WithImagePolyglotScanBytes(0),
+		); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("reset-to-zero jpeg entropy err = %v, want ErrUnsafeContent", err)
+		}
+
+		// Opt-in 4096-byte header scan allows both JPEG and PNG with compressed entropy past 4 KiB.
+		if res, err := fileguard.Verify(jpegWithEntropy, "image/jpeg", fileguard.WithImagePolyglotScanBytes(4096), fileguard.WithImagePolyglotScanBytes(-10)); err != nil || res.DetectedMIME != "image/jpeg" {
+			t.Fatalf("bounded jpeg entropy = (%+v, %v)", res, err)
+		}
+		if res, err := fileguard.Verify(pngWithEntropy, "image/png", fileguard.WithImagePolyglotScanBytes(4096)); err != nil || res.DetectedMIME != "image/png" {
+			t.Fatalf("bounded png entropy = (%+v, %v)", res, err)
+		}
+
+		// Non-image PDF continues full-buffer polyglot scan even when WithImagePolyglotScanBytes is set.
+		pdfWithLateScript := append(bytes.Clone(pdfHeader), entropyTail...)
+		if _, err := fileguard.Verify(pdfWithLateScript, "application/pdf", fileguard.WithImagePolyglotScanBytes(4096)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("pdf late script err = %v, want ErrUnsafeContent", err)
+		}
+	})
+
+	t.Run("polyglot_inside_scanned_header_still_rejected", func(t *testing.T) {
+		t.Parallel()
+
+		pad := bytes.Repeat([]byte("Z"), 5000)
+		for _, tc := range []struct {
+			name     string
+			data     []byte
+			declared string
+		}{
+			{"jpeg_svg", append(append(bytes.Clone(jpegHeader), []byte("<svg onload=alert(1)>")...), pad...), "image/jpeg"},
+			{"png_script", append(append(bytes.Clone(pngHeader), []byte("<script>alert(1)</script>")...), pad...), "image/png"},
+			{"gif_javascript", append(append(bytes.Clone(gifHeader), []byte("javascript:alert(1)")...), pad...), "image/gif"},
+			{"webp_xml", append(append(bytes.Clone(webpHeader), []byte(`<?xml version="1.0"?><x/>`)...), pad...), "image/webp"},
+		} {
+			if _, err := fileguard.Verify(tc.data, tc.declared, fileguard.WithImagePolyglotScanBytes(4096)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("%s err = %v, want ErrUnsafeContent", tc.name, err)
+			}
+		}
+	})
+
+	t.Run("large_valid_xmp_and_truncation_boundaries", func(t *testing.T) {
+		t.Parallel()
+
+		// 1. >4 KiB Adobe XMP packet with UTF-8 metadata (cut mid-body).
+		largeXMP := []byte(
+			"<?xpacket begin=\"\xef\xbb\xbf\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" +
+				"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+				"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"XMP Core 6.0\">\n" +
+				"  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n" +
+				"    <rdf:Description dc:rights=\"\u00a9 2026 Studio\">" + strings.Repeat("photo metadata ", 400) + "</rdf:Description>\n" +
+				"  </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
+		)
+		jpegLargeXMP := append(bytes.Clone(jpegHeader), largeXMP...)
+		if res, err := fileguard.Verify(jpegLargeXMP, "image/jpeg", fileguard.WithImagePolyglotScanBytes(4096)); err != nil || res.DetectedMIME != "image/jpeg" {
+			t.Fatalf("jpeg large XMP = (%+v, %v)", res, err)
+		}
+		pngLargeXMP := append(bytes.Clone(pngHeader), largeXMP...)
+		if res, err := fileguard.Verify(pngLargeXMP, "image/png", fileguard.WithImagePolyglotScanBytes(4096)); err != nil || res.DetectedMIME != "image/png" {
+			t.Fatalf("png large XMP = (%+v, %v)", res, err)
+		}
+
+		// 2. Multi-byte UTF-8 runes (2-byte, 3-byte E0/E2, 4-byte F0) split right across the scan boundary.
+		for _, tc := range []struct {
+			name string
+			rune string
+			cut  int // bytes of rune kept before boundary
+		}{
+			{"2byte_copyright", "\u00a9", 1},    // C2 | A9
+			{"3byte_e0_sam", "\u0905", 1},       // E0 | A4 85
+			{"3byte_emdash", "\u2014", 2},       // E2 80 | 94
+			{"4byte_f0_emoji", "\U0001F600", 1}, // F0 | 9F 98 80
+			{"4byte_f0_emoji2", "\U0001F600", 3},
+		} {
+			prefix := append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">`)...)
+			// Pad so the rune starts at (256 - tc.cut) bytes.
+			padLen := 256 - tc.cut - len(prefix)
+			payload := append(prefix, bytes.Repeat([]byte("a"), padLen)...)
+			payload = append(payload, []byte(tc.rune)...)
+			payload = append(payload, []byte("</x:xmpmeta><?xpacket end=\"w\"?>")...)
+			if _, err := fileguard.Verify(payload, "image/jpeg", fileguard.WithImagePolyglotScanBytes(256)); err != nil {
+				t.Fatalf("split utf8 %s err = %v", tc.name, err)
+			}
+		}
+
+		// 3. Exact boundary cuts: mid-open-PI, prolog-only, truncated <?xml, mid-<x:xmpmeta, post-</x:xmpmeta> trailer, mid-close-PI, exact <?xpacket at close.
+		tailPad := bytes.Repeat([]byte(" "), 128)
+		boundaryCases := []struct {
+			name   string
+			prefix []byte
+			cap    int
+		}{
+			{
+				"mid_open_pi",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin="\xef\xbb\xbf" id="W5M0`)...),
+				len(jpegHeader) + 24,
+			},
+			{
+				"empty_prolog_at_cut",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?>   `)...),
+				len(jpegHeader) + 23,
+			},
+			{
+				"partial_xmpmeta_prolog_at_cut",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmp`)...),
+				len(jpegHeader) + 26,
+			},
+			{
+				"partial_xml_decl_prefix_at_cut",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xm`)...),
+				len(jpegHeader) + 24,
+			},
+			{
+				"truncated_xml_decl_at_cut",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"`)...),
+				len(jpegHeader) + 39,
+			},
+			{
+				"complete_xml_decl_and_partial_xmpmeta_at_cut",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?>`+"\n<x:xmp")...),
+				len(jpegHeader) + 48,
+			},
+			{
+				"complete_xml_decl_only_at_cut",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><?xml version="1.0"?>  `)...),
+				len(jpegHeader) + 43,
+			},
+			{
+				"mid_xmpmeta_open_tag_before_gt",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:`)...),
+				len(jpegHeader) + 49,
+			},
+			{
+				"after_close_xmpmeta_whitespace_only",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>   `)...),
+				len(jpegHeader) + 71,
+			},
+			{
+				"after_close_xmpmeta_partial_xpacket",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta> <?xpac`)...),
+				len(jpegHeader) + 75,
+			},
+			{
+				"mid_close_pi_exact_xpacket",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket`)...),
+				len(jpegHeader) + 77,
+			},
+			{
+				"mid_close_pi_with_end_attr",
+				append(bytes.Clone(jpegHeader), []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket end="w"`)...),
+				len(jpegHeader) + 85,
+			},
+		}
+		for _, tc := range boundaryCases {
+			full := append(bytes.Clone(tc.prefix), tailPad...)
+			if _, err := fileguard.Verify(full, "image/jpeg", fileguard.WithImagePolyglotScanBytes(tc.cap)); err != nil {
+				t.Fatalf("boundary %s err = %v", tc.name, err)
+			}
+		}
+	})
+
+	t.Run("malicious_truncated_xmp_still_rejected", func(t *testing.T) {
+		t.Parallel()
+
+		pad := bytes.Repeat([]byte(" "), 5000)
+		badCases := []struct {
+			name string
+			body []byte
+			cap  int
+		}{
+			{"script_inside_truncated_xmp", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><script>alert(1)</script>`), 4096},
+			{"svg_inside_truncated_xmp", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><svg onload=alert(1)/>`), 4096},
+			{"js_inside_truncated_xmp", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">javascript:alert(1)`), 4096},
+			{"missing_adobe_ns_after_gt", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="https://other.example/">data`), 4096},
+			{"missing_adobe_ns_overlong_open_tag", []byte(`<?xpacket begin=""?><x:xmpmeta ` + strings.Repeat("a", 300)), 4096},
+			{"bad_prolog_before_xmpmeta", []byte(`<?xpacket begin=""?>junk<x:xmpmeta xmlns:x="adobe:ns:meta/">`), 4096},
+			{"bad_prolog_no_xmpmeta_overlong", []byte(`<?xpacket begin=""?>` + strings.Repeat(" ", 300)), 4096},
+			{"bad_prolog_no_xmpmeta_junk", []byte(`<?xpacket begin=""?>junk`), 128},
+			{"bad_prolog_xml_stylesheet", []byte(`<?xpacket begin=""?><?xml-stylesheet href=x`), 128},
+			{"bad_prolog_xml_event_handler", []byte(`<?xpacket begin=""?><?xml version="1.0" onload=alert(1)`), 128},
+			{"bad_prolog_xml_closed_then_bad_decl", []byte(`<?xpacket begin=""?><?xml version="1.0" onload=alert(1)?>`), 128},
+			{"bad_prolog_xml_closed_then_evil", []byte(`<?xpacket begin=""?><?xml version="1.0"?><other/>`), 128},
+			{"bad_trailer_after_close_xmpmeta", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><script>x</script>`), 4096},
+			{"missing_adobe_ns_with_close_xmpmeta", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="urn:other"></x:xmpmeta>  `), 4096},
+			{"control_byte_in_truncated_body", []byte("<?xpacket begin=\"\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\x01"), 4096},
+			{"invalid_utf8_ff_in_truncated_body", append([]byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">`), 0xFF, 0xFE, 'x', 'y', 'z'), 4096},
+			{"invalid_utf8_overlong_at_cut", append([]byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">`), 0xE0, 0x80), len(jpegHeader) + 58},
+			{"invalid_utf8_2byte_too_long", append([]byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">`), 0xC2, 0x20, 0x20), len(jpegHeader) + 59},
+			{"open_pi_overlong_no_close", []byte(`<?xpacket begin="" ` + strings.Repeat("a", 300)), 4096},
+			{"open_pi_malformed_with_close", []byte(`<?xpacket id="missing-begin"?>`), 128},
+			{"open_pi_with_invalid_utf8", append([]byte(`<?xpacket begin="`), 0xFF, 0xFE), len(jpegHeader) + 19},
+			{"close_pi_nested_begin", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket begin=""`), len(jpegHeader) + 86},
+			{"close_pi_not_xpacket_space", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta><?xpacket_bad`), len(jpegHeader) + 81},
+			{"unclosed_xmp_in_small_untruncated_image", []byte(`<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/">`), 8192},
+		}
+		for _, tc := range badCases {
+			data := append(bytes.Clone(jpegHeader), tc.body...)
+			if tc.name != "unclosed_xmp_in_small_untruncated_image" {
+				data = append(data, pad...)
+			}
+			if _, err := fileguard.Verify(data, "image/jpeg", fileguard.WithImagePolyglotScanBytes(tc.cap)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("bad truncated XMP %s err = %v, want ErrUnsafeContent", tc.name, err)
+			}
+		}
+	})
+}
+
+func TestVerify_TextMarkupPrefixBytesAndBinarySmuggling(t *testing.T) {
+	t.Parallel()
+
+	t.Run("shopify_csv_with_html_columns_passes_in_prefix_mode", func(t *testing.T) {
+		t.Parallel()
+
+		shopifyCSV := []byte("Handle,Title,Body (HTML),Vendor,Price\n" +
+			"classic-tee,\"Classic Tee\",\"<p>100% organic cotton</p><img src=\"\"https://cdn.example.com/tee.jpg\"\"><a href=\"\"https://example.com\"\">Size guide</a><header>Promo</header><!-- note --><iframe src=\"\"https://youtube.com/embed/1\"\"></iframe>\",AcmeStore,499\n")
+
+		// Default (0) scans entire body and rejects HTML tags.
+		if _, err := fileguard.Verify(shopifyCSV, "text/csv"); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("default shopifyCSV err = %v, want ErrUnsafeContent", err)
+		}
+		// Reset to 0 restores full-body scan; negative value is ignored.
+		if _, err := fileguard.Verify(shopifyCSV, "text/csv",
+			fileguard.WithTextMarkupPrefixBytes(64),
+			fileguard.WithTextMarkupPrefixBytes(-1),
+			fileguard.WithTextMarkupPrefixBytes(0),
+		); !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("reset-to-zero shopifyCSV err = %v, want ErrUnsafeContent", err)
+		}
+
+		// Opt-in prefix-only mode accepts UTF-8, UTF-8 BOM, whitespace-only, non-matching tag-like prose, and legacy CP1252 Shopify CSVs.
+		for _, tc := range []struct {
+			name     string
+			data     []byte
+			declared string
+			opts     []fileguard.Option
+		}{
+			{"utf8_shopify_csv", shopifyCSV, "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64), fileguard.WithTextMarkupPrefixBytes(-5), fileguard.WithAllowedMIMEs("text/csv")}},
+			{"utf8_bom_shopify_csv", append([]byte{0xEF, 0xBB, 0xBF}, shopifyCSV...), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"utf8_non_ascii_leading_header_csv", []byte("\u00c9clair,Body (HTML)\nPastry,\"<p>Rich cream</p>\"\n"), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"header_tag_not_head_and_html_ident", []byte("id,col\n1,<header>ok</header> <html_summary>\n"), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_benign_math_expr", []byte("<math + x\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_benign_header_tag", []byte("<header>ok</header>\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_non_tag_lt_digit", []byte("<123,col\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"leading_unclosed_nested_lt", []byte("<foo <bar>\n"), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"whitespace_only", []byte("  \t\r\n  "), "text/plain", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64)}},
+			{"cp1252_leading_high_byte_csv", []byte("\xe9,Body (HTML)\nJos\xe9,\"<p>Hola</p><a href='https://example.com'>x</a>\"\n"), "text/csv", []fileguard.Option{fileguard.WithTextMarkupPrefixBytes(64), fileguard.WithAllowLegacySingleByteCSV(true)}},
+		} {
+			res, err := fileguard.Verify(tc.data, tc.declared, tc.opts...)
+			if err != nil || res.DetectedMIME != "text/plain" {
+				t.Fatalf("%s = (%+v, %v), want text/plain", tc.name, res, err)
+			}
+		}
+
+		// Binary control bytes without active markup still classify as application/octet-stream (not text/plain).
+		if res, err := fileguard.Verify([]byte("\x01\x02\x03plain"), "application/octet-stream", fileguard.WithTextMarkupPrefixBytes(64)); err != nil || res.DetectedMIME != "application/octet-stream" {
+			t.Fatalf("binary control prefix = (%+v, %v), want application/octet-stream", res, err)
+		}
+		// Non-UTF16 payload containing a NUL byte passes prefix check and classifies as application/octet-stream.
+		if res, err := fileguard.Verify([]byte("plain\x00binary"), "application/octet-stream", fileguard.WithTextMarkupPrefixBytes(64)); err != nil || res.DetectedMIME != "application/octet-stream" {
+			t.Fatalf("nul binary = (%+v, %v), want application/octet-stream", res, err)
+		}
+	})
+
+	t.Run("active_document_prefixes_comments_php_binary_magic_and_detect_content_type_blocked", func(t *testing.T) {
+		t.Parallel()
+
+		encodeUTF16Runes := func(runes []rune, le, withBOM bool) []byte {
+			var out []byte
+			if withBOM {
+				if le {
+					out = append(out, 0xFF, 0xFE)
+				} else {
+					out = append(out, 0xFE, 0xFF)
+				}
+			}
+			for _, r := range runes {
+				u := uint16(r)
+				if le {
+					out = append(out, byte(u), byte(u>>8))
+				} else {
+					out = append(out, byte(u>>8), byte(u))
+				}
+			}
+			return out
+		}
+		encodeUTF16 := func(s string, le, withBOM bool) []byte {
+			return encodeUTF16Runes([]rune(s), le, withBOM)
+		}
+		repeatRune := func(r rune, n int, suffix string) []rune {
+			out := make([]rune, 0, n+len(suffix))
+			for range n {
+				out = append(out, r)
+			}
+			for _, sr := range suffix {
+				out = append(out, sr)
+			}
+			return out
+		}
+
+		blocked := []struct {
+			name string
+			data []byte
+			n    int
+		}{
+			{"doctype", []byte("<!DOCTYPE html><html></html>"), 64},
+			{"html", []byte("<html><body>hi</body></html>"), 64},
+			{"svg", []byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), 64},
+			{"script", []byte("<script>alert(1)</script>"), 64},
+			{"xml", []byte(`<?xml version="1.0"?><root/>`), 64},
+			{"php", []byte("<?php system($_GET['x']); ?>"), 64},
+			{"php_short_echo", []byte("<?=$x?>"), 64},
+			{"php_within_prefix", []byte("hello <?php echo 1; ?>"), 64},
+			{"iframe", []byte("<iframe src='https://evil.example'></iframe>"), 64},
+			{"body", []byte("<body>hi</body>"), 64},
+			{"head", []byte("<head><title>x</title></head>"), 64},
+			{"object", []byte("<object data='x'></object>"), 64},
+			{"embed", []byte("<embed src='x'>"), 64},
+			{"applet", []byte("row1,<applet code='Evil.class'></applet>"), 64},
+			{"frameset", []byte("row1,<frameset><frame src='javascript:alert(1)'></frameset>"), 64},
+			{"foreignobject", []byte("row1,<foreignObject></foreignObject>"), 64},
+			{"entity", []byte(`<!ENTITY xxe SYSTEM "file:///etc/passwd">`), 64},
+			{"entity_param", []byte(`<!ENTITY%pe SYSTEM "file:///etc/passwd">`), 64},
+			{"ns_svg_script", []byte(`<svg:script>alert(1)</svg:script>`), 64},
+			{"leading_img_onerror", []byte(`<img src=x onerror=alert(1)>`), 64},
+			{"leading_details_ontoggle", []byte(`<details open ontoggle=alert(1)>`), 64},
+			{"leading_meta_refresh", []byte(`<meta http-equiv="refresh" content="0;url=javascript:alert(1)">`), 64},
+			{"leading_anchor_slash_js", []byte(`<a/href="javascript:alert(1)">click</a>`), 64},
+			{"leading_style_slash_onload", []byte(`<style/onload=alert(1)>`), 64},
+			{"leading_p_slash_onclick", []byte(`<p/onclick=alert(1)>hi</p>`), 64},
+			{"leading_div_tab_padding_script", []byte("<div\tclass=\"" + strings.Repeat(" ", 120) + "\"><script>alert(1)</script></div>"), 64},
+			{"leading_custom_tag_quoted_gt_onclick", []byte(`<custom title=">" onclick=alert(1)>hi</custom>`), 64},
+			{"leading_custom_tag_xlink", []byte(`<custom xlink:href="javascript:alert(1)">`), 64},
+			{"leading_comment_before_html", []byte("<!-- comment --><html></html>"), 64},
+			{"leading_comment_unclosed", []byte("<!-- unclosed comment"), 64},
+			{"leading_bom_ctrl_format_space_before_svg", []byte("\xEF\xBB\xBF\xEF\xBB\xBF\x00\x7F\u00A0\u0085\u200B\u202E  <svg/>"), 64},
+			{"leading_bom_detect_content_type_p", []byte("\xEF\xBB\xBF<p>hidden html fragment</p>"), 64},
+			{"leading_bom_tiny_prefix_p", []byte("\xEF\xBB\xBF<p>hidden html fragment</p>"), 2},
+			{"leading_bom_unclosed_p_detect_content_type", []byte("\xEF\xBB\xBF<p hidden html fragment without closing bracket"), 2},
+			{"tiny_prefix_detect_content_type_fallback", []byte("<p>hidden html fragment</p>"), 2},
+			{"raw_mz_pe", append([]byte("MZ\x90\x00"), bytes.Repeat([]byte{0x00}, 16)...), 64},
+			{"raw_elf", append([]byte{0x7F, 'E', 'L', 'F'}, bytes.Repeat([]byte{0x00}, 16)...), 64},
+			{"bom_mz_pe", []byte("\xEF\xBB\xBFMZ\x90\x00"), 64},
+			{"bom_elf", []byte("\xEF\xBB\xBF\x7FELF"), 64},
+			{"bom_zip", []byte("\xEF\xBB\xBFPK\x03\x04dummy"), 64},
+			{"bom_pdf", []byte("\xEF\xBB\xBF%PDF-1.7"), 64},
+			{"bom_png", append([]byte("\xEF\xBB\xBF"), 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'), 64},
+			{"bom_jpeg", []byte("\xEF\xBB\xBF\xFF\xD8\xFF\xE0"), 64},
+			{"bom_gif", []byte("\xEF\xBB\xBFGIF89a"), 64},
+			{"bom_webp", []byte("\xEF\xBB\xBFRIFF\x24\x00\x00\x00WEBP"), 64},
+			{"utf16le_bom_padded_script", encodeUTF16(strings.Repeat(" ", 300)+"<script>alert(1)</script>", true, true), 64},
+			{"utf16le_nbsp_padded_script", encodeUTF16Runes(repeatRune('\u00A0', 300, "<script>alert(1)</script>"), true, true), 64},
+			{"utf16be_zwsp_padded_php", encodeUTF16Runes(repeatRune('\u200B', 300, "<?php echo 1; ?>"), false, true), 64},
+			{"utf16be_bom_php", encodeUTF16("  <?php echo 1; ?>", false, true), 64},
+			{"utf16le_large_prefix_no_overflow", encodeUTF16("  <script>alert(1)</script>", true, true), math.MaxInt/2 - 33},
+			{"utf16le_max_int_prefix_no_overflow", encodeUTF16("  <script>alert(1)</script>", true, true), math.MaxInt},
+			{"utf16le_large_mid_prefix_cap", encodeUTF16(strings.Repeat("x", 260)+"<script>alert(1)</script>"+strings.Repeat("y", 400), true, false), 300},
+		}
+		for _, tc := range blocked {
+			if _, err := fileguard.Verify(tc.data, "text/csv", fileguard.WithTextMarkupPrefixBytes(tc.n)); !errors.Is(err, fileguard.ErrUnsafeContent) {
+				t.Fatalf("blocked %s err = %v, want ErrUnsafeContent", tc.name, err)
+			}
+		}
+		// Large mid-prefix scan cap branch (< len(data)/2) on a clean UTF-16-like buffer with NUL bytes.
+		cleanWithNul := append(bytes.Repeat([]byte("a"), 2000), 0x00)
+		if res, err := fileguard.Verify(cleanWithNul, "application/octet-stream", fileguard.WithTextMarkupPrefixBytes(300)); err != nil || res.DetectedMIME != "application/octet-stream" {
+			t.Fatalf("cleanWithNul large prefix = (%+v, %v), want application/octet-stream", res, err)
+		}
+	})
+}
+
+func TestVerify_MaxZipEntryBytesAndOOXMLSpoofedHeaderGuard(t *testing.T) {
+	t.Parallel()
+
+	const xlsxMIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+	// 1. Multi-entry OOXML where each entry <= 1024 B while total uncompressed > 1024 B passes.
+	validXLSX := buildZip(t, map[string][]byte{
+		"[Content_Types].xml":      []byte("<Types/>"),
+		"xl/workbook.xml":          []byte("<workbook/>"),
+		"xl/worksheets/sheet1.xml": bytes.Repeat([]byte("a"), 900),
+		"xl/worksheets/sheet2.xml": bytes.Repeat([]byte("b"), 900),
+	})
+	res, err := fileguard.Verify(
+		validXLSX,
+		xlsxMIME,
+		fileguard.WithMaxUncompressedBytes(50<<20),
+		fileguard.WithMaxZipEntryBytes(1024),
+		fileguard.WithMaxZipEntryBytes(-5),
+	)
+	if err != nil || res.DetectedMIME != xlsxMIME {
+		t.Fatalf("valid bounded XLSX = (%+v, %v)", res, err)
+	}
+
+	// 2. Honest single entry > maxEntryBytes rejected with ErrZipBomb even when total archive & ratio stay well within limits.
+	// Include a non-compressible random-like stored entry so compression ratio stays very low (< 5x).
+	overEntryXLSX := buildZip(t, map[string][]byte{
+		"[Content_Types].xml":      []byte("<Types/>"),
+		"xl/workbook.xml":          []byte("<workbook/>"),
+		"xl/worksheets/sheet1.xml": bytes.Repeat([]byte("<c>12345678</c>"), 200), // 3000 bytes > 1024
+	})
+	if _, err := fileguard.Verify(
+		overEntryXLSX,
+		xlsxMIME,
+		fileguard.WithMaxUncompressedBytes(50<<20),
+		fileguard.WithMaxCompressionRatio(1000.0),
+		fileguard.WithMaxZipEntryBytes(1024),
+	); !errors.Is(err, fileguard.ErrZipBomb) {
+		t.Fatalf("over-entry XLSX err = %v, want ErrZipBomb", err)
+	}
+
+	// Resetting WithMaxZipEntryBytes(0) disables the separate per-entry cap.
+	if res, err := fileguard.Verify(
+		overEntryXLSX,
+		xlsxMIME,
+		fileguard.WithMaxUncompressedBytes(50<<20),
+		fileguard.WithMaxCompressionRatio(1000.0),
+		fileguard.WithMaxZipEntryBytes(1024),
+		fileguard.WithMaxZipEntryBytes(0),
+	); err != nil || res.DetectedMIME != xlsxMIME {
+		t.Fatalf("reset WithMaxZipEntryBytes(0) = (%+v, %v)", res, err)
+	}
+
+	// 3. Spoofed UncompressedSize64 (both < maxEntryBytes and == maxEntryBytes) while real DEFLATE inflates past maxEntryBytes
+	//    and cumulative archive size & compression ratio stay well within limits -> MUST fail closed!
+	for _, spoofedSize := range []uint32{100, 1024} {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, entry := range []zipEntry{
+			{name: "[Content_Types].xml", content: []byte("<Types/>")},
+			{name: "xl/workbook.xml", content: []byte("<workbook/>")},
+			{name: "xl/worksheets/sheet1.xml", content: bytes.Repeat([]byte("<row><c>ABCDEFGH</c></row>"), 200)}, // 5200 bytes
+		} {
+			w, err := zw.Create(entry.name)
+			if err != nil {
+				t.Fatalf("zip create %q: %v", entry.name, err)
+			}
+			if _, err := w.Write(entry.content); err != nil {
+				t.Fatalf("zip write %q: %v", entry.name, err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatalf("zip close: %v", err)
+		}
+		spoofed := bytes.Clone(buf.Bytes())
+		// Locate central directory entry for sheet1.xml and spoof UncompressedSize.
+		targetName := []byte("xl/worksheets/sheet1.xml")
+		searchFrom := bytes.Index(spoofed, []byte{'P', 'K', 0x01, 0x02})
+		for searchFrom >= 0 {
+			rel := bytes.Index(spoofed[searchFrom:], []byte{'P', 'K', 0x01, 0x02})
+			if rel < 0 {
+				break
+			}
+			cdPos := searchFrom + rel
+			nameLen := int(binary.LittleEndian.Uint16(spoofed[cdPos+28 : cdPos+30]))
+			if bytes.Equal(spoofed[cdPos+46:cdPos+46+nameLen], targetName) {
+				binary.LittleEndian.PutUint32(spoofed[cdPos+24:cdPos+28], spoofedSize)
+				break
+			}
+			searchFrom = cdPos + 4
+		}
+
+		if _, err := fileguard.Verify(
+			spoofed,
+			xlsxMIME,
+			fileguard.WithMaxUncompressedBytes(50<<20),
+			fileguard.WithMaxCompressionRatio(1000.0),
+			fileguard.WithMaxZipEntryBytes(1024),
+		); !errors.Is(err, fileguard.ErrZipBomb) && !errors.Is(err, fileguard.ErrUnsafeContent) {
+			t.Fatalf("spoofedSize=%d: err = %v, want ErrZipBomb or ErrUnsafeContent on spoofed OOXML entry inflating past maxEntryBytes", spoofedSize, err)
+		}
+	}
+}
+
 func ExampleVerify() {
 	pdf := []byte("%PDF-1.7\n%sample")
 	res, err := fileguard.Verify(pdf, "application/pdf", fileguard.WithAllowedMIMEs("application/pdf"))

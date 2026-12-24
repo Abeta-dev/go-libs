@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 // Package cacheepoch implements a zero-dependency global and per-user HTTP
-// cache-invalidation epoch protocol (X-Cache-Epoch: g:<n>:u:<n>), a pluggable
-// Store port with a concurrency-safe in-memory reference implementation, a
-// bounded singleflight TTL-cached Service, and fail-open net/http middleware.
+// cache-invalidation epoch protocol (X-Cache-Epoch: g:<n>:u:<n> or global-only
+// g:<n>), a pluggable Store port with a concurrency-safe in-memory reference
+// implementation, a bounded singleflight TTL-cached Service, and fail-open
+// net/http middleware.
 package cacheepoch
 
 import (
@@ -26,7 +27,8 @@ const (
 )
 
 // ErrInvalidHeader is returned by ParseHeader when the input does not strictly
-// match the canonical "g:<uint64>:u:<uint64>" wire format.
+// match either the canonical "g:<uint64>:u:<uint64>" or global-only
+// "g:<uint64>" wire format.
 var ErrInvalidHeader = errors.New("cacheepoch: invalid cache epoch header")
 
 // Epochs pairs the global and per-user cache-invalidation generations.
@@ -51,10 +53,20 @@ func FormatHeader(e Epochs) string {
 	return string(b)
 }
 
-// ParseHeader strictly parses a canonical "g:<uint64>:u:<uint64>" header
-// value into Epochs. Any leading or trailing whitespace, sign prefix, leading
-// zero on multi-digit integers, non-digit character, trailing segment, or
-// uint64 overflow returns ErrInvalidHeader.
+// FormatGlobalHeader encodes only the global epoch into the canonical
+// global-only wire format "g:<global>" (for example, "g:12").
+func FormatGlobalHeader(global uint64) string {
+	var buf [24]byte
+	b := append(buf[:0], 'g', ':')
+	b = strconv.AppendUint(b, global, 10)
+	return string(b)
+}
+
+// ParseHeader strictly parses either a canonical "g:<uint64>:u:<uint64>" or
+// global-only "g:<uint64>" header value into Epochs (setting User to 0 for
+// global-only headers). Any leading or trailing whitespace, sign prefix,
+// leading zero on multi-digit integers, non-digit character, trailing segment,
+// or uint64 overflow returns ErrInvalidHeader.
 func ParseHeader(raw string) (Epochs, error) {
 	if len(raw) > maxFormattedHeaderLen {
 		return Epochs{}, ErrInvalidHeader
@@ -63,13 +75,13 @@ func ParseHeader(raw string) (Epochs, error) {
 	if !ok {
 		return Epochs{}, ErrInvalidHeader
 	}
-	globalRaw, userRaw, ok := strings.Cut(rest, ":u:")
-	if !ok {
-		return Epochs{}, ErrInvalidHeader
-	}
+	globalRaw, userRaw, hasUser := strings.Cut(rest, ":u:")
 	globalEpoch, ok := parseCanonicalUint64(globalRaw)
 	if !ok {
 		return Epochs{}, ErrInvalidHeader
+	}
+	if !hasUser {
+		return Epochs{Global: globalEpoch}, nil
 	}
 	userEpoch, ok := parseCanonicalUint64(userRaw)
 	if !ok {
