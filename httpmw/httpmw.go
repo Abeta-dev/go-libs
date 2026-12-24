@@ -320,6 +320,7 @@ func writeMiddlewareError(w http.ResponseWriter, r *http.Request, custom ErrorWr
 
 func writeJSONStatus(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(body))
 }

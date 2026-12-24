@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/abeta-dev/go-libs/tenantguard"
 )
@@ -126,20 +127,23 @@ func TenantIDFromContext(ctx context.Context) string {
 // tenant header, more than one tenant query parameter, or conflicting header and
 // query tenant values.
 func CheckDuplicateTenantSources(r *http.Request, headerName, queryParam string) string {
+	if r == nil {
+		return ""
+	}
 	headerVals := r.Header.Values(headerName)
 	if len(headerVals) > 1 {
 		return "multiple tenant headers are not allowed"
 	}
 	var queryVals []string
-	if r.URL != nil && r.URL.RawQuery != "" {
+	if r.URL != nil && r.URL.RawQuery != "" && queryMayContainParam(r.URL.RawQuery, queryParam) {
 		queryVals = r.URL.Query()[queryParam]
 		if len(queryVals) > 1 {
 			return "multiple tenant query parameters are not allowed"
 		}
 	}
 	if len(headerVals) == 1 && len(queryVals) == 1 {
-		h := strings.TrimSpace(headerVals[0])
-		q := strings.TrimSpace(queryVals[0])
+		h := strings.Trim(headerVals[0], " \t")
+		q := strings.Trim(queryVals[0], " \t")
 		if h != "" && q != "" && h != q {
 			return "conflicting tenant header and query parameter"
 		}
@@ -147,14 +151,18 @@ func CheckDuplicateTenantSources(r *http.Request, headerName, queryParam string)
 	return ""
 }
 
-// IsValidTenantID reports whether id is non-empty, at most 128 bytes, and
-// contains no control or whitespace characters.
+func queryMayContainParam(rawQuery, param string) bool {
+	return strings.ContainsRune(rawQuery, '%') || strings.Contains(rawQuery, param)
+}
+
+// IsValidTenantID reports whether id is valid UTF-8, non-empty, at most 128
+// bytes, and contains no control, whitespace, or Unicode format/BiDi characters.
 func IsValidTenantID(id string) bool {
-	if id == "" || len(id) > maxTenantIDLength {
+	if id == "" || len(id) > maxTenantIDLength || !utf8.ValidString(id) {
 		return false
 	}
 	for _, r := range id {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) {
 			return false
 		}
 	}
@@ -242,14 +250,16 @@ func RequireTenant(opts ...TenantOption) Middleware {
 			}
 
 			resolver, hasVerifier := resolveHTTPVerifier(r.Context(), cfg.resolver, cfg.checker)
-			tenantID, fromRequest := resolveHTTPTenant(r, cfg.headerName, cfg.queryParam, hasVerifier)
+			principal := extractHTTPPrincipal(r, cfg.principalExtractor)
+			isBypass := HasBypassRole(principal.Roles, cfg.bypassRoles)
+
+			tenantID, fromRequest := resolveHTTPTenant(r, cfg.headerName, cfg.queryParam, hasVerifier || isBypass)
 			if tenantID != "" && !IsValidTenantID(tenantID) {
 				writeTenantError(w, r, cfg.errorWriter, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
 				return
 			}
 
-			principal := extractHTTPPrincipal(r, cfg.principalExtractor)
-			if HasBypassRole(principal.Roles, cfg.bypassRoles) {
+			if isBypass {
 				if tenantID != "" {
 					r = r.WithContext(WithTenantContext(r.Context(), tenantID))
 				}
@@ -291,17 +301,19 @@ func resolveHTTPVerifier(
 // resolveHTTPTenant returns the tenant to enforce and whether it came from the
 // client-controlled header or query parameter.
 func resolveHTTPTenant(r *http.Request, headerName, queryParam string, preferRequested bool) (string, bool) {
-	headerVal := strings.TrimSpace(r.Header.Get(headerName))
-	var queryVal string
-	if r.URL != nil && r.URL.RawQuery != "" {
-		queryVal = strings.TrimSpace(r.URL.Query().Get(queryParam))
+	requested := func() string {
+		if h := strings.Trim(r.Header.Get(headerName), " \t"); h != "" {
+			return h
+		}
+		if r.URL != nil && r.URL.RawQuery != "" && queryMayContainParam(r.URL.RawQuery, queryParam) {
+			return strings.Trim(r.URL.Query().Get(queryParam), " \t")
+		}
+		return ""
 	}
-	requested := headerVal
-	if requested == "" {
-		requested = queryVal
-	}
-	if preferRequested && requested != "" {
-		return requested, true
+	if preferRequested {
+		if req := requested(); req != "" {
+			return req, true
+		}
 	}
 	if id := TenantIDFromContext(r.Context()); id != "" {
 		return id, false
@@ -309,7 +321,8 @@ func resolveHTTPTenant(r *http.Request, headerName, queryParam string, preferReq
 	if preferRequested {
 		return "", false
 	}
-	return requested, requested != ""
+	req := requested()
+	return req, req != ""
 }
 
 func extractHTTPPrincipal(r *http.Request, extractor func(*http.Request) tenantguard.Principal) tenantguard.Principal {

@@ -212,3 +212,54 @@ func TestExtractTenantID_HeaderAndQueryFallback(t *testing.T) {
 		t.Fatalf("expected from-header, got %q", tid)
 	}
 }
+
+func TestRequireTenant_HardeningBypassSwitchControlAndNoSniff(t *testing.T) {
+	// 1. Bypass role switches to requested X-Tenant-ID even when claims carry a home tenant
+	//    and no membership verifier is configured.
+	home := uuid.New()
+	target := uuid.New()
+	rBypass := gin.New()
+	rBypass.Use(func(c *gin.Context) {
+		c.Set("claims", &ginmw.Claims{
+			UserID:   uuid.New(),
+			TenantID: home,
+			Roles:    []string{"SUPERADMIN"},
+		})
+		c.Next()
+	})
+	rBypass.Use(ginmw.RequireTenant(ginmw.WithBypassRoles("SUPERADMIN")))
+	rBypass.GET("/t", func(c *gin.Context) { c.String(http.StatusOK, c.GetString("tenant_id")) })
+
+	req := httptest.NewRequest(http.MethodGet, "/t", nil)
+	req.Header.Set("x-tenant-id", target.String())
+	rec := httptest.NewRecorder()
+	rBypass.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != target.String() {
+		t.Fatalf("bypass role should switch to requested tenant %s, got %d %q", target, rec.Code, rec.Body.String())
+	}
+
+	// 2. Leading/trailing CR/LF and BiDi format chars rejected with 400 + nosniff.
+	rStrict := gin.New()
+	rStrict.Use(ginmw.RequireTenant(ginmw.WithUnverifiedTenantHeader()))
+	rStrict.GET("/t", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	for _, rawTarget := range []string{"/t?tenant_id=%0at1%0d", "/t?tenant_id=t%E2%80%AE1", "/t?tenant_id=%FF%FE"} {
+		recBad := httptest.NewRecorder()
+		rStrict.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, rawTarget, nil))
+		if recBad.Code != http.StatusBadRequest || recBad.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: expected 400 + nosniff, got %d hdr=%q", rawTarget, recBad.Code, recBad.Header().Get("X-Content-Type-Options"))
+		}
+	}
+
+	// 3. 403 TENANT_FORBIDDEN also emits X-Content-Type-Options: nosniff.
+	rNoVer := gin.New()
+	rNoVer.Use(ginmw.RequireTenant())
+	rNoVer.GET("/t", func(c *gin.Context) { c.Status(http.StatusOK) })
+	reqForbid := httptest.NewRequest(http.MethodGet, "/t", nil)
+	reqForbid.Header.Set("x-tenant-id", "victim")
+	recForbid := httptest.NewRecorder()
+	rNoVer.ServeHTTP(recForbid, reqForbid)
+	if recForbid.Code != http.StatusForbidden || recForbid.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected 403 + nosniff, got %d hdr=%q", recForbid.Code, recForbid.Header().Get("X-Content-Type-Options"))
+	}
+}

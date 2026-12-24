@@ -144,14 +144,16 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 		}
 
 		resolver, hasVerifier := resolveTenantVerifier(c, cfg)
-		tenantID, fromRequest := resolveRequestTenant(c, cfg, hasVerifier)
+		principal := extractGinPrincipal(c, cfg)
+		isBypass := httpmw.HasBypassRole(principal.Roles, cfg.bypassRoles)
+
+		tenantID, fromRequest := resolveRequestTenant(c, cfg, hasVerifier || isBypass)
 		if tenantID != "" && !httpmw.IsValidTenantID(tenantID) {
 			abortTenantError(c, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
 			return
 		}
-		principal := extractGinPrincipal(c, cfg)
 
-		if httpmw.HasBypassRole(principal.Roles, cfg.bypassRoles) {
+		if isBypass {
 			if tenantID != "" {
 				bindTenant(c, cfg.contextKey, tenantID)
 			}
@@ -191,10 +193,10 @@ func resolveTenantVerifier(c *gin.Context, cfg *tenantOptions) (tenantguard.Memb
 // the client-controlled header or query parameter.
 func resolveRequestTenant(c *gin.Context, cfg *tenantOptions, preferRequested bool) (string, bool) {
 	requested := func() string {
-		if h := strings.TrimSpace(c.GetHeader(cfg.headerName)); h != "" {
+		if h := strings.Trim(c.GetHeader(cfg.headerName), " \t"); h != "" {
 			return h
 		}
-		return strings.TrimSpace(c.Query(cfg.queryParam))
+		return strings.Trim(c.Query(cfg.queryParam), " \t")
 	}
 	if preferRequested {
 		if r := requested(); r != "" {
@@ -253,7 +255,7 @@ func bindTenant(c *gin.Context, contextKey, tenantID string) {
 }
 
 func abortTenantError(c *gin.Context, status int, code, message string) {
-	c.AbortWithStatusJSON(status, gin.H{
+	abortJSON(c, status, gin.H{
 		"success": false,
 		"error": gin.H{
 			"code":    code,

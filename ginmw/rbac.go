@@ -4,6 +4,7 @@ package ginmw
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"github.com/abeta-dev/go-libs/rbaccontext"
@@ -22,7 +23,7 @@ type PermissionProvider interface {
 	GetPermissionsForUser(ctx context.Context, userID, tenantID uuid.UUID) ([]string, error)
 }
 
-// rbacTenantKey is the gin context key recording the tenant ID that the
+// rbacTenantKey is the gin context key recording the tenant UUID that the
 // permissions loaded by RBAC belong to.
 const rbacTenantKey = "ginmw.rbac_tenant"
 
@@ -48,12 +49,17 @@ func RBAC(provider PermissionProvider) gin.HandlerFunc {
 			return
 		}
 
+		if provider == nil {
+			abortJSON(c, http.StatusInternalServerError, gin.H{"error": "Permission check failed", "code": "RBAC_ERROR"})
+			return
+		}
+
 		tenantID := claims.TenantID
 		if bound := strings.TrimSpace(tenantguard.TenantIDFromContext(ctx)); bound != "" {
 			parsed, err := uuid.Parse(bound)
-			if err != nil {
-				// The bound tenant cannot be expressed to the provider: fail closed.
-				c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "RBAC_TENANT_INVALID"})
+			if err != nil || parsed == uuid.Nil {
+				// The bound tenant cannot be expressed as a non-nil UUID: fail closed.
+				abortJSON(c, http.StatusForbidden, gin.H{"error": "Forbidden", "code": "RBAC_TENANT_INVALID"})
 				return
 			}
 			tenantID = parsed
@@ -62,47 +68,48 @@ func RBAC(provider PermissionProvider) gin.HandlerFunc {
 		perms, err := provider.GetPermissionsForUser(ctx, claims.UserID, tenantID)
 		if err != nil {
 			// Fail closed — never grant access on DB error.
-			c.AbortWithStatusJSON(500, gin.H{"error": "Permission check failed", "code": "RBAC_ERROR"})
+			abortJSON(c, http.StatusInternalServerError, gin.H{"error": "Permission check failed", "code": "RBAC_ERROR"})
 			return
 		}
 
-		c.Set(rbacTenantKey, tenantID.String())
+		c.Set(rbacTenantKey, tenantID)
 		c.Request = c.Request.WithContext(rbaccontext.WithPermissions(ctx, perms))
 		c.Next()
 	}
 }
 
 // rbacTenantMismatch reports whether RBAC loaded permissions for a tenant other
-// than the one currently bound to the request.
+// than the one currently active on the request.
 func rbacTenantMismatch(c *gin.Context) bool {
-	loaded, ok := c.Get(rbacTenantKey)
-	if !ok {
+	raw, exists := c.Get(rbacTenantKey)
+	if !exists {
 		return false
+	}
+	loaded, ok := raw.(uuid.UUID)
+	if !ok {
+		return true
 	}
 	bound := strings.TrimSpace(tenantguard.TenantIDFromContext(c.Request.Context()))
 	if bound == "" {
-		return false
+		claims := GetClaims(c)
+		return claims == nil || loaded != claims.TenantID
 	}
-	return !tenantIDsEqual(loaded.(string), bound)
-}
-
-// tenantIDsEqual compares tenant IDs, treating UUIDs case-insensitively.
-func tenantIDsEqual(a, b string) bool {
-	if ua, err := uuid.Parse(a); err == nil {
-		if ub, err := uuid.Parse(b); err == nil {
-			return ua == ub
-		}
-	}
-	return a == b
+	parsed, err := uuid.Parse(bound)
+	return err != nil || parsed == uuid.Nil || parsed != loaded
 }
 
 // discardStaleRBAC drops permissions that RBAC loaded for a different tenant
 // than tenantID, so later checks fail closed instead of applying another
 // tenant's roles.
 func discardStaleRBAC(c *gin.Context, tenantID string) {
-	loaded, ok := c.Get(rbacTenantKey)
-	if !ok || tenantIDsEqual(loaded.(string), tenantID) {
+	raw, exists := c.Get(rbacTenantKey)
+	if !exists {
 		return
+	}
+	if loaded, ok := raw.(uuid.UUID); ok {
+		if parsed, err := uuid.Parse(tenantID); err == nil && parsed != uuid.Nil && parsed == loaded {
+			return
+		}
 	}
 	c.Request = c.Request.WithContext(rbaccontext.WithPermissions(c.Request.Context(), []string{}))
 }
@@ -116,7 +123,7 @@ func discardStaleRBAC(c *gin.Context, tenantID string) {
 func RequirePermission(perm string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if rbacTenantMismatch(c) || !rbaccontext.Can(c.Request.Context(), perm) {
-			c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "FORBIDDEN", "required": perm})
+			abortJSON(c, http.StatusForbidden, gin.H{"error": "Forbidden", "code": "FORBIDDEN", "required": perm})
 			return
 		}
 		c.Next()
@@ -127,7 +134,7 @@ func RequirePermission(perm string) gin.HandlerFunc {
 func RequireAnyPermission(perms ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if rbacTenantMismatch(c) || !rbaccontext.CanAny(c.Request.Context(), perms...) {
-			c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "FORBIDDEN"})
+			abortJSON(c, http.StatusForbidden, gin.H{"error": "Forbidden", "code": "FORBIDDEN"})
 			return
 		}
 		c.Next()
@@ -135,13 +142,16 @@ func RequireAnyPermission(perms ...string) gin.HandlerFunc {
 }
 
 // RequireRole aborts with 403 unless at least one of the caller's JWT roles matches.
-// Prefer RequirePermission for most guards; use RequireRole only for coarse route-group protection.
+// Note: RequireRole evaluates roles from JWT Claims (home-tenant/global roles)
+// and does not re-evaluate roles for a switched tenant bound by RequireTenant.
+// Prefer RequireTenant + RBAC + RequirePermission for tenant-scoped guards;
+// use RequireRole only for coarse home-tenant or platform-level protection.
 func RequireRole(roles ...string) gin.HandlerFunc {
 	allowed := toSet(roles)
 	return func(c *gin.Context) {
 		claims := GetClaims(c)
 		if claims == nil {
-			c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "FORBIDDEN"})
+			abortJSON(c, http.StatusForbidden, gin.H{"error": "Forbidden", "code": "FORBIDDEN"})
 			return
 		}
 		for _, r := range claims.Roles {
@@ -150,12 +160,13 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 				return
 			}
 		}
-		c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden: insufficient role", "code": "FORBIDDEN"})
+		abortJSON(c, http.StatusForbidden, gin.H{"error": "Forbidden: insufficient role", "code": "FORBIDDEN"})
 	}
 }
 
-// AdminOnly restricts route access to administrative roles.
+// AdminOnly restricts route access to administrative JWT roles.
 // If no roles are provided, it defaults to "ADMIN", "SUPERADMIN", and "PLATFORM_ADMIN".
+// See RequireRole regarding JWT-role vs switched-tenant permission scoping.
 func AdminOnly(roles ...string) gin.HandlerFunc {
 	if len(roles) == 0 {
 		roles = []string{"ADMIN", "SUPERADMIN", "PLATFORM_ADMIN"}

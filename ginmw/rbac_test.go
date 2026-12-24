@@ -387,3 +387,70 @@ func TestRBAC_NoBoundTenant_UsesClaimsTenant(t *testing.T) {
 	r2.DELETE("/docs", func(c *gin.Context) { c.Status(204) })
 	assert.Equal(t, 400, deleteAs(r2, ""))
 }
+
+func TestRBAC_HardeningNilProviderNilUUIDAndClearedContext(t *testing.T) {
+	user, tenantA, tenantB, provider, resolver := tenantSwitchFixture()
+
+	// 1. Nil provider fails closed with 500 RBAC_ERROR + nosniff (no panic).
+	rNil := setupEngine()
+	rNil.Use(claimsFor(user, tenantA), ginmw.RBAC(nil))
+	rNil.GET("/docs", func(c *gin.Context) { c.Status(200) })
+	wNil := httptest.NewRecorder()
+	rNil.ServeHTTP(wNil, httptest.NewRequest("GET", "/docs", nil))
+	assert.Equal(t, 500, wNil.Code)
+	assert.Equal(t, "nosniff", wNil.Header().Get("X-Content-Type-Options"))
+	assert.Contains(t, wNil.Body.String(), "RBAC_ERROR")
+
+	// 2. Bound all-zero UUID is rejected with 403 RBAC_TENANT_INVALID + nosniff.
+	rZero := setupEngine()
+	rZero.Use(claimsFor(user, tenantA), func(c *gin.Context) {
+		c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), uuid.Nil.String()))
+		c.Next()
+	}, ginmw.RBAC(provider))
+	rZero.GET("/docs", func(c *gin.Context) { c.Status(200) })
+	wZero := httptest.NewRecorder()
+	rZero.ServeHTTP(wZero, httptest.NewRequest("GET", "/docs", nil))
+	assert.Equal(t, 403, wZero.Code)
+	assert.Equal(t, "nosniff", wZero.Header().Get("X-Content-Type-Options"))
+	assert.Contains(t, wZero.Body.String(), "RBAC_TENANT_INVALID")
+
+	// 3. Clearing bound tenant or clearing claims after RBAC ran fails closed.
+	rClear := setupEngine()
+	rClear.Use(claimsFor(user, tenantA), ginmw.RequireTenant(resolver), ginmw.RBAC(provider), func(c *gin.Context) {
+		c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), ""))
+		c.Next()
+	})
+	rClear.DELETE("/docs", ginmw.RequirePermission("docs:read"), func(c *gin.Context) { c.Status(204) })
+	assert.Equal(t, 403, deleteAs(rClear, tenantB.String()))
+
+	rClearClaims := setupEngine()
+	rClearClaims.Use(claimsFor(user, tenantA), ginmw.RBAC(provider), func(c *gin.Context) {
+		c.Set("claims", nil)
+		c.Next()
+	})
+	rClearClaims.DELETE("/docs", ginmw.RequirePermission("docs:delete"), func(c *gin.Context) { c.Status(204) })
+	assert.Equal(t, 403, deleteAs(rClearClaims, ""))
+
+	// 4. Corrupted non-UUID value under ginmw.rbac_tenant fails closed without panicking
+	//    in both RequirePermission and RequireTenant (discardStaleRBAC).
+	rCorrupt := setupEngine()
+	rCorrupt.Use(claimsFor(user, tenantA), func(c *gin.Context) {
+		c.Set("ginmw.rbac_tenant", 12345)
+		c.Request = c.Request.WithContext(rbaccontext.WithPermissions(c.Request.Context(), []string{"docs:delete"}))
+		c.Next()
+	})
+	rCorrupt.DELETE("/docs", ginmw.RequirePermission("docs:delete"), func(c *gin.Context) { c.Status(204) })
+	assert.Equal(t, 403, deleteAs(rCorrupt, ""))
+
+	rCorruptDiscard := setupEngine()
+	rCorruptDiscard.Use(claimsFor(user, tenantA), func(c *gin.Context) {
+		c.Set("ginmw.rbac_tenant", 12345)
+		c.Request = c.Request.WithContext(rbaccontext.WithPermissions(c.Request.Context(), []string{"docs:delete"}))
+		c.Next()
+	}, ginmw.RequireTenant(resolver))
+	rCorruptDiscard.DELETE("/docs", func(c *gin.Context) {
+		assert.False(t, rbaccontext.Can(c.Request.Context(), "docs:delete"))
+		c.Status(204)
+	})
+	assert.Equal(t, 204, deleteAs(rCorruptDiscard, tenantA.String()))
+}
