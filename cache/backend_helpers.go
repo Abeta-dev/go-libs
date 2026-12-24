@@ -5,6 +5,7 @@ package cache
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,10 @@ type singleflightPanic struct {
 	value any
 }
 
+type singleflightHit[T any] struct {
+	value T
+}
+
 func addDeadlineUnixNano(nowNano int64, d time.Duration) int64 {
 	if d <= 0 {
 		return 0
@@ -30,36 +35,41 @@ func addDeadlineUnixNano(nowNano int64, d time.Duration) int64 {
 	return nowNano + dn
 }
 
-// storeGuard prevents a fetch that started before a Set, Delete or
-// invalidation of key from overwriting the newer state when it completes.
-type storeGuard interface {
-	// fetchGeneration returns the invalidation generation for key, captured
-	// before fetchFn runs.
-	fetchGeneration(key string) uint64
-	// storeIfCurrent runs store only if key has not been invalidated since gen.
-	storeIfCurrent(key string, gen uint64, store func())
-}
-
 func doSingleflight[T any](
 	ctx context.Context,
 	sf *singleflight.Group,
-	guard storeGuard,
+	guard flightGuard[T],
+	epochBefore uint64,
 	key string,
+	tags []string,
 	fetchFn func(context.Context) (T, error),
-	storeFn func(T),
+	storeFn func(T, []string),
 ) (T, FetchStatus, error) {
+	var clonedTags []string
+	if len(tags) > 0 {
+		clonedTags = slices.Clone(tags)
+	}
 	var executed atomic.Bool
 	ch := sf.DoChan(key, func() (val any, err error) {
 		executed.Store(true)
+		var flight *inFlightFetch
+		committed := false
 		defer func() {
 			if r := recover(); r != nil {
 				val = singleflightPanic{value: r}
 				err = nil
 			}
+			if guard != nil && flight != nil && !committed {
+				guard.abortFetch(key, flight)
+			}
 		}()
-		var gen uint64
 		if guard != nil {
-			gen = guard.fetchGeneration(key)
+			var hitVal T
+			var hit bool
+			flight, hitVal, hit = guard.beginFetch(key, epochBefore, clonedTags)
+			if hit {
+				return singleflightHit[T]{value: hitVal}, nil
+			}
 		}
 		bgCtx := context.WithoutCancel(ctx)
 		newValue, fetchErr := fetchFn(bgCtx)
@@ -68,9 +78,10 @@ func doSingleflight[T any](
 			return zero, fetchErr
 		}
 		if guard != nil {
-			guard.storeIfCurrent(key, gen, func() { storeFn(newValue) })
+			committed = true
+			guard.commitFetch(key, flight, func() { storeFn(newValue, clonedTags) })
 		} else {
-			storeFn(newValue)
+			storeFn(newValue, clonedTags)
 		}
 		return newValue, nil
 	})
@@ -80,21 +91,28 @@ func doSingleflight[T any](
 		var zero T
 		return zero, "", ctx.Err()
 	case res := <-ch:
-		if sp, ok := res.Val.(singleflightPanic); ok {
-			panic(sp.value)
-		}
-		if res.Err != nil {
-			var zero T
-			return zero, "", res.Err
-		}
-		// A nil result for an interface T (for example MemoryCache) must not
-		// panic on the type assertion.
-		v, _ := res.Val.(T)
-		if executed.Load() {
-			return v, FetchStatusMiss, nil
-		}
-		return v, FetchStatusCoalesced, nil
+		return resolveSingleflightResult[T](res, executed.Load())
 	}
+}
+
+func resolveSingleflightResult[T any](res singleflight.Result, executed bool) (T, FetchStatus, error) {
+	if sp, ok := res.Val.(singleflightPanic); ok {
+		panic(sp.value)
+	}
+	if hit, ok := res.Val.(singleflightHit[T]); ok {
+		return hit.value, FetchStatusHit, nil
+	}
+	if res.Err != nil {
+		var zero T
+		return zero, "", res.Err
+	}
+	// A nil result for an interface T (for example MemoryCache) must not
+	// panic on the type assertion.
+	v, _ := res.Val.(T)
+	if executed {
+		return v, FetchStatusMiss, nil
+	}
+	return v, FetchStatusCoalesced, nil
 }
 
 type entryMeta[T any] struct {
@@ -157,25 +175,30 @@ func hasMapEntrySeq[N any](mu *sync.Mutex, items map[string]*N, key string, seq 
 func getOrFetchMapBackend[T any](
 	ctx context.Context,
 	sf *singleflight.Group,
-	guard storeGuard,
+	guard flightGuard[T],
 	key string,
 	ttl time.Duration,
+	tags []string,
 	getFn func(string) (T, bool),
 	setFn func(string, T, ...time.Duration),
-	onStore func(),
+	onStore func([]string),
 	fetchFn func(context.Context) (T, error),
 ) (T, FetchStatus, error) {
 	if err := ctx.Err(); err != nil {
 		var zero T
 		return zero, "", err
 	}
+	var epochBefore uint64
+	if guard != nil {
+		epochBefore = guard.stripeEpoch(key)
+	}
 	if val, ok := getFn(key); ok {
 		return val, FetchStatusHit, nil
 	}
-	return doSingleflight(ctx, sf, guard, key, fetchFn, func(newValue T) {
+	return doSingleflight(ctx, sf, guard, epochBefore, key, tags, fetchFn, func(newValue T, storedTags []string) {
 		setFn(key, newValue, ttl)
 		if onStore != nil {
-			onStore()
+			onStore(storedTags)
 		}
 	})
 }

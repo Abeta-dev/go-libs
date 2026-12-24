@@ -8,10 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `cache`: A `GetOrFetch`/`GetOrFetchWithTags`/`GetOrFetchSWR` fetch that started before a `Set`, `SetWithTags`, `Delete`, `DeletePrefix` or `InvalidateTag(s)` no longer overwrites the newer state when it completes, on all four eviction policies; invalidations also detach the in-flight fetch so later callers start a fresh one.
-- `cache`: A panic in a background `GetOrFetchSWR` refresh is now recovered inside the singleflight call, so a `GetOrFetch` caller coalesced onto that refresh gets an error instead of the process crashing.
+- `cache`: A `GetOrFetch`/`GetOrFetchWithTags`/`GetOrFetchSWR` fetch (including background SWR refreshes) that started before a `Set`, `SetWithTags`, `Delete`, `DeletePrefix`, or `InvalidateTag(s)` no longer overwrites newer state or resurrects invalidated keys when it completes across all four eviction policies; invalidations detach matching in-flight fetches so subsequent callers start a fresh fetch, unrelated writes/prefixes/tags never drop unrelated in-flight fetches, and value/tag index mutations execute atomically per stripe.
+- `cache`: A panic (including `panic(nil)`) in a background `GetOrFetchSWR` refresh is now recovered inside the singleflight call with guaranteed flight, semaphore, and `WaitGroup` cleanup, so a coalesced `GetOrFetch` caller gets an error instead of crashing the process and keys/slots never wedge.
 - `cache`: `GetOrFetch` on an interface type (for example `MemoryCache`) no longer panics when `fetchFn` returns a nil value.
-- `cache`: `NewTypedCache` now defaults to `EvictionLRU` bounded at `DefaultCapacity` (10,000 entries) instead of unbounded `EvictionSampledLRU`. **Breaking** for code that relied on the unbounded default; pass `WithEvictionPolicy(EvictionSampledLRU)` and `WithCapacity(0)` to keep it.
+- `cache`: `NewTypedCache` and `NewMemoryCache` now default to `EvictionLRU` bounded at `DefaultCapacity` (10,000 entries) instead of unbounded `EvictionSampledLRU`. **Breaking** for code that relied on the unbounded default; pass `WithEvictionPolicy(EvictionSampledLRU)` and `WithCapacity(0)` to keep it.
 
 ## [0.22.0] - 2026-12-24
 

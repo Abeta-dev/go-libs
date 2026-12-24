@@ -35,7 +35,7 @@ func TestTypedCache_GetOrFetchSWR_LifecycleAllPolicies(t *testing.T) {
 	for _, tc := range policies {
 		t.Run(tc.name, func(t *testing.T) {
 			fc := clock.NewFake()
-			c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
+			c := cache.NewTypedCache[string](
 				cache.WithCapacity[string](16),
 				cache.WithEvictionPolicy[string](tc.policy),
 				cache.WithClock[string](fc),

@@ -63,16 +63,16 @@ func (c *TypedCache[T]) GetOrFetchWithStatus(ctx context.Context, key string, tt
 // invalidation tags with key when fetchFn populates the cache.
 func (c *TypedCache[T]) GetOrFetchWithTags(ctx context.Context, key string, ttl time.Duration, tags []string, fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {
 	c.ensureInit()
-	onStore := func() {
-		c.replaceKeyTags(key, tags)
+	onStore := func(storedTags []string) {
+		c.replaceKeyTags(key, storedTags)
 	}
 	switch c.policy {
 	case EvictionLRU:
-		return c.lru.GetOrFetchWithStatus(ctx, key, ttl, c, onStore, fetchFn)
+		return c.lru.GetOrFetchWithStatus(ctx, key, ttl, c, tags, onStore, fetchFn)
 	case EvictionLFU:
-		return c.lfu.GetOrFetchWithStatus(ctx, key, ttl, c, onStore, fetchFn)
+		return c.lfu.GetOrFetchWithStatus(ctx, key, ttl, c, tags, onStore, fetchFn)
 	case EvictionFIFO:
-		return c.fifo.GetOrFetchWithStatus(ctx, key, ttl, c, onStore, fetchFn)
+		return c.fifo.GetOrFetchWithStatus(ctx, key, ttl, c, tags, onStore, fetchFn)
 	default:
 		return c.getOrFetchSampledLRU(ctx, key, ttl, tags, fetchFn)
 	}
@@ -81,7 +81,9 @@ func (c *TypedCache[T]) GetOrFetchWithTags(ctx context.Context, key string, ttl 
 // SetWithTags stores an item with the given TTL (<= 0 means no expiration) and
 // associates the provided invalidation tags with key.
 func (c *TypedCache[T]) SetWithTags(key string, value T, ttl time.Duration, tags ...string) {
-	c.setAndCancelSWR(key, value, ttl)
+	s := c.lockInvalidateKey(key)
+	defer s.mu.Unlock()
+	c.setValueWithMeta(key, value, ttl, 0)
 	c.replaceKeyTags(key, tags)
 }
 
@@ -89,15 +91,16 @@ func (c *TypedCache[T]) SetWithTags(key string, value T, ttl time.Duration, tags
 // configured eviction policy and returns the number of removed entries.
 func (c *TypedCache[T]) DeletePrefix(prefix string) int {
 	c.ensureInit()
-	var deleted []string
+	c.lockAllFlightStripes()
+	defer c.unlockAllFlightStripes()
+
+	c.invalidatePrefixFlightsLocked(prefix)
 	if c.swrActive.Load() > 0 {
 		c.swrMu.Lock()
 		c.cancelSWRPrefixLocked(prefix)
-		c.invalidateAll(func() { deleted = c.deletePrefixBackend(prefix) })
 		c.swrMu.Unlock()
-	} else {
-		c.invalidateAll(func() { deleted = c.deletePrefixBackend(prefix) })
 	}
+	deleted := c.deletePrefixBackend(prefix)
 	for _, k := range deleted {
 		c.removeKeyTags(k)
 	}
@@ -151,10 +154,33 @@ func (c *TypedCache[T]) InvalidateTag(tag string) int {
 // and returns the number of unique active cache entries deleted.
 func (c *TypedCache[T]) InvalidateTags(tags ...string) int {
 	c.ensureInit()
+	if len(tags) == 0 {
+		return 0
+	}
+	c.lockAllFlightStripes()
+	defer c.unlockAllFlightStripes()
+
+	c.invalidateTaggedFlightsLocked(tags)
 	keys := c.popKeysForTags(tags)
+	if len(keys) == 0 {
+		return 0
+	}
+	if c.swrActive.Load() > 0 {
+		c.swrMu.Lock()
+		for _, k := range keys {
+			c.cancelSWRFlightLocked(k)
+		}
+		c.swrMu.Unlock()
+	}
+	sf := c.singleflightGroup()
 	removed := 0
 	for _, k := range keys {
-		if c.deleteKey(k) {
+		s := c.flightStripeFor(k)
+		if len(s.flights[k]) > 0 {
+			delete(s.flights, k)
+			sf.Forget(k)
+		}
+		if c.deleteKeyBackend(k) {
 			removed++
 		}
 	}

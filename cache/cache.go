@@ -14,9 +14,10 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// DefaultCapacity is the default maximum number of entries allowed in the
-// cache. Pass WithCapacity(0) with EvictionSampledLRU for an unbounded cache.
-// Capacity enforcement is opt-in via WithCapacity(n).
+// DefaultCapacity is the default maximum number of entries allowed in a cache
+// created by NewTypedCache or NewMemoryCache. Pass
+// WithEvictionPolicy(EvictionSampledLRU) together with WithCapacity(0) for an
+// unbounded cache.
 const DefaultCapacity = 10000
 
 const (
@@ -64,7 +65,7 @@ const (
 )
 
 // WithEvictionPolicy sets the eviction policy to use when capacity is exceeded.
-// Defaults to EvictionSampledLRU.
+// NewTypedCache and NewMemoryCache default to EvictionLRU.
 func WithEvictionPolicy[T any](policy EvictionPolicy) Option[T] {
 	return func(c *TypedCache[T]) {
 		c.policy = policy
@@ -100,8 +101,12 @@ func WithEvictionInterval[T any](d time.Duration) Option[T] {
 }
 
 // WithCapacity sets an upper bound on the number of entries stored in the cache.
-// When capacity is exceeded, an existing entry (the oldest or an expired entry) is evicted.
-// If maxEntries <= 0, capacity enforcement is disabled (unbounded).
+// When capacity is exceeded, an existing entry is evicted according to the
+// configured EvictionPolicy.
+//
+// For EvictionSampledLRU, maxEntries <= 0 disables capacity enforcement
+// (unbounded). For EvictionLRU, EvictionLFU, and EvictionFIFO, maxEntries <= 0
+// falls back to a bounded default of 128 entries.
 func WithCapacity[T any](maxEntries int) Option[T] {
 	return func(c *TypedCache[T]) {
 		c.capacity = maxEntries
@@ -165,11 +170,10 @@ type TypedCache[T any] struct {
 	fifo     *fifoBackend[T]
 	initOnce sync.Once
 
-	// invMu/invGen implement storeGuard: Set, Delete and invalidations bump
-	// the generation of the key's stripe so in-flight fetches cannot store
-	// values read before the change.
-	invMu  [numStripes]sync.Mutex
-	invGen [numStripes]uint64
+	// flightStripes coordinate active fetches against Set, Delete,
+	// DeletePrefix, and InvalidateTag(s) per key stripe so stale fetches
+	// neither overwrite newer state nor attract new coalesced callers.
+	flightStripes [numStripes]flightStripe
 
 	tagMu     sync.Mutex
 	tagToKeys map[string]map[string]struct{}
@@ -512,6 +516,8 @@ func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, tt
 		return zero, "", err
 	}
 
+	epochBefore := c.stripeEpoch(key)
+
 	// Fast path: check cache
 	if val, ok := c.data.Load(key); ok {
 		item := val.(Item[T])
@@ -524,8 +530,8 @@ func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, tt
 	c.metrics.Misses.Inc()
 
 	// Cache miss or expired: use singleflight to fetch
-	return doSingleflight(ctx, &c.sf, c, key, fetchFn, func(newValue T) {
-		c.storeSampledItem(key, newValue, ttl, tags)
+	return doSingleflight(ctx, &c.sf, c, epochBefore, key, tags, fetchFn, func(newValue T, storedTags []string) {
+		c.storeSampledItem(key, newValue, ttl, storedTags)
 	})
 }
 
@@ -588,7 +594,9 @@ func (c *TypedCache[T]) Set(key string, value T, ttl ...time.Duration) {
 	if len(ttl) > 0 {
 		d = ttl[0]
 	}
-	c.setAndCancelSWR(key, value, d)
+	s := c.lockInvalidateKey(key)
+	defer s.mu.Unlock()
+	c.setValueWithMeta(key, value, d, 0)
 	c.removeKeyTags(key)
 }
 
@@ -643,16 +651,9 @@ func (c *TypedCache[T]) Delete(key string) {
 }
 
 func (c *TypedCache[T]) deleteKey(key string) bool {
-	c.ensureInit()
-	var deleted bool
-	if c.swrActive.Load() > 0 {
-		c.swrMu.Lock()
-		c.cancelSWRFlightLocked(key)
-		c.invalidateKey(key, func() { deleted = c.deleteKeyBackend(key) })
-		c.swrMu.Unlock()
-	} else {
-		c.invalidateKey(key, func() { deleted = c.deleteKeyBackend(key) })
-	}
+	s := c.lockInvalidateKey(key)
+	defer s.mu.Unlock()
+	deleted := c.deleteKeyBackend(key)
 	c.removeKeyTags(key)
 	return deleted
 }
@@ -682,48 +683,4 @@ func (c *TypedCache[T]) deleteKeyBackend(key string) bool {
 		}
 		return false
 	}
-}
-
-func (c *TypedCache[T]) fetchGeneration(key string) uint64 {
-	i := fnv32(key) % numStripes
-	c.invMu[i].Lock()
-	gen := c.invGen[i]
-	c.invMu[i].Unlock()
-	return gen
-}
-
-func (c *TypedCache[T]) storeIfCurrent(key string, gen uint64, store func()) {
-	i := fnv32(key) % numStripes
-	c.invMu[i].Lock()
-	defer c.invMu[i].Unlock()
-	if c.invGen[i] == gen {
-		store()
-	}
-}
-
-// invalidateKey runs mutate while bumping key's generation and detaching any
-// in-flight fetch for key, so that fetch can neither store its result nor be
-// joined by later callers.
-func (c *TypedCache[T]) invalidateKey(key string, mutate func()) {
-	c.ensureInit()
-	i := fnv32(key) % numStripes
-	c.invMu[i].Lock()
-	defer c.invMu[i].Unlock()
-	c.invGen[i]++
-	c.singleflightGroup().Forget(key)
-	mutate()
-}
-
-// invalidateAll runs mutate while bumping every stripe's generation.
-func (c *TypedCache[T]) invalidateAll(mutate func()) {
-	for i := range c.invMu {
-		c.invMu[i].Lock()
-		c.invGen[i]++
-	}
-	defer func() {
-		for i := range c.invMu {
-			c.invMu[i].Unlock()
-		}
-	}()
-	mutate()
 }

@@ -29,7 +29,7 @@ func TestCache_InternalBranches(t *testing.T) {
 	}
 
 	// 2. NewTypedCache with empty Metrics{} and nil clock option
-	tcNil := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU),
+	tcNil := NewTypedCache[int](
 		WithEvictionPolicy[int](EvictionSampledLRU),
 		WithMetrics[int](Metrics{}),
 		func(c *TypedCache[int]) { c.clock = nil },
@@ -249,4 +249,58 @@ func TestSampledLRU_ConcurrentEvictionExpiryAndTagInvalidationNoDeadlock(t *test
 	}
 	wg.Wait()
 	c.sweepExpired(fc.Now().UnixNano())
+}
+
+func TestFlightGuard_PreDoChanSetAndMultiFlightRemoval(t *testing.T) {
+	policies := []EvictionPolicy{EvictionSampledLRU, EvictionLRU, EvictionLFU, EvictionFIFO}
+	for _, policy := range policies {
+		fc := clock.NewFake()
+		c := NewTypedCache[string](
+			WithEvictionPolicy[string](policy),
+			WithCapacity[string](8),
+			WithClock[string](fc),
+		)
+
+		// 1. Pre-DoChan Set: epochBefore captured before Set("k", "v2") -> doSingleflight
+		// returns cached "v2" as FetchStatusHit without running fetchFn or overwriting "v2".
+		epochBefore := c.stripeEpoch("k")
+		c.Set("k", "v2", time.Minute)
+		fetchCalled := false
+		val, st, err := doSingleflight(
+			context.Background(),
+			c.singleflightGroup(),
+			c,
+			epochBefore,
+			"k",
+			nil,
+			func(context.Context) (string, error) {
+				fetchCalled = true
+				return "stale", nil
+			},
+			func(v string, _ []string) {
+				c.setValueWithMeta("k", v, time.Minute, 0)
+			},
+		)
+		if err != nil || val != "v2" || st != FetchStatusHit || fetchCalled {
+			t.Fatalf("policy %v: expected pre-DoChan peek hit (v2, HIT, nil, called=false), got (%q, %q, %v, called=%v)", policy, val, st, err, fetchCalled)
+		}
+
+		// 2. Pre-DoChan Set + Delete (or expired entry): epoch changed, peekValid returns false,
+		// fetchFn runs cleanly after the mutation.
+		epochBefore2 := c.stripeEpoch("k2")
+		c.Set("k2", "short", time.Second)
+		fc.Add(2 * time.Second) // expired -> peekValid misses
+		f, _, hit := c.beginFetch("k2", epochBefore2, nil)
+		if hit || f == nil {
+			t.Fatalf("policy %v: expected miss on expired entry in beginFetch", policy)
+		}
+		// Second simultaneous flight on same key exercises removeFlightLocked len > 1 branch.
+		f2, _, hit2 := c.beginFetch("k2", c.stripeEpoch("k2"), nil)
+		if hit2 || f2 == nil {
+			t.Fatalf("policy %v: expected second flight registered", policy)
+		}
+		c.abortFetch("k2", f)
+		c.abortFetch("k2", f2)
+		c.Close()
+	}
 }

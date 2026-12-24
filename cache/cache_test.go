@@ -217,7 +217,7 @@ func TestLRUCache(t *testing.T) {
 	misses := &safeCounter{}
 	evictions := &safeCounter{}
 
-	lru := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
+	lru := cache.NewTypedCache[int](
 		cache.WithCapacity[int](2),
 		cache.WithEvictionPolicy[int](cache.EvictionLRU),
 		cache.WithMetrics[int](cache.Metrics{
@@ -228,7 +228,7 @@ func TestLRUCache(t *testing.T) {
 	)
 
 	// Defaults check
-	defLRU := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
+	defLRU := cache.NewTypedCache[int](
 		cache.WithCapacity[int](0),
 		cache.WithEvictionPolicy[int](cache.EvictionLRU),
 	)
@@ -292,7 +292,7 @@ func TestLFUCache(t *testing.T) {
 	misses := &safeCounter{}
 	evictions := &safeCounter{}
 
-	lfu := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
+	lfu := cache.NewTypedCache[string](
 		cache.WithCapacity[string](2),
 		cache.WithEvictionPolicy[string](cache.EvictionLFU),
 		cache.WithMetrics[string](cache.Metrics{
@@ -303,7 +303,7 @@ func TestLFUCache(t *testing.T) {
 	)
 
 	// Defaults check
-	defLFU := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
+	defLFU := cache.NewTypedCache[string](
 		cache.WithCapacity[string](0),
 		cache.WithEvictionPolicy[string](cache.EvictionLFU),
 	)
@@ -367,7 +367,7 @@ func TestFIFOCache(t *testing.T) {
 	misses := &safeCounter{}
 	evictions := &safeCounter{}
 
-	fifo := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
+	fifo := cache.NewTypedCache[int](
 		cache.WithCapacity[int](2),
 		cache.WithEvictionPolicy[int](cache.EvictionFIFO),
 		cache.WithMetrics[int](cache.Metrics{
@@ -378,7 +378,7 @@ func TestFIFOCache(t *testing.T) {
 	)
 
 	// Defaults check
-	defFIFO := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
+	defFIFO := cache.NewTypedCache[int](
 		cache.WithCapacity[int](0),
 		cache.WithEvictionPolicy[int](cache.EvictionFIFO),
 	)
@@ -691,7 +691,7 @@ func TestTypedCache_DefaultCapacityBoundedLRU(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, total-1, val)
 
-	unbounded := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](0))
+	unbounded := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](0))
 	for i := 0; i < total; i++ {
 		unbounded.Set(strconv.Itoa(i), i)
 	}
@@ -733,7 +733,7 @@ func TestTypedCache_Len_ConcurrentSetDelete_NoDrift(t *testing.T) {
 		})
 	}
 
-	runTest("Unbounded")
+	runTest("Unbounded", cache.WithCapacity[int](0))
 	runTest("BoundedCapacity", cache.WithCapacity[int](15))
 }
 

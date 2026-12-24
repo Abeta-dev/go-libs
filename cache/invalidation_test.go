@@ -33,7 +33,7 @@ func TestTypedCache_GetOrFetchWithStatus_AllPolicies(t *testing.T) {
 
 	for _, tc := range policies {
 		t.Run(tc.name, func(t *testing.T) {
-			c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
+			c := cache.NewTypedCache[string](
 				cache.WithCapacity[string](16),
 				cache.WithEvictionPolicy[string](tc.policy),
 			)
@@ -162,7 +162,7 @@ func TestTypedCache_DeletePrefixAndTags_AllPolicies(t *testing.T) {
 	for _, tc := range policies {
 		t.Run(tc.name, func(t *testing.T) {
 			fc := clock.NewFake()
-			c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
+			c := cache.NewTypedCache[int](
 				cache.WithCapacity[int](tc.capacity),
 				cache.WithEvictionPolicy[int](tc.policy),
 				cache.WithClock[int](fc),
@@ -245,7 +245,7 @@ func TestTypedCache_SingleflightPanicRecovery_AllPolicies(t *testing.T) {
 
 	for _, tc := range policies {
 		t.Run(tc.name, func(t *testing.T) {
-			c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
+			c := cache.NewTypedCache[string](
 				cache.WithCapacity[string](16),
 				cache.WithEvictionPolicy[string](tc.policy),
 			)
