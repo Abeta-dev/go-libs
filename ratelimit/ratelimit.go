@@ -47,6 +47,7 @@ type options struct {
 	onLimitHandler OnLimitHandler
 	limitHeaders   bool
 	maxKeys        int
+	maxKeysSet     bool
 }
 
 // Option configures rate limiting middleware, limiters, and real-IP extraction.
@@ -124,6 +125,7 @@ func WithMaxKeys(n int) Option {
 	return func(o *options) {
 		if n > 0 {
 			o.maxKeys = n
+			o.maxKeysSet = true
 		}
 	}
 }
@@ -136,6 +138,10 @@ type Middleware = func(http.Handler) http.Handler
 // New returns an IP-based rate-limiting middleware.
 //   - capacity: maximum requests allowed in window
 //   - window: rolling time window for the capacity
+//
+// By default IPv6 clients are keyed by their /64 prefix (DefaultIPv6PrefixBits;
+// override with WithIPv6PrefixMask) and at most DefaultMaxKeys buckets are kept
+// (override with WithMaxKeys).
 //
 // Example: New(200, time.Minute) → 200 requests per minute per IP
 func New(capacity int, window time.Duration, opts ...Option) Middleware {

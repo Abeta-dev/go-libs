@@ -79,9 +79,21 @@ func NewWithLimiterOptions(limiter Limiter, opts ...Option) Middleware {
 	return buildLimiterMiddleware(limiter, cfg)
 }
 
+// DefaultMaxKeys is the default cap on per-key buckets kept by the in-memory
+// limiters; the least recently used keys are evicted beyond it.
+const DefaultMaxKeys = 100_000
+
+// DefaultIPv6PrefixBits is the default prefix length IPv6 client addresses are
+// masked to before keying, so one subscriber allocation cannot rotate host
+// bits to get a fresh bucket per address. Use WithIPv6PrefixMask(128) to key
+// on exact addresses.
+const DefaultIPv6PrefixBits = 64
+
 func applyOptions(opts []Option) options {
 	cfg := options{
 		limitHeaders: true,
+		maxKeys:      DefaultMaxKeys,
+		realIP:       realIPConfig{ipv6PrefixBits: DefaultIPv6PrefixBits},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -109,7 +121,7 @@ func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
 		}
 	}
 
-	if cfg.maxKeys > 0 {
+	if cfg.maxKeysSet {
 		if mk, ok := limiter.(MaxKeysSetter); ok {
 			mk.SetMaxKeys(cfg.maxKeys)
 		}

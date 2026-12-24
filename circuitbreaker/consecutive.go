@@ -111,8 +111,9 @@ func (cb *ConsecutiveBreaker) transition(to State) func() {
 }
 
 // Execute runs the function if the circuit is closed or half-open.
-// It checks ctx.Err() prior to admission and propagates context errors during execution
-// without incrementing the failure counter on pre-admission cancellation.
+// It checks ctx.Err() prior to admission without incrementing the failure
+// counter on pre-admission cancellation, and then returns req's own result: a
+// call that succeeded is reported as a success even if ctx expired meanwhile.
 func (cb *ConsecutiveBreaker) Execute(ctx context.Context, req func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -134,10 +135,10 @@ func (cb *ConsecutiveBreaker) Execute(ctx context.Context, req func() error) err
 		}
 	}()
 
+	// A call that succeeded is recorded and reported as a success even if ctx
+	// expired meanwhile: reporting ctx.Err() would make callers retry an
+	// operation (a payment, a POST) that has already completed.
 	err := req()
-	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
-	}
 
 	cb.mu.Lock()
 	notify, recErr := cb.recordResult(isProbe, err)

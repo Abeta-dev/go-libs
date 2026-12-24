@@ -9,15 +9,16 @@ import (
 )
 
 func TestCircuitBreaker_InternalBranches(t *testing.T) {
-	// 1. ConsecutiveBreaker: req() cancels ctx and returns nil
+	// 1. ConsecutiveBreaker: req() cancels ctx and returns nil. Regression for
+	// review finding 14: a completed call is a success, not a failure.
 	cb := NewConsecutiveBreaker(1, time.Minute, WithOnStateChange(func(from, to State) {}))
 	ctx, cancel := context.WithCancel(context.Background())
 	err := cb.Execute(ctx, func() error {
 		cancel()
 		return nil
 	})
-	if err == nil {
-		t.Fatal("expected context canceled error when ctx is canceled inside req returning nil")
+	if err != nil || cb.State() != StateClosed {
+		t.Fatalf("a call that succeeded must report success even if ctx expired meanwhile: err=%v state=%v", err, cb.State())
 	}
 
 	// 2. ConsecutiveBreaker: panic while StateClosed trips breaker and invokes onStateChange
@@ -61,8 +62,8 @@ func TestCircuitBreaker_InternalBranches(t *testing.T) {
 		cancel2()
 		return nil
 	})
-	if err2 == nil {
-		t.Fatal("expected context canceled error when ctx2 is canceled inside req returning nil")
+	if err2 != nil || rb.State() != StateClosed {
+		t.Fatalf("a call that succeeded must report success even if ctx2 expired meanwhile: err=%v state=%v", err2, rb.State())
 	}
 
 	func() {
