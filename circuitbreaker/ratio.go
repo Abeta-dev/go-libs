@@ -193,9 +193,11 @@ func (rb *RatioBreaker) onPanic(isProbe bool) {
 	now := rb.clock.Now()
 	if isProbe {
 		rb.decrementHalfOpen()
-		rb.openedAt = now
-		rb.metrics.Failures.Inc()
-		notify = rb.transition(StateOpen)
+		if rb.state == StateHalfOpen {
+			rb.openedAt = now
+			rb.metrics.Failures.Inc()
+			notify = rb.transition(StateOpen)
+		}
 	} else if rb.state == StateClosed {
 		rb.records = append(rb.records, reqRecord{
 			ts:     now,
@@ -222,6 +224,9 @@ func (rb *RatioBreaker) decrementHalfOpen() {
 func (rb *RatioBreaker) recordResult(isProbe bool, err error, now time.Time) func() {
 	if isProbe {
 		rb.decrementHalfOpen()
+		if rb.state != StateHalfOpen {
+			return nil
+		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil

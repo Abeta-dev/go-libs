@@ -141,14 +141,14 @@ func (cb *ConsecutiveBreaker) Execute(ctx context.Context, req func() error) err
 	err := req()
 
 	cb.mu.Lock()
-	notify, recErr := cb.recordResult(isProbe, err)
+	notify := cb.recordResult(isProbe, err)
 	cb.mu.Unlock()
 
 	if notify != nil {
 		notify()
 	}
 
-	return recErr
+	return err
 }
 
 func (cb *ConsecutiveBreaker) onPanic(isProbe bool) {
@@ -157,9 +157,11 @@ func (cb *ConsecutiveBreaker) onPanic(isProbe bool) {
 	now := cb.clock.Now()
 	if isProbe {
 		cb.decrementHalfOpen()
-		cb.openedAt = now
-		cb.metrics.Failures.Inc()
-		notify = cb.transition(StateOpen)
+		if cb.state == StateHalfOpen {
+			cb.openedAt = now
+			cb.metrics.Failures.Inc()
+			notify = cb.transition(StateOpen)
+		}
 	} else if cb.state == StateClosed {
 		cb.failures++
 		cb.metrics.Failures.Inc()
@@ -175,41 +177,41 @@ func (cb *ConsecutiveBreaker) onPanic(isProbe bool) {
 	}
 }
 
-func (cb *ConsecutiveBreaker) recordResult(isProbe bool, err error) (func(), error) {
+func (cb *ConsecutiveBreaker) recordResult(isProbe bool, err error) func() {
 	now := cb.clock.Now()
 	if isProbe {
 		cb.decrementHalfOpen()
+		if cb.state != StateHalfOpen {
+			return nil
+		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				return nil, err
+				return nil
 			}
 			cb.openedAt = now
 			cb.metrics.Failures.Inc()
-			notify := cb.transition(StateOpen)
-			return notify, err
+			return cb.transition(StateOpen)
 		}
 		cb.failures = 0
-		notify := cb.transition(StateClosed)
-		return notify, nil
+		return cb.transition(StateClosed)
 	}
 
 	if cb.state == StateClosed {
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				return nil, err
+				return nil
 			}
 			cb.failures++
 			cb.metrics.Failures.Inc()
 			if cb.failures >= cb.maxFailures {
 				cb.openedAt = now
-				notify := cb.transition(StateOpen)
-				return notify, err
+				return cb.transition(StateOpen)
 			}
-			return nil, err
+			return nil
 		}
 		cb.failures = 0
 	}
-	return nil, err
+	return nil
 }
 
 func (cb *ConsecutiveBreaker) decrementHalfOpen() {

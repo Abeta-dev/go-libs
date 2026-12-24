@@ -8,10 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `circuitbreaker`: `ConsecutiveBreaker.Execute` and `RatioBreaker.Execute` no longer return `ctx.Err()` and count a failure when the call itself succeeded but the context expired meanwhile, which made callers retry operations (payments, POSTs) that had already completed.
+- `circuitbreaker`: `ConsecutiveBreaker.Execute` and `RatioBreaker.Execute` no longer return `ctx.Err()` and count a failure when the call itself succeeded but the context expired meanwhile, which made callers retry operations (payments, POSTs) that had already completed; stale concurrent half-open probes (`WithHalfOpenProbes` > 1) no longer overwrite `StateOpen` or `StateClosed` after an earlier probe has already transitioned the breaker.
 
 ### Security
-- `ratelimit`: Middleware built with `New`, `NewGlobal`, `NewAuth` and `NewWithLimiterOptions` now masks IPv6 clients to their /64 prefix by default (`DefaultIPv6PrefixBits`; `WithIPv6PrefixMask(128)` restores exact keys), and `New`/`NewGlobal`/`NewAuth` cap in-memory buckets at `DefaultMaxKeys` (100,000) by default. `WithMaxKeys` on the middleware is applied to a custom limiter only when given explicitly. **Breaking** for IPv6 clients that relied on per-address budgets.
+- `ratelimit`: Middleware built with `New`, `NewGlobal`, `NewAuth`, `NewWithLimiter`, and `NewWithLimiterOptions` (as well as `DefaultKeyFunc`) now masks IPv6 clients to their /64 prefix by default (`DefaultIPv6PrefixBits`, stripping zone IDs and unmapping IPv4-mapped IPv6 first; `WithIPv6PrefixMask(128)` restores exact keys), and in-memory limiters (`New`, `NewGlobal`, `NewAuth`, `NewTokenBucket`, `NewSlidingWindow`, and zero-value limiters) cap active keys at `DefaultMaxKeys` (100,000) by default while avoiding redundant hot-path locking and idle-GC scans on existing-key hits. `WithMaxKeys` on the middleware is applied to a custom limiter only when given explicitly. **Breaking** for IPv6 clients that relied on per-address budgets.
 
 ## [0.22.0] - 2026-12-24
 

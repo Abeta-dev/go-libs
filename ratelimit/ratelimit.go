@@ -158,6 +158,7 @@ func New(capacity int, window time.Duration, opts ...Option) Middleware {
 		refillRate = time.Nanosecond
 	}
 	limiter := NewTokenBucket(capacity, refillRate, WithClock(cfg.clock), WithMaxKeys(cfg.maxKeys))
+	cfg.maxKeysSet = false
 	return buildLimiterMiddleware(limiter, cfg)
 }
 
