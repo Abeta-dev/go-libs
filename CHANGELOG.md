@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `idempotency`: Stored keys are now scoped by HTTP method, route path and caller by default (`DefaultKeyScope`: a SHA-256 digest of the `Authorization` header, or of the `Cookie` header when absent; `WithKeyScope` replaces the caller part), so one user can no longer receive another user's cached response by sending the same `Idempotency-Key`. A key reused for a different request (method, path, query or body, via `FingerprintHeader`) is rejected with 422 `IDEMPOTENCY_KEY_MISMATCH`, and `Set-Cookie` is never stored or replayed. Added `BuildStorageKey`, `WithMaxFingerprintBytes`, `DefaultMaxFingerprintBytes`, `WithErrorHandler` and `ErrorHandler`. **Breaking**: the storage key format changed (keys saved by older versions are not matched after upgrade).
+- `ginmw`, `httpmw`: `Idempotency` now delegates to `idempotency.Middleware`, so both get the scoping, fingerprint check and `Set-Cookie` rule above; `ginmw.Idempotency` gained variadic `idempotency.MiddlewareOption`s and now releases and saves keys with a context detached from the client connection, so a disconnect no longer leaves the key locked. `ginmw.Idempotency` now caches 4xx responses from aborted handlers, matching the other two implementations.
+
+### Fixed
+- `idempotency`: `NewMemoryStore` now defaults to `DefaultLockTTL`, `DefaultResponseTTL` and `DefaultMemoryMaxEntries` (10,000) instead of unbounded; pass `0` to the matching option to remove a bound. `Middleware` buffers at most `DefaultMaxResponseBytes` (4 MiB) for replay by default.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added

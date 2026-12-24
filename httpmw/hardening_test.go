@@ -566,3 +566,32 @@ func TestIdempotency_UnscopedLongKeyAndFlushLocksStatus(t *testing.T) {
 		t.Fatalf("expected flushed 200 response to be saved and replayed, got %d executions", flushCalls)
 	}
 }
+
+// Regression for review finding 2 (httpmw copy): Bob reusing Alice's key must
+// not receive Alice's response or session cookie.
+func TestIdempotency_KeysAreScopedPerCaller(t *testing.T) {
+	calls := 0
+	h := httpmw.Idempotency(httpmw.NewMemoryIdempotencyStore())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "for-" + r.Header.Get("Authorization")})
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("data of " + r.Header.Get("Authorization")))
+	}))
+	do := func(auth string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/checkout", nil)
+		req.Header.Set("Idempotency-Key", "shared")
+		req.Header.Set("Authorization", auth)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	do("alice")
+	bob := do("bob")
+	if calls != 2 || bob.Body.String() != "data of bob" {
+		t.Fatalf("Bob must not get Alice's response: calls=%d body=%q", calls, bob.Body.String())
+	}
+	again := do("alice")
+	if calls != 2 || len(again.Header().Values("Set-Cookie")) != 0 {
+		t.Fatalf("replay must not include Set-Cookie: calls=%d cookies=%v", calls, again.Header().Values("Set-Cookie"))
+	}
+}

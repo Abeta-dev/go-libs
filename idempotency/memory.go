@@ -53,9 +53,17 @@ func WithMaxEntries(maxEntries int) Option {
 }
 
 // NewMemoryStore creates a new MemoryStore.
+//
+// By default in-progress locks expire after DefaultLockTTL, completed
+// responses after DefaultResponseTTL, and at most DefaultMemoryMaxEntries
+// records are kept. Pass WithLockTTL, WithResponseTTL or WithMaxEntries with 0
+// to remove a bound.
 func NewMemoryStore(opts ...Option) *MemoryStore {
 	s := &MemoryStore{
-		data: make(map[string]*memoryRecord),
+		data:        make(map[string]*memoryRecord),
+		lockTTL:     DefaultLockTTL,
+		responseTTL: DefaultResponseTTL,
+		maxEntries:  DefaultMemoryMaxEntries,
 	}
 	for _, opt := range opts {
 		opt(s)

@@ -300,3 +300,15 @@ func TestMemoryStore_SaveAtCapacityAndNilCopy(t *testing.T) {
 
 	assert.Nil(t, deepCopyResponse(nil))
 }
+
+// Regression for review finding 18: MemoryStore is bounded by default.
+func TestNewMemoryStore_SafeDefaults(t *testing.T) {
+	s := NewMemoryStore()
+	if s.lockTTL != DefaultLockTTL || s.responseTTL != DefaultResponseTTL || s.maxEntries != DefaultMemoryMaxEntries {
+		t.Fatalf("unexpected defaults: lock=%v resp=%v max=%d", s.lockTTL, s.responseTTL, s.maxEntries)
+	}
+	u := NewMemoryStore(WithLockTTL(0), WithResponseTTL(0), WithMaxEntries(0))
+	if u.lockTTL != 0 || u.responseTTL != 0 || u.maxEntries != 0 {
+		t.Fatal("explicit zero options must remove the bounds")
+	}
+}

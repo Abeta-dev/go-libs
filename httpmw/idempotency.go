@@ -3,27 +3,21 @@
 package httpmw
 
 import (
-	"bytes"
 	"container/list"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/abeta-dev/go-libs/idempotency"
 )
 
 // DefaultIdempotencyHeader is the default HTTP header inspected by Idempotency.
 const (
-	DefaultIdempotencyHeader         = "Idempotency-Key"
-	defaultIdempotencyCleanupTimeout = 5 * time.Second
-	maxIdempotencyStorageKeyLen      = 255
-	defaultMemoryIdempotencyMaxKeys  = 10000
+	DefaultIdempotencyHeader        = "Idempotency-Key"
+	defaultMemoryIdempotencyMaxKeys = 10000
 )
 
 // IdempotencyStatus represents the lifecycle state of a stored idempotency record.
@@ -273,30 +267,33 @@ func WithIdempotencyErrorWriter(fn ErrorWriter) IdempotencyOption {
 // Idempotency returns a zero-pgx stdlib net/http middleware providing two-phase
 // atomic idempotency locking, scoped keys, bounded response capture, and replay.
 // If store is nil, requests pass through untouched.
+//
+// It delegates to idempotency.Middleware, so stored keys are scoped by HTTP
+// method, route path and caller (WithIdempotencyKeyScope, or a digest of the
+// Authorization/Cookie header by default), a key reused for a different
+// request is rejected with 422 IDEMPOTENCY_KEY_MISMATCH, and Set-Cookie is
+// never replayed.
 func Idempotency(store IdempotencyStore, opts ...IdempotencyOption) Middleware {
 	if store == nil {
 		return func(next http.Handler) http.Handler { return next }
 	}
 	cfg := defaultIdempotencyConfig(opts...)
-
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, ignored := cfg.ignoredMethods[r.Method]; ignored {
-				next.ServeHTTP(w, r)
-				return
-			}
-			rawKey := strings.TrimSpace(r.Header.Get(cfg.headerName))
-			if rawKey == "" {
-				if cfg.enforceHeader {
-					writeMiddlewareError(w, r, cfg.errorWriter, http.StatusBadRequest, "MISSING_IDEMPOTENCY_KEY", "missing idempotency key")
-					return
-				}
-				next.ServeHTTP(w, r)
-				return
-			}
-			serveIdempotentRequest(w, r, next, store, &cfg, scopedIdempotencyKey(cfg.keyScope, r, rawKey))
-		})
+	ignored := make([]string, 0, len(cfg.ignoredMethods))
+	for m := range cfg.ignoredMethods {
+		ignored = append(ignored, m)
 	}
+	coreOpts := []idempotency.MiddlewareOption{
+		idempotency.WithHeaderName(cfg.headerName),
+		idempotency.WithEnforceHeader(cfg.enforceHeader),
+		idempotency.WithIgnoredMethods(ignored...),
+		idempotency.WithStatusCodeMatcher(cfg.statusCodeMatcher),
+		idempotency.WithKeyScope(cfg.keyScope),
+		idempotency.WithMaxResponseBytes(cfg.maxResponseBytes),
+		idempotency.WithErrorHandler(func(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+			writeMiddlewareError(w, r, cfg.errorWriter, status, code, message)
+		}),
+	}
+	return idempotency.Middleware(idempotencyStoreAdapter{store}, coreOpts...)
 }
 
 func defaultIdempotencyConfig(opts ...IdempotencyOption) idempotencyConfig {
@@ -319,156 +316,39 @@ func defaultIdempotencyConfig(opts ...IdempotencyOption) idempotencyConfig {
 	return cfg
 }
 
-func scopedIdempotencyKey(scopeFn func(*http.Request) string, r *http.Request, rawKey string) string {
-	if scopeFn == nil {
-		if len(rawKey) > maxIdempotencyStorageKeyLen {
-			sum := sha256.Sum256([]byte("u:" + rawKey))
-			return "sha256:" + hex.EncodeToString(sum[:])
-		}
-		return rawKey
-	}
-	scope := scopeFn(r)
-	framed := "s:" + strconv.Itoa(len(scope)) + ":" + scope + ":" + rawKey
-	if len(framed) > maxIdempotencyStorageKeyLen {
-		sum := sha256.Sum256([]byte(framed))
-		return "sha256:" + hex.EncodeToString(sum[:])
-	}
-	return framed
+// idempotencyStoreAdapter exposes an IdempotencyStore as an idempotency.Store.
+type idempotencyStoreAdapter struct {
+	s IdempotencyStore
 }
 
-func idempotencyCleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), defaultIdempotencyCleanupTimeout)
-}
-
-func serveIdempotentRequest(w http.ResponseWriter, r *http.Request, next http.Handler, store IdempotencyStore, cfg *idempotencyConfig, key string) {
-	ctx := r.Context()
-	exists, record, err := store.Lock(ctx, key)
-	if err != nil {
-		writeMiddlewareError(w, r, cfg.errorWriter, http.StatusInternalServerError, "IDEMPOTENCY_STORE_ERROR", "idempotency store error")
-		return
+func (a idempotencyStoreAdapter) Lock(ctx context.Context, key string) (bool, *idempotency.Record, error) {
+	exists, rec, err := a.s.Lock(ctx, key)
+	if err != nil || rec == nil {
+		return exists, nil, err
 	}
-	if exists {
-		if record != nil && record.Status == IdempotencyStatusInProgress {
-			writeMiddlewareError(w, r, cfg.errorWriter, http.StatusConflict, "IDEMPOTENCY_IN_PROGRESS", "idempotent operation already in progress")
-			return
-		}
-		if record != nil && record.Status == IdempotencyStatusCompleted && record.Response != nil {
-			replayIdempotencyRecord(w, record.Response)
-			return
-		}
-		writeMiddlewareError(w, r, cfg.errorWriter, http.StatusInternalServerError, "IDEMPOTENCY_STORE_ERROR", "corrupted idempotency record")
-		return
-	}
-
-	capWriter := &idempotencyCaptureWriter{
-		ResponseWriter: w,
-		statusCode:     http.StatusOK,
-		maxBytes:       cfg.maxResponseBytes,
-	}
-	completed := false
-	defer func() {
-		if !completed {
-			cleanupCtx, cancel := idempotencyCleanupCtx(ctx)
-			defer cancel()
-			_ = store.Unlock(cleanupCtx, key)
-		}
-	}()
-
-	next.ServeHTTP(capWriter, r)
-	completed = true
-	finalizeIdempotencyResponse(ctx, store, cfg, key, capWriter)
-}
-
-func finalizeIdempotencyResponse(ctx context.Context, store IdempotencyStore, cfg *idempotencyConfig, key string, capWriter *idempotencyCaptureWriter) {
-	cleanupCtx, cancel := idempotencyCleanupCtx(ctx)
-	defer cancel()
-
-	if !capWriter.overflowed && cfg.statusCodeMatcher(capWriter.statusCode) {
-		hdrs := make(map[string][]string, len(capWriter.Header()))
-		maps.Copy(hdrs, capWriter.Header().Clone())
-		if err := store.Save(cleanupCtx, key, IdempotencyResponse{
-			StatusCode: capWriter.statusCode,
-			Headers:    hdrs,
-			Body:       capWriter.body.Bytes(),
-		}); err != nil {
-			_ = store.Unlock(cleanupCtx, key)
-		}
-		return
-	}
-	_ = store.Unlock(cleanupCtx, key)
-}
-
-func isHopByHopHeader(k string) bool {
-	switch http.CanonicalHeaderKey(k) {
-	case "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailers", "Transfer-Encoding", "Upgrade":
-		return true
-	default:
-		return false
-	}
-}
-
-func replayIdempotencyRecord(w http.ResponseWriter, res *IdempotencyResponse) {
-	dst := w.Header()
-	for k, vals := range res.Headers {
-		if strings.EqualFold(k, "X-Request-Id") && dst.Get("X-Request-Id") != "" {
-			continue
-		}
-		if isHopByHopHeader(k) {
-			continue
-		}
-		dst[http.CanonicalHeaderKey(k)] = slices.Clone(vals)
-	}
-	dst.Set("X-Cache-Lookup", "HIT - Idempotency")
-	w.WriteHeader(res.StatusCode)
-	// #nosec G705 -- Replaying stored idempotent response payload.
-	_, _ = w.Write(res.Body)
-}
-
-type idempotencyCaptureWriter struct {
-	http.ResponseWriter
-	statusCode    int
-	headerWritten bool
-	body          bytes.Buffer
-	maxBytes      int64
-	overflowed    bool
-}
-
-func (w *idempotencyCaptureWriter) WriteHeader(code int) {
-	if w.headerWritten {
-		return
-	}
-	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(code)
-		return
-	}
-	w.headerWritten = true
-	w.statusCode = code
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *idempotencyCaptureWriter) Write(p []byte) (int, error) {
-	if !w.headerWritten {
-		w.headerWritten = true
-		w.statusCode = http.StatusOK
-	}
-	if !w.overflowed {
-		if w.maxBytes > 0 && int64(w.body.Len())+int64(len(p)) > w.maxBytes {
-			w.overflowed = true
-			w.body.Reset()
-		} else {
-			_, _ = w.body.Write(p)
+	out := &idempotency.Record{Status: idempotency.Status(rec.Status)}
+	if rec.Response != nil {
+		out.Response = &idempotency.Response{
+			StatusCode: rec.Response.StatusCode,
+			Headers:    rec.Response.Headers,
+			Body:       rec.Response.Body,
 		}
 	}
-	return w.ResponseWriter.Write(p)
+	return exists, out, nil
 }
 
-func (w *idempotencyCaptureWriter) Flush() {
-	w.headerWritten = true
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+func (a idempotencyStoreAdapter) Save(ctx context.Context, key string, response idempotency.Response) error {
+	return a.s.Save(ctx, key, IdempotencyResponse{
+		StatusCode: response.StatusCode,
+		Headers:    response.Headers,
+		Body:       response.Body,
+	})
 }
 
-func (w *idempotencyCaptureWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
+func (a idempotencyStoreAdapter) Unlock(ctx context.Context, key string) error {
+	return a.s.Unlock(ctx, key)
+}
+
+func (a idempotencyStoreAdapter) Delete(ctx context.Context, key string) error {
+	return a.s.Delete(ctx, key)
 }

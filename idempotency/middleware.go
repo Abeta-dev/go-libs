@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,9 +18,24 @@ const (
 	// DefaultHeaderName is the default HTTP header checked for idempotency keys.
 	DefaultHeaderName = "Idempotency-Key"
 
+	// FingerprintHeader is the internal header under which the request
+	// fingerprint is stored alongside a cached response. It is never sent to
+	// clients on replay.
+	FingerprintHeader = "X-Idempotency-Request-Fingerprint"
+
+	// DefaultMaxFingerprintBytes is the number of request body bytes hashed
+	// into the request fingerprint.
+	DefaultMaxFingerprintBytes int64 = 1 << 20
+
 	defaultCleanupTimeout = 5 * time.Second
 	maxStorageKeyLen      = 255
 )
+
+// ErrorHandler writes the error response for missing keys (400
+// MISSING_IDEMPOTENCY_KEY), key reuse with a different request (422
+// IDEMPOTENCY_KEY_MISMATCH), concurrent duplicates (409
+// IDEMPOTENCY_IN_PROGRESS) and store failures (500 IDEMPOTENCY_STORE_ERROR).
+type ErrorHandler func(w http.ResponseWriter, r *http.Request, status int, code, message string)
 
 // KeyScopeFunc derives an isolation namespace from an HTTP request (for example,
 // tenant ID, authenticated actor, HTTP method, and route) so identical client
@@ -34,6 +50,11 @@ type MiddlewareOptions struct {
 	StatusCodeMatcher func(code int) bool
 	KeyScope          KeyScopeFunc
 	MaxResponseBytes  int64
+	// MaxFingerprintBytes bounds how many request body bytes are hashed into
+	// the request fingerprint (default DefaultMaxFingerprintBytes).
+	MaxFingerprintBytes int64
+	// ErrorHandler overrides the JSON error bodies; nil uses the defaults.
+	ErrorHandler ErrorHandler
 }
 
 // MiddlewareOption sets configuration parameters for idempotency middleware.
@@ -75,9 +96,13 @@ func WithStatusCodeMatcher(matcher func(code int) bool) MiddlewareOption {
 	}
 }
 
-// WithKeyScope namespaces stored idempotency keys using a collision-free
-// length-prefixed framing of fn(r) and the client key, preventing cross-tenant
-// or cross-endpoint replay attacks.
+// WithKeyScope sets the principal part of the storage key namespace, for
+// example the authenticated user or tenant ID. Stored keys are always also
+// scoped by HTTP method and route path. Without WithKeyScope, the principal
+// part is a SHA-256 digest of the Authorization header (or, when absent, the
+// Cookie header), so identical client keys from different callers never
+// collide or replay each other's responses. Services that authenticate in a
+// way the request headers do not show should set this explicitly.
 func WithKeyScope(fn func(*http.Request) string) MiddlewareOption {
 	return func(o *MiddlewareOptions) {
 		if fn != nil {
@@ -89,11 +114,32 @@ func WithKeyScope(fn func(*http.Request) string) MiddlewareOption {
 // WithMaxResponseBytes bounds the maximum number of response body bytes buffered
 // for idempotency replay. Responses exceeding n bytes still stream cleanly to the
 // client, drop the in-memory capture buffer, and release the idempotency lock
-// rather than caching a truncated body. Non-positive values are ignored.
+// rather than caching a truncated body. Defaults to DefaultMaxResponseBytes;
+// non-positive values are ignored.
 func WithMaxResponseBytes(n int64) MiddlewareOption {
 	return func(o *MiddlewareOptions) {
 		if n > 0 {
 			o.MaxResponseBytes = n
+		}
+	}
+}
+
+// WithMaxFingerprintBytes bounds how many request body bytes are read and
+// hashed into the request fingerprint. Bytes beyond n are not compared.
+// Non-positive values are ignored.
+func WithMaxFingerprintBytes(n int64) MiddlewareOption {
+	return func(o *MiddlewareOptions) {
+		if n > 0 {
+			o.MaxFingerprintBytes = n
+		}
+	}
+}
+
+// WithErrorHandler overrides the JSON error responses written by Middleware.
+func WithErrorHandler(fn ErrorHandler) MiddlewareOption {
+	return func(o *MiddlewareOptions) {
+		if fn != nil {
+			o.ErrorHandler = fn
 		}
 	}
 }
@@ -109,21 +155,81 @@ var hopByHopHeaders = map[string]struct{}{
 	"Upgrade":             {},
 }
 
-func buildStorageKey(scopeFn KeyScopeFunc, r *http.Request, rawKey string) string {
-	if scopeFn == nil {
-		if len(rawKey) > maxStorageKeyLen {
-			sum := sha256.Sum256([]byte("u:" + rawKey))
-			return "sha256:" + hex.EncodeToString(sum[:])
-		}
-		return rawKey
+// DefaultKeyScope returns the principal part used when no WithKeyScope is
+// configured: a digest of the Authorization header, or of the Cookie header
+// when no Authorization header is present, or "" for anonymous requests.
+func DefaultKeyScope(r *http.Request) string {
+	cred := r.Header.Get("Authorization")
+	kind := "a:"
+	if cred == "" {
+		cred = r.Header.Get("Cookie")
+		kind = "c:"
 	}
-	scope := scopeFn(r)
-	framed := "s:" + strconv.Itoa(len(scope)) + ":" + scope + ":" + rawKey
+	if cred == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(kind + cred))
+	return hex.EncodeToString(sum[:])
+}
+
+func frame(b *strings.Builder, part string) {
+	b.WriteString(strconv.Itoa(len(part)))
+	b.WriteByte(':')
+	b.WriteString(part)
+	b.WriteByte('|')
+}
+
+// BuildStorageKey returns the store key for rawKey: a length-prefixed framing
+// of the HTTP method, the route path, the principal scope (scopeFn, or
+// DefaultKeyScope when nil) and the client key, hashed when it would exceed
+// 255 bytes.
+func BuildStorageKey(scopeFn KeyScopeFunc, r *http.Request, rawKey string) string {
+	if scopeFn == nil {
+		scopeFn = DefaultKeyScope
+	}
+	path := ""
+	if r.URL != nil {
+		path = r.URL.Path
+	}
+	var b strings.Builder
+	b.WriteString("v2|")
+	frame(&b, r.Method)
+	frame(&b, path)
+	frame(&b, scopeFn(r))
+	b.WriteString(rawKey)
+	framed := b.String()
 	if len(framed) > maxStorageKeyLen {
 		sum := sha256.Sum256([]byte(framed))
 		return "sha256:" + hex.EncodeToString(sum[:])
 	}
 	return framed
+}
+
+// requestFingerprint hashes the method, path, query and the first maxBytes of
+// the body, and restores r.Body so the handler still reads the full body.
+func requestFingerprint(r *http.Request, maxBytes int64) (string, error) {
+	h := sha256.New()
+	path, query := "", ""
+	if r.URL != nil {
+		path, query = r.URL.Path, r.URL.RawQuery
+	}
+	var b strings.Builder
+	frame(&b, r.Method)
+	frame(&b, path)
+	frame(&b, query)
+	_, _ = io.WriteString(h, b.String())
+	if r.Body != nil && r.Body != http.NoBody {
+		buf, err := io.ReadAll(io.LimitReader(r.Body, maxBytes))
+		if err != nil {
+			return "", err
+		}
+		_, _ = h.Write(buf)
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(buf), r.Body), r.Body}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 type responseRecorder struct {
@@ -164,6 +270,17 @@ func (rw *responseRecorder) Write(b []byte) (int, error) {
 	return rw.ResponseWriter.Write(b)
 }
 
+// Flush forwards to the underlying writer when it supports http.Flusher.
+func (rw *responseRecorder) Flush() {
+	if !rw.headerWritten {
+		rw.headerWritten = true
+		rw.statusCode = http.StatusOK
+	}
+	if f, ok := rw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 func (rw *responseRecorder) Unwrap() http.ResponseWriter {
 	return rw.ResponseWriter
 }
@@ -188,6 +305,15 @@ func Middleware(store Store, opts ...MiddlewareOption) func(http.Handler) http.H
 			opt(&cfg)
 		}
 	}
+	if cfg.MaxResponseBytes <= 0 {
+		cfg.MaxResponseBytes = DefaultMaxResponseBytes
+	}
+	if cfg.MaxFingerprintBytes <= 0 {
+		cfg.MaxFingerprintBytes = DefaultMaxFingerprintBytes
+	}
+	if cfg.ErrorHandler == nil {
+		cfg.ErrorHandler = writeDefaultError
+	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,24 +325,27 @@ func Middleware(store Store, opts ...MiddlewareOption) func(http.Handler) http.H
 			rawKey := strings.TrimSpace(r.Header.Get(cfg.HeaderName))
 			if rawKey == "" {
 				if cfg.EnforceHeader {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte(`{"error":"missing idempotency key","code":"MISSING_IDEMPOTENCY_KEY"}`))
+					cfg.ErrorHandler(w, r, http.StatusBadRequest, "MISSING_IDEMPOTENCY_KEY", "missing idempotency key")
 					return
 				}
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			key := buildStorageKey(cfg.KeyScope, r, rawKey)
+			fingerprint, err := requestFingerprint(r, cfg.MaxFingerprintBytes)
+			if err != nil {
+				cfg.ErrorHandler(w, r, http.StatusBadRequest, "INVALID_REQUEST_BODY", "failed to read request body")
+				return
+			}
+			key := BuildStorageKey(cfg.KeyScope, r, rawKey)
 			ctx := r.Context()
 			exists, record, err := store.Lock(ctx, key)
 			if err != nil {
-				writeStoreError(w)
+				cfg.ErrorHandler(w, r, http.StatusInternalServerError, "IDEMPOTENCY_STORE_ERROR", "idempotency store error")
 				return
 			}
 
-			if handleExistingRecord(w, exists, record) {
+			if handleExistingRecord(w, r, &cfg, exists, record, fingerprint) {
 				return
 			}
 
@@ -236,45 +365,60 @@ func Middleware(store Store, opts ...MiddlewareOption) func(http.Handler) http.H
 			}()
 
 			next.ServeHTTP(rec, r)
-			finalizeResponse(ctx, store, &cfg, key, rec)
+			finalizeResponse(ctx, store, &cfg, key, rec, fingerprint)
 		})
 	}
 }
 
-func writeStoreError(w http.ResponseWriter) {
+func writeDefaultError(w http.ResponseWriter, _ *http.Request, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusInternalServerError)
-	_, _ = w.Write([]byte(`{"error":"idempotency store error","code":"IDEMPOTENCY_STORE_ERROR"}`))
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(`{"error":"` + message + `","code":"` + code + `"}`))
 }
 
-func handleExistingRecord(w http.ResponseWriter, exists bool, record *Record) bool {
+func handleExistingRecord(w http.ResponseWriter, r *http.Request, cfg *MiddlewareOptions, exists bool, record *Record, fingerprint string) bool {
 	if !exists {
 		return false
 	}
+	storeErr := func() {
+		cfg.ErrorHandler(w, r, http.StatusInternalServerError, "IDEMPOTENCY_STORE_ERROR", "idempotency store error")
+	}
 	if record == nil {
-		writeStoreError(w)
+		storeErr()
 		return true
 	}
 	switch record.Status {
 	case StatusInProgress:
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":"idempotent operation already in progress","code":"IDEMPOTENCY_IN_PROGRESS"}`))
+		cfg.ErrorHandler(w, r, http.StatusConflict, "IDEMPOTENCY_IN_PROGRESS", "idempotent operation already in progress")
 		return true
 	case StatusCompleted:
 		if record.Response == nil {
-			writeStoreError(w)
+			storeErr()
+			return true
+		}
+		if stored := storedFingerprint(record.Response.Headers); stored != "" && stored != fingerprint {
+			cfg.ErrorHandler(w, r, http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_MISMATCH",
+				"idempotency key was already used for a different request")
 			return true
 		}
 		serveCachedResponse(w, record)
 		return true
 	default:
-		writeStoreError(w)
+		storeErr()
 		return true
 	}
 }
 
-func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, key string, rec *responseRecorder) {
+func storedFingerprint(headers map[string][]string) string {
+	for k, v := range headers {
+		if strings.EqualFold(k, FingerprintHeader) && len(v) > 0 {
+			return v[0]
+		}
+	}
+	return ""
+}
+
+func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, key string, rec *responseRecorder, fingerprint string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
 	defer cancel()
 
@@ -289,6 +433,7 @@ func finalizeResponse(ctx context.Context, store Store, cfg *MiddlewareOptions, 
 			}
 			headers[canonical] = append([]string(nil), v...)
 		}
+		headers[FingerprintHeader] = []string{fingerprint}
 		resp := Response{
 			StatusCode: rec.statusCode,
 			Headers:    headers,
@@ -340,7 +485,9 @@ func connectionHeaderTokens(headers map[string][]string) map[string]struct{} {
 }
 
 func isSkippedReplayHeader(canonical string, connTokens map[string]struct{}) bool {
-	if canonical == "X-Request-Id" {
+	switch canonical {
+	case "X-Request-Id", "Set-Cookie", FingerprintHeader:
+		// Never replay another response's session cookies or internal metadata.
 		return true
 	}
 	if _, ok := hopByHopHeaders[canonical]; ok {

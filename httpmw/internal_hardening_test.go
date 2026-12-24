@@ -140,3 +140,18 @@ func TestInternalHardening_RecordRouteDoubleCheckAt512thRoute(t *testing.T) {
 			burstSnap.RouteCounts["/route-512"], burstSnap.RouteCounts[overflowRouteLabel])
 	}
 }
+
+func TestIdempotencyStoreAdapter_Delete(t *testing.T) {
+	mem := NewMemoryIdempotencyStore()
+	a := idempotencyStoreAdapter{mem}
+	ctx := context.Background()
+	if _, _, err := a.Lock(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Delete(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if exists, _, _ := mem.Lock(ctx, "k"); exists {
+		t.Fatal("expected key to be deleted")
+	}
+}
