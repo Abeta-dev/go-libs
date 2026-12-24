@@ -1,9 +1,9 @@
 ---
 name: go-libs-resilience
-description: Resilience, concurrency, bounded async batching (batcher), UTC daily spend circuit breaker (budgetguard), per-key CAS proactive token refresh (tokenmgr), caching (stale-while-revalidate GetOrFetchSWR, background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPStrict, StrictRealIPOptions, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.21.0 (retry, batcher, budgetguard, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, daily spend caps, token refresh managers, caches, rate limiters, or state machines.
+description: Resilience, concurrency, bounded async batching (batcher), UTC daily spend circuit breaker (budgetguard), per-key CAS proactive token refresh (tokenmgr), caching (stale-while-revalidate GetOrFetchSWR, background TTL sweeping across all 4 policies, prefix/tag invalidation + FetchStatus), bounded rate limiting (WithMaxKeys, AllowRemaining, RealIPStrict, StrictRealIPOptions, RealIPWithOptions), and lifecycle patterns using github.com/abeta-dev/go-libs@v0.22.0 (retry, batcher, budgetguard, circuitbreaker, ratelimit, workerpool, cache, async, shutdown, fsm, clock, metrics, tokenmgr — 100.0% statement coverage). Use when hardening external calls, background workers, event batchers, daily spend caps, token refresh managers, caches, rate limiters, or state machines.
 ---
 
-# `go-libs-resilience` Subskill (`@v0.21.0` · `100.0%` coverage)
+# `go-libs-resilience` Subskill (`@v0.22.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/retry`
