@@ -4,7 +4,9 @@
 package ginmw
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -44,10 +46,31 @@ func (c *Claims) HasRole(role string) bool {
 	return false
 }
 
+// MinJWTSecretBytes is the minimum HS256 signing secret length accepted by
+// SetJWTSecret, GenerateTokenWithSecret and WithJWTSecret (RFC 7518 §3.2
+// requires a key at least as long as the 256-bit hash output).
+const MinJWTSecretBytes = 32
+
 var (
 	jwtSecretMu sync.RWMutex
 	jwtSecret   []byte
 )
+
+var (
+	errJWTSecretEmpty         = errors.New("jwt secret cannot be empty")
+	errJWTSecretShort         = fmt.Errorf("jwt secret must be at least %d bytes", MinJWTSecretBytes)
+	errJWTSecretUninitialized = errors.New("jwt secret is uninitialized")
+)
+
+func validateJWTSecret(secret []byte) error {
+	if len(bytes.TrimSpace(secret)) == 0 {
+		return errJWTSecretEmpty
+	}
+	if len(secret) < MinJWTSecretBytes {
+		return errJWTSecretShort
+	}
+	return nil
+}
 
 func getJWTSecret() []byte {
 	jwtSecretMu.RLock()
@@ -60,26 +83,45 @@ func getJWTSecret() []byte {
 	return cp
 }
 
-// SetJWTSecret configures the signing secret. Must be called once at startup.
-// Returns an error if the provided secret is empty.
+// SetJWTSecret configures the process-wide signing secret used by GenerateToken
+// and by AuthMiddleware when no WithJWTSecret option is given. Must be called
+// once at startup. Returns an error, and leaves the secret unset, if the
+// provided secret is empty or shorter than MinJWTSecretBytes.
+//
+// Prefer WithJWTSecret and GenerateTokenWithSecret, which keep the secret in
+// instance configuration instead of a package global.
 func SetJWTSecret(secret string) error {
 	jwtSecretMu.Lock()
 	defer jwtSecretMu.Unlock()
-	if strings.TrimSpace(secret) == "" {
+	if err := validateJWTSecret([]byte(secret)); err != nil {
 		jwtSecret = nil
-		return errors.New("jwt secret cannot be empty")
+		return err
 	}
 	jwtSecret = []byte(secret)
 	return nil
 }
 
-// GenerateToken mints a signed JWT valid for the specified duration (in minutes).
+// GenerateToken mints a signed JWT valid for the specified duration (in minutes)
+// using the secret configured with SetJWTSecret.
 // Sets ExpiresAt and IssuedAt while preserving caller RegisteredClaims (Issuer, Subject, Audience, NotBefore, ID).
 func GenerateToken(claims *Claims, timeInMins int64) (string, error) {
 	secret := getJWTSecret()
 	if len(secret) == 0 {
-		return "", errors.New("jwt secret is uninitialized")
+		return "", errJWTSecretUninitialized
 	}
+	return signToken(claims, timeInMins, secret)
+}
+
+// GenerateTokenWithSecret is GenerateToken with an explicit signing secret
+// instead of the process-wide one. secret must be at least MinJWTSecretBytes.
+func GenerateTokenWithSecret(claims *Claims, timeInMins int64, secret []byte) (string, error) {
+	if err := validateJWTSecret(secret); err != nil {
+		return "", err
+	}
+	return signToken(claims, timeInMins, secret)
+}
+
+func signToken(claims *Claims, timeInMins int64, secret []byte) (string, error) {
 	now := time.Now()
 	claims.ExpiresAt = jwt.NewNumericDate(now.Add(time.Duration(timeInMins) * time.Minute))
 	claims.IssuedAt = jwt.NewNumericDate(now)
@@ -90,6 +132,10 @@ func GenerateToken(claims *Claims, timeInMins int64) (string, error) {
 
 type authOptions struct {
 	allowQueryToken bool
+	secret          []byte
+	issuer          string
+	audience        string
+	leeway          time.Duration
 }
 
 // AuthOption configures AuthMiddleware behavior.
@@ -103,16 +149,67 @@ func WithAllowQueryToken() AuthOption {
 	}
 }
 
+// WithJWTSecret makes AuthMiddleware verify tokens with secret instead of the
+// process-wide secret from SetJWTSecret. A secret shorter than
+// MinJWTSecretBytes is treated as unset, so every request is rejected with 401.
+func WithJWTSecret(secret []byte) AuthOption {
+	return func(o *authOptions) {
+		o.secret = append([]byte(nil), secret...)
+	}
+}
+
+// WithJWTIssuer requires the token's "iss" claim to equal issuer.
+func WithJWTIssuer(issuer string) AuthOption {
+	return func(o *authOptions) {
+		o.issuer = issuer
+	}
+}
+
+// WithJWTAudience requires the token's "aud" claim to contain audience.
+func WithJWTAudience(audience string) AuthOption {
+	return func(o *authOptions) {
+		o.audience = audience
+	}
+}
+
+// WithJWTLeeway allows d of clock skew when checking exp, nbf and iat.
+func WithJWTLeeway(d time.Duration) AuthOption {
+	return func(o *authOptions) {
+		o.leeway = d
+	}
+}
+
 // AuthMiddleware validates the Bearer token and injects Claims into the gin context.
 // Returns machine-readable error codes in the JSON body for deterministic client handling.
+//
+// Tokens must be HS256-signed and carry an "exp" claim; tokens without one are
+// rejected. Use WithJWTIssuer and WithJWTAudience to also pin "iss" and "aud".
 func AuthMiddleware(opts ...AuthOption) gin.HandlerFunc {
 	var cfg authOptions
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	parserOpts := []jwt.ParserOption{
+		jwt.WithValidMethods([]string{"HS256"}),
+		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(cfg.leeway),
+	}
+	if cfg.issuer != "" {
+		parserOpts = append(parserOpts, jwt.WithIssuer(cfg.issuer))
+	}
+	if cfg.audience != "" {
+		parserOpts = append(parserOpts, jwt.WithAudience(cfg.audience))
+	}
+	instanceSecretValid := cfg.secret != nil && validateJWTSecret(cfg.secret) == nil
 
 	return func(c *gin.Context) {
-		secret := getJWTSecret()
+		var secret []byte
+		switch {
+		case instanceSecretValid:
+			secret = cfg.secret
+		case cfg.secret == nil:
+			secret = getJWTSecret()
+		}
 		if len(secret) == 0 {
 			c.AbortWithStatusJSON(401, gin.H{"error": "JWT secret is uninitialized", "code": "UNAUTHORIZED"})
 			return
@@ -127,7 +224,7 @@ func AuthMiddleware(opts ...AuthOption) gin.HandlerFunc {
 		claims := &Claims{}
 		token, err := jwt.ParseWithClaims(tokenStr, claims, func(_ *jwt.Token) (interface{}, error) {
 			return secret, nil
-		}, jwt.WithValidMethods([]string{"HS256"}))
+		}, parserOpts...)
 		if err != nil || !token.Valid {
 			c.AbortWithStatusJSON(401, gin.H{"error": "Invalid or expired token", "code": "TOKEN_EXPIRED"})
 			return

@@ -4,8 +4,10 @@ package ginmw
 
 import (
 	"context"
+	"strings"
 
 	"github.com/abeta-dev/go-libs/rbaccontext"
+	"github.com/abeta-dev/go-libs/tenantguard"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -20,9 +22,20 @@ type PermissionProvider interface {
 	GetPermissionsForUser(ctx context.Context, userID, tenantID uuid.UUID) ([]string, error)
 }
 
+// rbacTenantKey is the gin context key recording the tenant ID that the
+// permissions loaded by RBAC belong to.
+const rbacTenantKey = "ginmw.rbac_tenant"
+
 // RBAC loads the union of permissions for the authenticated user and stores them
 // in the request context via rbaccontext.WithPermissions.
 // Must run AFTER AuthMiddleware in the middleware chain.
+//
+// Permissions are loaded for the tenant bound to the request by RequireTenant
+// (or any other tenantguard.WithTenantID binder) when one is present, and for
+// the token's home tenant (Claims.TenantID) otherwise. Place RequireTenant
+// before RBAC when callers can switch tenants: if a different tenant is bound
+// after RBAC has run, the loaded permissions are discarded and every
+// RequirePermission/RequireAnyPermission check fails closed.
 func RBAC(provider PermissionProvider) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims := GetClaims(c)
@@ -35,16 +48,63 @@ func RBAC(provider PermissionProvider) gin.HandlerFunc {
 			return
 		}
 
-		perms, err := provider.GetPermissionsForUser(ctx, claims.UserID, claims.TenantID)
+		tenantID := claims.TenantID
+		if bound := strings.TrimSpace(tenantguard.TenantIDFromContext(ctx)); bound != "" {
+			parsed, err := uuid.Parse(bound)
+			if err != nil {
+				// The bound tenant cannot be expressed to the provider: fail closed.
+				c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "RBAC_TENANT_INVALID"})
+				return
+			}
+			tenantID = parsed
+		}
+
+		perms, err := provider.GetPermissionsForUser(ctx, claims.UserID, tenantID)
 		if err != nil {
 			// Fail closed — never grant access on DB error.
 			c.AbortWithStatusJSON(500, gin.H{"error": "Permission check failed", "code": "RBAC_ERROR"})
 			return
 		}
 
+		c.Set(rbacTenantKey, tenantID.String())
 		c.Request = c.Request.WithContext(rbaccontext.WithPermissions(ctx, perms))
 		c.Next()
 	}
+}
+
+// rbacTenantMismatch reports whether RBAC loaded permissions for a tenant other
+// than the one currently bound to the request.
+func rbacTenantMismatch(c *gin.Context) bool {
+	loaded, ok := c.Get(rbacTenantKey)
+	if !ok {
+		return false
+	}
+	bound := strings.TrimSpace(tenantguard.TenantIDFromContext(c.Request.Context()))
+	if bound == "" {
+		return false
+	}
+	return !tenantIDsEqual(loaded.(string), bound)
+}
+
+// tenantIDsEqual compares tenant IDs, treating UUIDs case-insensitively.
+func tenantIDsEqual(a, b string) bool {
+	if ua, err := uuid.Parse(a); err == nil {
+		if ub, err := uuid.Parse(b); err == nil {
+			return ua == ub
+		}
+	}
+	return a == b
+}
+
+// discardStaleRBAC drops permissions that RBAC loaded for a different tenant
+// than tenantID, so later checks fail closed instead of applying another
+// tenant's roles.
+func discardStaleRBAC(c *gin.Context, tenantID string) {
+	loaded, ok := c.Get(rbacTenantKey)
+	if !ok || tenantIDsEqual(loaded.(string), tenantID) {
+		return
+	}
+	c.Request = c.Request.WithContext(rbaccontext.WithPermissions(c.Request.Context(), []string{}))
 }
 
 // RequirePermission aborts with 403 if the caller lacks the given "resource:action" permission.
@@ -55,7 +115,7 @@ func RBAC(provider PermissionProvider) gin.HandlerFunc {
 //	r.POST("/invoices/:id/approve", ginmw.RequirePermission("invoices:approve"), handler.ApproveInvoice)
 func RequirePermission(perm string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !rbaccontext.Can(c.Request.Context(), perm) {
+		if rbacTenantMismatch(c) || !rbaccontext.Can(c.Request.Context(), perm) {
 			c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "FORBIDDEN", "required": perm})
 			return
 		}
@@ -66,7 +126,7 @@ func RequirePermission(perm string) gin.HandlerFunc {
 // RequireAnyPermission aborts with 403 unless the caller holds at least one of the given permissions.
 func RequireAnyPermission(perms ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !rbaccontext.CanAny(c.Request.Context(), perms...) {
+		if rbacTenantMismatch(c) || !rbaccontext.CanAny(c.Request.Context(), perms...) {
 			c.AbortWithStatusJSON(403, gin.H{"error": "Forbidden", "code": "FORBIDDEN"})
 			return
 		}

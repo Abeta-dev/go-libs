@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `ginmw`: `RBAC` now loads permissions for the tenant bound by `RequireTenant` (via `tenantguard.WithTenantID`) instead of the token's home tenant, so a user who switches tenant is authorised with that tenant's roles. If a different tenant is bound after `RBAC` has run, the loaded permissions are discarded and `RequirePermission`/`RequireAnyPermission` fail closed; a bound tenant that is not a UUID is rejected with 403 `RBAC_TENANT_INVALID`.
+- `ginmw`, `httpmw`: `RequireTenant` now fails closed (403 `TENANT_FORBIDDEN`) when no membership checker or resolver is configured and the only tenant source is the client-supplied header or query parameter. Added `WithUnverifiedTenantHeader` to opt back in behind a trusted gateway. **Breaking** for services that relied on header-only tenants without a verifier.
+- `ginmw`: `AuthMiddleware` now requires an `exp` claim, `SetJWTSecret` rejects secrets shorter than `MinJWTSecretBytes` (32), and the new `WithJWTIssuer`, `WithJWTAudience`, `WithJWTLeeway` and `WithJWTSecret` options pin `iss`/`aud`, allow clock skew, and keep the secret in instance configuration; added `GenerateTokenWithSecret`. **Breaking** for tokens without `exp` and for secrets under 32 bytes.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added

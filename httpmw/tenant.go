@@ -27,6 +27,7 @@ type tenantConfig struct {
 	resolver           tenantguard.MembershipResolver
 	principalExtractor func(*http.Request) tenantguard.Principal
 	errorWriter        ErrorWriter
+	allowUnverified    bool
 }
 
 // TenantOption configures RequireTenant middleware.
@@ -95,6 +96,18 @@ func WithTenantErrorWriter(fn ErrorWriter) TenantOption {
 		if fn != nil {
 			c.errorWriter = fn
 		}
+	}
+}
+
+// WithUnverifiedTenantHeader admits a tenant ID taken from the request header or
+// query parameter even when no membership checker or resolver is configured.
+//
+// Without this option, RequireTenant fails closed (403 TENANT_FORBIDDEN) when
+// the only tenant source is client-supplied and nothing can verify it. Use it
+// only behind a trusted gateway that strips and re-sets the tenant header.
+func WithUnverifiedTenantHeader() TenantOption {
+	return func(c *tenantConfig) {
+		c.allowUnverified = true
 	}
 }
 
@@ -204,6 +217,11 @@ func VerifyTenantMembership(
 // WithMembershipChecker, or tenantguard.WithMembershipResolver on r.Context(),
 // binds the verified tenant ID via tenantguard.WithTenantID, or aborts with
 // HTTP 400 (INVALID_TENANT / TENANT_REQUIRED) or HTTP 403 (TENANT_FORBIDDEN).
+//
+// With no verifier configured, only a tenant already bound to the request
+// context is admitted; a tenant that comes only from the header or query
+// parameter is rejected with 403 TENANT_FORBIDDEN unless
+// WithUnverifiedTenantHeader is set.
 func RequireTenant(opts ...TenantOption) Middleware {
 	cfg := tenantConfig{
 		headerName:  DefaultTenantHeader,
@@ -224,7 +242,7 @@ func RequireTenant(opts ...TenantOption) Middleware {
 			}
 
 			resolver, hasVerifier := resolveHTTPVerifier(r.Context(), cfg.resolver, cfg.checker)
-			tenantID := resolveHTTPTenant(r, cfg.headerName, cfg.queryParam, hasVerifier)
+			tenantID, fromRequest := resolveHTTPTenant(r, cfg.headerName, cfg.queryParam, hasVerifier)
 			if tenantID != "" && !IsValidTenantID(tenantID) {
 				writeTenantError(w, r, cfg.errorWriter, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
 				return
@@ -249,6 +267,9 @@ func RequireTenant(opts ...TenantOption) Middleware {
 					writeTenantError(w, r, cfg.errorWriter, http.StatusForbidden, "TENANT_FORBIDDEN", msg)
 					return
 				}
+			} else if fromRequest && !cfg.allowUnverified {
+				writeTenantError(w, r, cfg.errorWriter, http.StatusForbidden, "TENANT_FORBIDDEN", "missing tenant membership verifier")
+				return
 			}
 
 			next.ServeHTTP(w, r.WithContext(WithTenantContext(r.Context(), tenantID)))
@@ -267,28 +288,28 @@ func resolveHTTPVerifier(
 	return resolver, resolver != nil || checker != nil
 }
 
-func resolveHTTPTenant(r *http.Request, headerName, queryParam string, preferRequested bool) string {
+// resolveHTTPTenant returns the tenant to enforce and whether it came from the
+// client-controlled header or query parameter.
+func resolveHTTPTenant(r *http.Request, headerName, queryParam string, preferRequested bool) (string, bool) {
 	headerVal := strings.TrimSpace(r.Header.Get(headerName))
 	var queryVal string
 	if r.URL != nil && r.URL.RawQuery != "" {
 		queryVal = strings.TrimSpace(r.URL.Query().Get(queryParam))
 	}
-	if preferRequested {
-		if headerVal != "" {
-			return headerVal
-		}
-		if queryVal != "" {
-			return queryVal
-		}
-		return TenantIDFromContext(r.Context())
+	requested := headerVal
+	if requested == "" {
+		requested = queryVal
+	}
+	if preferRequested && requested != "" {
+		return requested, true
 	}
 	if id := TenantIDFromContext(r.Context()); id != "" {
-		return id
+		return id, false
 	}
-	if headerVal != "" {
-		return headerVal
+	if preferRequested {
+		return "", false
 	}
-	return queryVal
+	return requested, requested != ""
 }
 
 func extractHTTPPrincipal(r *http.Request, extractor func(*http.Request) tenantguard.Principal) tenantguard.Principal {

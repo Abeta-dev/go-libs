@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/abeta-dev/go-libs/ginmw"
 	"github.com/abeta-dev/go-libs/rbaccontext"
+	"github.com/abeta-dev/go-libs/tenantguard"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -264,4 +266,124 @@ func TestRequireAnyPermission(t *testing.T) {
 		r.ServeHTTP(w, req)
 		assert.Equal(t, 403, w.Code)
 	})
+}
+
+// tenantSwitchFixture builds an admin-in-A, viewer-in-B user and a membership
+// resolver that admits the user to both tenants.
+func tenantSwitchFixture() (uuid.UUID, uuid.UUID, uuid.UUID, *MockProvider, ginmw.TenantOption) {
+	user, tenantA, tenantB := uuid.New(), uuid.New(), uuid.New()
+	provider := &MockProvider{Perms: map[string][]string{
+		user.String() + ":" + tenantA.String(): {"docs:read", "docs:delete"},
+		user.String() + ":" + tenantB.String(): {"docs:read"},
+	}}
+	resolver := ginmw.WithMembershipResolver(tenantguard.MembershipResolverFunc(
+		func(_ context.Context, _ tenantguard.Principal, tid string) (bool, error) {
+			return strings.EqualFold(tid, tenantA.String()) || strings.EqualFold(tid, tenantB.String()), nil
+		}))
+	return user, tenantA, tenantB, provider, resolver
+}
+
+func claimsFor(user, tenant uuid.UUID) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set("claims", &ginmw.Claims{UserID: user, TenantID: tenant})
+		c.Next()
+	}
+}
+
+func deleteAs(r *gin.Engine, tenant string) int {
+	req := httptest.NewRequest("DELETE", "/docs", nil)
+	if tenant != "" {
+		req.Header.Set("X-Tenant-ID", tenant)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w.Code
+}
+
+// Regression for review finding 1: an admin in tenant A who switches to tenant
+// B (where they are only a viewer) must be authorised with B's permissions.
+func TestRBAC_TenantSwitch_UsesBoundTenant(t *testing.T) {
+	user, tenantA, tenantB, provider, resolver := tenantSwitchFixture()
+	r := setupEngine()
+	r.Use(claimsFor(user, tenantA), ginmw.RequireTenant(resolver), ginmw.RBAC(provider))
+	r.DELETE("/docs", ginmw.RequirePermission("docs:delete"), func(c *gin.Context) { c.Status(204) })
+
+	assert.Equal(t, 403, deleteAs(r, tenantB.String()), "viewer in B must not delete in B")
+	assert.Equal(t, 204, deleteAs(r, tenantA.String()), "admin in A may delete in A")
+}
+
+// If RBAC runs before RequireTenant switches tenant, the home-tenant
+// permissions must be discarded so checks fail closed.
+func TestRBAC_TenantSwitchAfterRBAC_FailsClosed(t *testing.T) {
+	user, tenantA, tenantB, provider, resolver := tenantSwitchFixture()
+	r := setupEngine()
+	r.Use(claimsFor(user, tenantA), ginmw.RBAC(provider), ginmw.RequireTenant(resolver))
+	r.DELETE("/docs", ginmw.RequirePermission("docs:delete"), func(c *gin.Context) {
+		c.Status(204)
+	})
+	r.GET("/docs", func(c *gin.Context) {
+		assert.False(t, rbaccontext.Can(c.Request.Context(), "docs:read"))
+		c.Status(200)
+	})
+
+	assert.Equal(t, 403, deleteAs(r, tenantB.String()))
+	assert.Equal(t, 204, deleteAs(r, strings.ToUpper(tenantA.String())), "re-binding the same tenant keeps permissions")
+
+	req := httptest.NewRequest("GET", "/docs", nil)
+	req.Header.Set("X-Tenant-ID", tenantB.String())
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assert.Equal(t, 200, w.Code)
+}
+
+// A tenant bound by some other layer after RBAC ran also fails closed in
+// RequirePermission and RequireAnyPermission.
+func TestRBAC_TenantBoundElsewhereAfterRBAC_FailsClosed(t *testing.T) {
+	user, tenantA, tenantB, provider, _ := tenantSwitchFixture()
+	for _, bound := range []string{tenantB.String(), "not-a-uuid"} {
+		r := setupEngine()
+		r.Use(claimsFor(user, tenantA), ginmw.RBAC(provider), func(c *gin.Context) {
+			c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), bound))
+			c.Next()
+		})
+		r.DELETE("/docs", ginmw.RequirePermission("docs:read"), func(c *gin.Context) { c.Status(204) })
+		r.GET("/docs", ginmw.RequireAnyPermission("docs:read"), func(c *gin.Context) { c.Status(200) })
+
+		assert.Equal(t, 403, deleteAs(r, ""), bound)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/docs", nil))
+		assert.Equal(t, 403, w.Code, bound)
+	}
+}
+
+// A bound tenant that is not a UUID cannot be passed to the provider, so RBAC
+// fails closed instead of falling back to the home tenant.
+func TestRBAC_InvalidBoundTenant_FailsClosed(t *testing.T) {
+	user, tenantA, _, provider, _ := tenantSwitchFixture()
+	r := setupEngine()
+	r.Use(claimsFor(user, tenantA), func(c *gin.Context) {
+		c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), "acme"))
+		c.Next()
+	}, ginmw.RBAC(provider))
+	r.DELETE("/docs", func(c *gin.Context) { c.Status(204) })
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("DELETE", "/docs", nil))
+	assert.Equal(t, 403, w.Code)
+	assert.Contains(t, w.Body.String(), "RBAC_TENANT_INVALID")
+}
+
+// Without any bound tenant, RBAC keeps using the home tenant from the claims.
+func TestRBAC_NoBoundTenant_UsesClaimsTenant(t *testing.T) {
+	user, tenantA, _, provider, resolver := tenantSwitchFixture()
+	r := setupEngine()
+	r.Use(claimsFor(user, tenantA), ginmw.RBAC(provider))
+	r.DELETE("/docs", ginmw.RequirePermission("docs:delete"), func(c *gin.Context) { c.Status(204) })
+	assert.Equal(t, 204, deleteAs(r, ""))
+
+	// With a verifier configured but no tenant anywhere, RequireTenant rejects.
+	r2 := setupEngine()
+	r2.Use(func(c *gin.Context) { c.Set("claims", &ginmw.Claims{UserID: user}); c.Next() }, ginmw.RequireTenant(resolver))
+	r2.DELETE("/docs", func(c *gin.Context) { c.Status(204) })
+	assert.Equal(t, 400, deleteAs(r2, ""))
 }

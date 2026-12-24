@@ -18,7 +18,7 @@ func init() {
 
 func TestRequireTenant_FromHeader(t *testing.T) {
 	r := gin.New()
-	r.Use(ginmw.RequireTenant())
+	r.Use(ginmw.RequireTenant(ginmw.WithUnverifiedTenantHeader()))
 	r.GET("/test", func(c *gin.Context) {
 		tenantID := c.GetString("tenant_id")
 		c.String(http.StatusOK, tenantID)
@@ -40,7 +40,7 @@ func TestRequireTenant_FromHeader(t *testing.T) {
 
 func TestRequireTenant_FromQuery(t *testing.T) {
 	r := gin.New()
-	r.Use(ginmw.RequireTenant())
+	r.Use(ginmw.RequireTenant(ginmw.WithUnverifiedTenantHeader()))
 	r.GET("/test", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
 	})
@@ -106,6 +106,7 @@ func TestRequireTenant_CustomOptionsAndContext(t *testing.T) {
 		ginmw.WithTenantContextKey("custom_tenant_key"),
 		ginmw.WithTenantHeader("x-custom-tenant"),
 		ginmw.WithTenantQuery("custom_tid"),
+		ginmw.WithUnverifiedTenantHeader(),
 	))
 	r.GET("/custom", func(c *gin.Context) {
 		val := c.GetString("custom_tenant_key")
@@ -150,5 +151,64 @@ func TestExtractTenantID_ContextAndClaims(t *testing.T) {
 	})
 	if tid := ginmw.ExtractTenantID(c, "", "", ""); tid != claimsID.String() {
 		t.Fatalf("expected %s from claims, got %s", claimsID.String(), tid)
+	}
+}
+
+// Regression: with no membership verifier, a client-supplied tenant header or
+// query parameter must not be bound as verified (review finding 7).
+func TestRequireTenant_NoVerifier_RejectsClientSuppliedTenant(t *testing.T) {
+	r := gin.New()
+	r.Use(ginmw.RequireTenant())
+	r.GET("/test", func(c *gin.Context) {
+		c.String(http.StatusOK, c.GetString("tenant_id"))
+	})
+
+	for _, target := range []string{"/test?tenant_id=victim", "/test"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		if target == "/test" {
+			req.Header.Set("x-tenant-id", "victim")
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected 403 without verifier, got %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// With no verifier, the tenant carried in the JWT claims is still admitted and
+// a conflicting header cannot override it.
+func TestRequireTenant_NoVerifier_UsesClaimsTenant(t *testing.T) {
+	home := uuid.New()
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("claims", &ginmw.Claims{UserID: uuid.New(), TenantID: home})
+		c.Next()
+	})
+	r.Use(ginmw.RequireTenant())
+	r.GET("/test", func(c *gin.Context) {
+		c.String(http.StatusOK, c.GetString("tenant_id"))
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set("x-tenant-id", uuid.NewString())
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != home.String() {
+		t.Fatalf("expected claims tenant %s, got %d %s", home, rec.Code, rec.Body.String())
+	}
+}
+
+// ExtractTenantID still falls back to the header and query parameter (it is a
+// lookup helper; RequireTenant decides whether those sources are trusted).
+func TestExtractTenantID_HeaderAndQueryFallback(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/?tenant_id=from-query", nil)
+	if tid := ginmw.ExtractTenantID(c, "", "", ""); tid != "from-query" {
+		t.Fatalf("expected from-query, got %q", tid)
+	}
+	c.Request.Header.Set(ginmw.DefaultTenantHeader, "from-header")
+	if tid := ginmw.ExtractTenantID(c, "", "", ""); tid != "from-header" {
+		t.Fatalf("expected from-header, got %q", tid)
 	}
 }

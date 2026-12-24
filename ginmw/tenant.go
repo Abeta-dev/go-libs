@@ -28,6 +28,7 @@ type tenantOptions struct {
 	checker            tenantguard.MembershipChecker
 	resolver           tenantguard.MembershipResolver
 	principalExtractor func(*gin.Context) tenantguard.Principal
+	allowUnverified    bool
 }
 
 // TenantOption configures RequireTenant middleware behavior.
@@ -101,10 +102,27 @@ func WithPrincipalExtractor(fn func(*gin.Context) tenantguard.Principal) TenantO
 	}
 }
 
+// WithUnverifiedTenantHeader admits a tenant ID taken from the request header or
+// query parameter even when no membership checker or resolver is configured.
+//
+// Without this option, RequireTenant fails closed (403 TENANT_FORBIDDEN) when
+// the only tenant source is client-supplied and nothing can verify it. Use it
+// only behind a trusted gateway that strips and re-sets the tenant header.
+func WithUnverifiedTenantHeader() TenantOption {
+	return func(o *tenantOptions) {
+		o.allowUnverified = true
+	}
+}
+
 // RequireTenant ensures that the incoming request has a non-empty tenant identifier
 // and, when a membership checker or resolver is configured (directly or via
 // tenantguard.WithMembershipResolver on the request context), verifies caller
 // membership before admitting the tenant (including switched tenants).
+//
+// With no verifier configured, only a tenant that is already bound to the
+// request or carried in the JWT claims is admitted; a tenant that comes only
+// from the header or query parameter is rejected with 403 TENANT_FORBIDDEN
+// unless WithUnverifiedTenantHeader is set.
 func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 	cfg := &tenantOptions{
 		contextKey:   DefaultTenantContextKey,
@@ -126,7 +144,7 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 		}
 
 		resolver, hasVerifier := resolveTenantVerifier(c, cfg)
-		tenantID := resolveRequestTenant(c, cfg, hasVerifier)
+		tenantID, fromRequest := resolveRequestTenant(c, cfg, hasVerifier)
 		if tenantID != "" && !httpmw.IsValidTenantID(tenantID) {
 			abortTenantError(c, http.StatusBadRequest, "INVALID_TENANT", "invalid tenant identifier")
 			return
@@ -151,6 +169,9 @@ func RequireTenant(opts ...TenantOption) gin.HandlerFunc {
 				abortTenantError(c, http.StatusForbidden, "TENANT_FORBIDDEN", msg)
 				return
 			}
+		} else if fromRequest && !cfg.allowUnverified {
+			abortTenantError(c, http.StatusForbidden, "TENANT_FORBIDDEN", "missing tenant membership verifier")
+			return
 		}
 
 		bindTenant(c, cfg.contextKey, tenantID)
@@ -166,16 +187,47 @@ func resolveTenantVerifier(c *gin.Context, cfg *tenantOptions) (tenantguard.Memb
 	return resolver, resolver != nil || cfg.checker != nil
 }
 
-func resolveRequestTenant(c *gin.Context, cfg *tenantOptions, preferRequested bool) string {
-	if preferRequested {
+// resolveRequestTenant returns the tenant to enforce and whether it came from
+// the client-controlled header or query parameter.
+func resolveRequestTenant(c *gin.Context, cfg *tenantOptions, preferRequested bool) (string, bool) {
+	requested := func() string {
 		if h := strings.TrimSpace(c.GetHeader(cfg.headerName)); h != "" {
 			return h
 		}
-		if q := strings.TrimSpace(c.Query(cfg.queryParam)); q != "" {
-			return q
+		return strings.TrimSpace(c.Query(cfg.queryParam))
+	}
+	if preferRequested {
+		if r := requested(); r != "" {
+			return r, true
 		}
 	}
-	return ExtractTenantID(c, cfg.contextKey, cfg.headerName, cfg.queryParam)
+	if t := trustedGinTenant(c, cfg.contextKey); t != "" {
+		return t, false
+	}
+	if preferRequested {
+		return "", false
+	}
+	r := requested()
+	return r, r != ""
+}
+
+// trustedGinTenant returns a tenant ID from server-controlled sources only:
+// the gin context key, the tenantguard request context, or JWT claims.
+func trustedGinTenant(c *gin.Context, contextKey string) string {
+	if val, exists := c.Get(contextKey); exists {
+		if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	if c.Request != nil {
+		if tid := tenantguard.TenantIDFromContext(c.Request.Context()); tid != "" {
+			return tid
+		}
+	}
+	if claims := GetClaims(c); claims != nil && claims.TenantID != uuid.Nil {
+		return claims.TenantID.String()
+	}
+	return ""
 }
 
 func extractGinPrincipal(c *gin.Context, cfg *tenantOptions) tenantguard.Principal {
@@ -195,6 +247,7 @@ func extractGinPrincipal(c *gin.Context, cfg *tenantOptions) tenantguard.Princip
 }
 
 func bindTenant(c *gin.Context, contextKey, tenantID string) {
+	discardStaleRBAC(c, tenantID)
 	c.Set(contextKey, tenantID)
 	c.Request = c.Request.WithContext(tenantguard.WithTenantID(c.Request.Context(), tenantID))
 }
@@ -221,20 +274,8 @@ func ExtractTenantID(c *gin.Context, contextKey, headerName, queryParam string) 
 		queryParam = DefaultTenantQuery
 	}
 
-	if val, exists := c.Get(contextKey); exists {
-		if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
-		}
-	}
-
-	if c.Request != nil {
-		if tid := tenantguard.TenantIDFromContext(c.Request.Context()); tid != "" {
-			return tid
-		}
-	}
-
-	if claims := GetClaims(c); claims != nil && claims.TenantID != uuid.Nil {
-		return claims.TenantID.String()
+	if t := trustedGinTenant(c, contextKey); t != "" {
+		return t
 	}
 
 	if h := strings.TrimSpace(c.GetHeader(headerName)); h != "" {

@@ -566,3 +566,47 @@ func TestIdempotency_UnscopedLongKeyAndFlushLocksStatus(t *testing.T) {
 		t.Fatalf("expected flushed 200 response to be saved and replayed, got %d executions", flushCalls)
 	}
 }
+
+// Regression: with no membership verifier, a client-supplied tenant header or
+// query parameter must not be bound as verified (review finding 7).
+func TestRequireTenant_NoVerifier_RejectsClientSuppliedTenant(t *testing.T) {
+	called := false
+	h := httpmw.RequireTenant()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	reqHdr := httptest.NewRequest(http.MethodGet, "/t", nil)
+	reqHdr.Header.Set(httpmw.DefaultTenantHeader, "victim")
+	for _, req := range []*http.Request{reqHdr, httptest.NewRequest(http.MethodGet, "/t?tenant_id=victim", nil)} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 without verifier, got %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if called {
+		t.Fatal("handler must not run for an unverified client-supplied tenant")
+	}
+
+	// A tenant already bound by a trusted upstream layer is still admitted.
+	reqCtx := httptest.NewRequest(http.MethodGet, "/t", nil)
+	reqCtx = reqCtx.WithContext(httpmw.WithTenantContext(reqCtx.Context(), "bound"))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqCtx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for bound tenant, got %d", rec.Code)
+	}
+}
+
+// With a verifier configured but no tenant anywhere, RequireTenant rejects.
+func TestRequireTenant_VerifierNoTenant_Rejects(t *testing.T) {
+	h := httpmw.RequireTenant(httpmw.WithMembershipChecker(func(context.Context, string, string) (bool, error) {
+		return true, nil
+	}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/t", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+}
