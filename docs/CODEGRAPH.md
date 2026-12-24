@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.22.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1889` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1898` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -45,7 +45,7 @@ This deterministic AST index maps every production package, internal/external de
 | `geoutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `ginmw` | 3 | 0 | `compress`, `etag`, `httpmw`, `httputil`, `idempotency`, `impersonation`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | `github.com/gin-gonic/gin`, `github.com/golang-jwt/jwt/v5`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 111 |
 | `health` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 18 |
-| `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
+| `hmacauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `httpclient` | 2 | 0 | `circuitbreaker`, `clock`, `metrics`, `retry` | `go.opentelemetry.io/otel/propagation`, `go.opentelemetry.io/otel/trace` | 35 |
 | `httpmw` | 2 | 1 | `bodylimit`, `compress`, `etag`, `httputil`, `impersonation`, `logger`, `loopbackguard`, `ratelimit`, `rbaccontext`, `requestid`, `securityheaders`, `sse`, `tenantguard` | _stdlib only_ | 127 |
 | `httputil` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 37 |
@@ -270,11 +270,11 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 - **Types / Interfaces / Structs**: `BuildInfo` (`health/health.go:43`), `Response` (`health/health.go:50`), `CheckResult` (`health/health.go:61`), `RuntimeInfo` (`health/health.go:67`), `Checker` (`health/health.go:80`), `Service` (`health/health.go:85`), `Option` (`health/health.go:96`)
 - **Functions / Methods**: `WithStartTime` (`health/health.go:99`), `WithChecker` (`health/health.go:105`), `WithRuntimeInfo` (`health/health.go:110`), `WithBuildInfo` (`health/health.go:116`), `WithMetadata` (`health/health.go:127`), `WithTimeout` (`health/health.go:137`), `WithRedactErrors` (`health/health.go:148`), `New` (`health/health.go:153`), `*Service.Handler` (`health/health.go:170`), `LivenessHandler` (`health/health.go:285`), `ReadinessHandler` (`health/health.go:298`)
 
-### `hmacauth` (16 symbols)
+### `hmacauth` (25 symbols)
 
-- **Types / Interfaces / Structs**: `NonceStore` (`hmacauth/hmacauth.go:92`), `Config` (`hmacauth/hmacauth.go:175`)
-- **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:50`), `VerifySignature` (`hmacauth/hmacauth.go:70`), `NewNonceStore` (`hmacauth/hmacauth.go:102`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:120`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:163`), `NewMiddleware` (`hmacauth/hmacauth.go:203`)
-- **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:26`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:28`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:30`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:32`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:34`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:36`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:38`), `ErrMissingSecret` (`hmacauth/hmacauth.go:42`)
+- **Types / Interfaces / Structs**: `ReplayGuard` (`hmacauth/hmacauth.go:63`), `NonceStore` (`hmacauth/hmacauth.go:262`), `Config` (`hmacauth/hmacauth.go:404`)
+- **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:108`), `SignRequestWithQuery` (`hmacauth/hmacauth.go:128`), `CanonicalQuery` (`hmacauth/hmacauth.go:143`), `VerifySignature` (`hmacauth/hmacauth.go:213`), `VerifySignatureWithQuery` (`hmacauth/hmacauth.go:226`), `NewNonceStore` (`hmacauth/hmacauth.go:272`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:289`), `*NonceStore.Check` (`hmacauth/hmacauth.go:298`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:392`), `NewMiddleware` (`hmacauth/hmacauth.go:444`)
+- **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:27`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:29`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:31`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:33`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:35`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:37`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:39`), `MaxNonceLength` (`hmacauth/hmacauth.go:41`), `ErrMissingSecret` (`hmacauth/hmacauth.go:45`), `ErrNonceReplay` (`hmacauth/hmacauth.go:50`), `ErrNonceStoreFull` (`hmacauth/hmacauth.go:54`), `ErrInvalidNonce` (`hmacauth/hmacauth.go:57`)
 
 ### `httpclient` (35 symbols)
 
@@ -515,7 +515,7 @@ Use these exact `file:line` coordinates in **Step 6** to verify signatures and e
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.22.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1889` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.22.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1898` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)

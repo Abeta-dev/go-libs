@@ -45,7 +45,7 @@ For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.or
 
 ## 2. HMAC Request Signing, JWKS Verification & Dynamic RBAC (`hmacauth`, `jwks`, `rbac`, `rbaccontext`)
 
-1. Protect peer-to-peer or Tailscale/LAN sync endpoints with `hmacauth.NewMiddleware(hmacauth.Config{Secret, MaxClockSkew, RequirePrivateNetwork, NonceStore})`, `hmacauth.SignRequest`, `hmacauth.VerifySignature`, and `hmacauth.IsPrivateOrTailscaleIP`.
+1. Protect peer-to-peer or Tailscale/LAN sync endpoints with `hmacauth.NewMiddleware(hmacauth.Config{Secret, MaxClockSkew, RequirePrivateNetwork, NonceStore, ReplayGuard})`, `hmacauth.SignRequestWithQuery`, `hmacauth.VerifySignatureWithQuery`, `hmacauth.CanonicalQuery`, `hmacauth.SignRequest`, `hmacauth.VerifySignature`, `hmacauth.ErrNonceReplay`, `hmacauth.ErrNonceStoreFull`, `hmacauth.ErrInvalidNonce`, and `hmacauth.IsPrivateOrTailscaleIP`.
 2. Resolve and cache remote ECDSA P-256 JWKS public keys using `jwks.NewResolver(jwksURL, 15*time.Minute)` and `resolver.GetECPublicKey(kid)`.
 3. Evaluate wildcard permissions (`orders:*`, `invoices:approve`) using `rbac.NewEngine()` or `rbac.HasPermission(granted, required)`.
 4. Attach and verify request permissions in handlers via `rbaccontext.WithPermissions(ctx, perms)` and `rbaccontext.Can(ctx, "invoices:approve")`.

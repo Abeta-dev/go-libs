@@ -47,6 +47,9 @@ func TestSignAndVerifySignature(t *testing.T) {
 	if hmacauth.VerifySignature(secret, "POST", "/api/sync", "1700000000", "nonce-1", nil, "not-valid-hex!") {
 		t.Fatal("expected malformed hex signature to fail")
 	}
+	if hmacauth.VerifySignature(secret, "POST", "/api/sync", "1700000000", "nonce-1", nil, strings.Repeat("zz", 32)) {
+		t.Fatal("expected 64-char non-hex signature to fail")
+	}
 	if hmacauth.VerifySignature(secret, "POST", "/api/sync", "1700000000", "nonce-1", []byte(`{"tampered":true}`), sig) {
 		t.Fatal("expected tampered body to fail")
 	}

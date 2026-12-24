@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
-- `hmacauth`: The middleware now requires signatures that cover the query string (`SignRequestWithQuery`, `VerifySignatureWithQuery`, `CanonicalQuery`), so a signature for `/transfer` is no longer accepted on `/transfer?amount=...`. Path-only `SignRequest` signatures are still accepted for requests without a query string. **Breaking** for clients that send query strings with path-only signatures.
-- `hmacauth`: `NonceStore` no longer evicts unexpired nonces when full (which re-opened the replay window); it refuses new nonces with `ErrNonceStoreFull` and the middleware answers 503 `NONCE_STORE_UNAVAILABLE`. Added `NonceStore.Check`, `ErrNonceReplay` and a `ReplayGuard` interface with `Config.ReplayGuard` for shared, multi-instance replay stores.
+- `hmacauth`: The middleware now requires signatures that cover the URL-escaped path (`r.URL.EscapedPath()`) and query string (`SignRequestWithQuery`, `VerifySignatureWithQuery`, `CanonicalQuery`), rejecting CR/LF/NUL delimiter smuggling, duplicate auth headers, and nil requests/URLs so a signature for `/transfer` is no longer accepted on `/transfer?amount=...` or `/transfer%0A...` and `/api/items/a%2Fb` cannot collide with `/api/items/a/b`. Path-only `SignRequest` signatures remain accepted only when `RawQuery == ""` and `!ForceQuery`. **Breaking** for clients that send query strings with path-only signatures.
+- `hmacauth`: `NonceStore` now uses an out-of-order-safe min-heap and never evicts unexpired nonces when full (which re-opened the replay window); it refuses new nonces with `ErrNonceStoreFull` (HTTP 503 `NONCE_STORE_UNAVAILABLE`), enforces `MaxNonceLength` / control-byte validation (`ErrInvalidNonce`), and covers both inclusive clock-skew endpoints (`2*MaxClockSkew + 1s` default TTL) alongside overflow-safe pre/post-body clock-skew validation. Added `NonceStore.Check`, `ErrNonceReplay`, `ErrInvalidNonce`, `MaxNonceLength`, and a `ReplayGuard` interface with `Config.ReplayGuard` for shared, multi-instance replay stores.
 
 ## [0.22.0] - 2026-12-24
 
