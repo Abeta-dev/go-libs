@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,33 +42,106 @@ const (
 // ErrMissingSecret is returned by NewMiddleware when Config.Secret is empty or whitespace-only.
 var ErrMissingSecret = errors.New("hmacauth: secret is required")
 
-var tailscaleCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
+// Errors returned by NonceStore.Check.
+var (
+	// ErrNonceReplay reports an empty or already-seen unexpired nonce.
+	ErrNonceReplay = errors.New("hmacauth: replayed nonce")
+	// ErrNonceStoreFull reports that the store holds maxEntries unexpired
+	// nonces. The store refuses new nonces rather than evicting live ones,
+	// which would re-open the replay window for the evicted nonces.
+	ErrNonceStoreFull = errors.New("hmacauth: nonce store is full")
+)
 
-// SignRequest computes the lowercase hex HMAC-SHA256 signature over the canonical
-// signing payload:
-//
-//	METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256_HEX(body)
-func SignRequest(secret, method, path, timestamp, nonce string, body []byte) string {
-	return hex.EncodeToString(signBytes(secret, method, path, timestamp, nonce, body))
+// ReplayGuard records nonces and rejects replays. Implement it with a shared
+// store (for example Redis SET NX with a TTL) when several instances verify
+// the same clients; *NonceStore is the in-process implementation.
+type ReplayGuard interface {
+	// Check returns nil and remembers nonce if it is new, ErrNonceReplay if it
+	// was seen within the window, or another error if it cannot be recorded.
+	Check(nonce string, now time.Time) error
 }
 
-func signBytes(secret, method, path, timestamp, nonce string, body []byte) []byte {
-	bodySum := sha256.Sum256(body)
-	canonical := strings.ToUpper(strings.TrimSpace(method)) + "\n" +
+var tailscaleCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// SignRequest computes the lowercase hex HMAC-SHA256 signature over the
+// path-only canonical signing payload:
+//
+//	METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256_HEX(body)
+//
+// It does not cover the query string, so NewMiddleware accepts it only for
+// requests without one. Use SignRequestWithQuery for new clients.
+func SignRequest(secret, method, path, timestamp, nonce string, body []byte) string {
+	return hex.EncodeToString(signBytes(secret, legacyCanonical(method, path, timestamp, nonce, body)))
+}
+
+// SignRequestWithQuery computes the lowercase hex HMAC-SHA256 signature over
+// the canonical signing payload that also covers the query string:
+//
+//	METHOD\nPATH\nCANONICAL_QUERY\nTIMESTAMP\nNONCE\nSHA256_HEX(body)
+//
+// CANONICAL_QUERY is rawQuery parsed and re-encoded with keys sorted (see
+// CanonicalQuery), so parameter order does not matter but every parameter and
+// value is signed.
+func SignRequestWithQuery(secret, method, path, rawQuery, timestamp, nonce string, body []byte) string {
+	return hex.EncodeToString(signBytes(secret, queryCanonical(method, path, rawQuery, timestamp, nonce, body)))
+}
+
+// CanonicalQuery returns rawQuery with its parameters sorted by key and
+// re-encoded. Unparseable queries are returned unchanged.
+func CanonicalQuery(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	v, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return rawQuery
+	}
+	return v.Encode()
+}
+
+func bodyDigest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func legacyCanonical(method, path, timestamp, nonce string, body []byte) string {
+	return strings.ToUpper(strings.TrimSpace(method)) + "\n" +
 		path + "\n" +
 		timestamp + "\n" +
 		nonce + "\n" +
-		hex.EncodeToString(bodySum[:])
+		bodyDigest(body)
+}
 
+func queryCanonical(method, path, rawQuery, timestamp, nonce string, body []byte) string {
+	return strings.ToUpper(strings.TrimSpace(method)) + "\n" +
+		path + "\n" +
+		CanonicalQuery(rawQuery) + "\n" +
+		timestamp + "\n" +
+		nonce + "\n" +
+		bodyDigest(body)
+}
+
+func signBytes(secret, canonical string) []byte {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(canonical))
 	return mac.Sum(nil)
 }
 
-// VerifySignature checks providedHex against the canonical HMAC-SHA256 digest using
-// constant-time hmac.Equal comparison. Empty secrets, empty signatures, and invalid
-// hex strings return false.
+// VerifySignature checks providedHex against the path-only canonical
+// HMAC-SHA256 digest (see SignRequest) using constant-time hmac.Equal
+// comparison. Empty secrets, empty signatures, and invalid hex strings return
+// false.
 func VerifySignature(secret, method, path, timestamp, nonce string, body []byte, providedHex string) bool {
+	return verifyCanonical(secret, legacyCanonical(method, path, timestamp, nonce, body), providedHex)
+}
+
+// VerifySignatureWithQuery checks providedHex against the query-covering
+// canonical digest (see SignRequestWithQuery) in constant time.
+func VerifySignatureWithQuery(secret, method, path, rawQuery, timestamp, nonce string, body []byte, providedHex string) bool {
+	return verifyCanonical(secret, queryCanonical(method, path, rawQuery, timestamp, nonce, body), providedHex)
+}
+
+func verifyCanonical(secret, canonical, providedHex string) bool {
 	if secret == "" {
 		return false
 	}
@@ -79,8 +153,7 @@ func VerifySignature(secret, method, path, timestamp, nonce string, body []byte,
 	if err != nil {
 		return false
 	}
-	expected := signBytes(secret, method, path, timestamp, nonce, body)
-	return hmac.Equal(expected, provided)
+	return hmac.Equal(signBytes(secret, canonical), provided)
 }
 
 type nonceEntry struct {
@@ -114,13 +187,21 @@ func NewNonceStore(ttl time.Duration, maxEntries int) *NonceStore {
 	}
 }
 
-// CheckAndRemember prunes expired entries as of now, rejects empty or previously
-// seen unexpired nonces (returning false), and remembers fresh nonces while
-// bounding memory to maxEntries (evicting the oldest entries first).
+// CheckAndRemember reports whether nonce was accepted: it returns true and
+// remembers nonce when Check returns nil, and false for an empty, replayed or
+// unrecordable nonce.
 func (s *NonceStore) CheckAndRemember(nonce string, now time.Time) bool {
+	return s.Check(nonce, now) == nil
+}
+
+// Check prunes expired entries as of now and remembers a fresh nonce. It
+// returns ErrNonceReplay for an empty or previously seen unexpired nonce, and
+// ErrNonceStoreFull when maxEntries unexpired nonces are already held: live
+// nonces are never evicted, because that would let them be replayed.
+func (s *NonceStore) Check(nonce string, now time.Time) error {
 	trimmed := strings.TrimSpace(nonce)
 	if trimmed == "" {
-		return false
+		return ErrNonceReplay
 	}
 
 	s.mu.Lock()
@@ -139,14 +220,10 @@ func (s *NonceStore) CheckAndRemember(nonce string, now time.Time) bool {
 	}
 
 	if _, exists := s.entries[trimmed]; exists {
-		return false
+		return ErrNonceReplay
 	}
-
-	for len(s.entries) >= s.maxEntries {
-		oldest := s.order.Front()
-		entry := oldest.Value.(nonceEntry)
-		s.order.Remove(oldest)
-		delete(s.entries, entry.nonce)
+	if len(s.entries) >= s.maxEntries {
+		return ErrNonceStoreFull
 	}
 
 	elem := s.order.PushBack(nonceEntry{
@@ -154,7 +231,7 @@ func (s *NonceStore) CheckAndRemember(nonce string, now time.Time) bool {
 		expiresAt: now.Add(s.ttl),
 	})
 	s.entries[trimmed] = elem
-	return true
+	return nil
 }
 
 // IsPrivateOrTailscaleIP reports whether ip belongs to loopback, RFC 1918 private,
@@ -181,8 +258,13 @@ type Config struct {
 	// RequirePrivateNetwork rejects requests whose peer IP fails IsPrivateOrTailscaleIP.
 	RequirePrivateNetwork bool
 	// NonceStore tracks seen nonces to prevent replay attacks.
-	// When nil, a default NonceStore with 2*MaxClockSkew TTL is created automatically.
+	// When nil (and ReplayGuard is nil), a default NonceStore with
+	// 2*MaxClockSkew TTL is created automatically.
 	NonceStore *NonceStore
+	// ReplayGuard, when set, is used instead of NonceStore. Use a shared
+	// implementation when several instances verify the same clients, since an
+	// in-process NonceStore only stops replays against the same process.
+	ReplayGuard ReplayGuard
 	// TimestampHeader overrides DefaultTimestampHeader ("X-Timestamp").
 	TimestampHeader string
 	// NonceHeader overrides DefaultNonceHeader ("X-Nonce").
@@ -198,8 +280,12 @@ type Config struct {
 
 // NewMiddleware constructs a standard net/http middleware that optionally enforces
 // private/Tailscale peer IPs, validates timestamp clock skew, buffers and restores
-// r.Body up to MaxBodyBytes, verifies the canonical HMAC-SHA256 signature against
-// r.URL.Path, and enforces anti-replay via NonceStore.
+// r.Body up to MaxBodyBytes, verifies the canonical HMAC-SHA256 signature, and
+// enforces anti-replay via ReplayGuard or NonceStore.
+//
+// The signature must cover the query string (SignRequestWithQuery). For
+// requests without a query string, the older path-only signature
+// (SignRequest) is also accepted so existing clients keep working.
 func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
 	cfg, err := normalizeConfig(cfg)
 	if err != nil {
@@ -233,13 +319,21 @@ func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
 				return
 			}
 
-			if !VerifySignature(cfg.Secret, r.Method, r.URL.Path, tsRaw, nonce, body, sig) {
+			valid := VerifySignatureWithQuery(cfg.Secret, r.Method, r.URL.Path, r.URL.RawQuery, tsRaw, nonce, body, sig)
+			if !valid && r.URL.RawQuery == "" {
+				valid = VerifySignature(cfg.Secret, r.Method, r.URL.Path, tsRaw, nonce, body, sig)
+			}
+			if !valid {
 				writeJSONError(w, http.StatusUnauthorized, "INVALID_SIGNATURE", "invalid HMAC request signature")
 				return
 			}
 
-			if !cfg.NonceStore.CheckAndRemember(nonce, now) {
-				writeJSONError(w, http.StatusUnauthorized, "NONCE_REPLAY", "replayed request nonce")
+			if err := cfg.ReplayGuard.Check(nonce, now); err != nil {
+				if errors.Is(err, ErrNonceReplay) {
+					writeJSONError(w, http.StatusUnauthorized, "NONCE_REPLAY", "replayed request nonce")
+					return
+				}
+				writeJSONError(w, http.StatusServiceUnavailable, "NONCE_STORE_UNAVAILABLE", "request nonce could not be recorded")
 				return
 			}
 
@@ -270,8 +364,11 @@ func normalizeConfig(cfg Config) (Config, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.NonceStore == nil {
-		cfg.NonceStore = NewNonceStore(cfg.MaxClockSkew*2, DefaultNonceMaxEntries)
+	if cfg.ReplayGuard == nil {
+		if cfg.NonceStore == nil {
+			cfg.NonceStore = NewNonceStore(cfg.MaxClockSkew*2, DefaultNonceMaxEntries)
+		}
+		cfg.ReplayGuard = cfg.NonceStore
 	}
 	return cfg, nil
 }

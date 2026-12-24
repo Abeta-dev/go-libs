@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `hmacauth`: The middleware now requires signatures that cover the query string (`SignRequestWithQuery`, `VerifySignatureWithQuery`, `CanonicalQuery`), so a signature for `/transfer` is no longer accepted on `/transfer?amount=...`. Path-only `SignRequest` signatures are still accepted for requests without a query string. **Breaking** for clients that send query strings with path-only signatures.
+- `hmacauth`: `NonceStore` no longer evicts unexpired nonces when full (which re-opened the replay window); it refuses new nonces with `ErrNonceStoreFull` and the middleware answers 503 `NONCE_STORE_UNAVAILABLE`. Added `NonceStore.Check`, `ErrNonceReplay` and a `ReplayGuard` interface with `Config.ReplayGuard` for shared, multi-instance replay stores.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added
