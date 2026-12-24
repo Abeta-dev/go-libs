@@ -110,3 +110,96 @@ func TestGinIdempotency_AbortWithStatusIsCaptured(t *testing.T) {
 	r.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
+
+// Regression for ginNetWriter lazy status updates, Flush/Unwrap, 1xx interim
+// statuses, empty 204 replays, 422 mismatch, 413 body limit, and nil store.
+func TestGinIdempotency_LazyStatusFlush1xxEmptyReplayAndErrors(t *testing.T) {
+	// 1. c.Status(201) followed by c.AbortWithStatusJSON(500, ...) must NOT be
+	//    cached as 201 and must unlock the key for retry.
+	calls := 0
+	r := gin.New()
+	r.Use(ginmw.Idempotency(idempotency.NewMemoryStore(), idempotency.WithMaxFingerprintBytes(16)))
+	r.POST("/lazy-err", func(c *gin.Context) {
+		calls++
+		if calls == 1 {
+			c.Status(http.StatusCreated)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "boom"})
+			return
+		}
+		c.JSON(http.StatusCreated, gin.H{"ok": true})
+	})
+	r.POST("/no-content", func(c *gin.Context) {
+		calls++
+		c.Status(http.StatusNoContent)
+	})
+	r.POST("/flush-1xx", func(c *gin.Context) {
+		c.Writer.WriteHeader(http.StatusEarlyHints)
+		c.Status(http.StatusCreated)
+		c.Writer.Flush()
+		u, ok := c.Writer.(interface{ Unwrap() http.ResponseWriter })
+		assert.True(t, ok && u.Unwrap() != nil)
+		_, _ = c.Writer.Write([]byte("flushed"))
+	})
+
+	req1 := httptest.NewRequest(http.MethodPost, "/lazy-err", strings.NewReader(`{"a":1}`))
+	req1.Header.Set("Idempotency-Key", "lazy-k")
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	assert.Equal(t, http.StatusInternalServerError, w1.Code)
+
+	// Retry succeeds because 500 unlocked the key.
+	req2 := httptest.NewRequest(http.MethodPost, "/lazy-err", strings.NewReader(`{"a":1}`))
+	req2.Header.Set("Idempotency-Key", "lazy-k")
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	assert.Equal(t, http.StatusCreated, w2.Code)
+	assert.Equal(t, 2, calls)
+
+	// Mismatched body on same key returns 422 + nosniff.
+	reqMismatch := httptest.NewRequest(http.MethodPost, "/lazy-err", strings.NewReader(`{"a":2}`))
+	reqMismatch.Header.Set("Idempotency-Key", "lazy-k")
+	wMismatch := httptest.NewRecorder()
+	r.ServeHTTP(wMismatch, reqMismatch)
+	assert.Equal(t, http.StatusUnprocessableEntity, wMismatch.Code)
+	assert.Equal(t, "nosniff", wMismatch.Header().Get("X-Content-Type-Options"))
+
+	// Body > MaxFingerprintBytes returns 413.
+	reqBig := httptest.NewRequest(http.MethodPost, "/lazy-err", strings.NewReader(strings.Repeat("a", 32)))
+	reqBig.Header.Set("Idempotency-Key", "big-k")
+	wBig := httptest.NewRecorder()
+	r.ServeHTTP(wBig, reqBig)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, wBig.Code)
+
+	// Empty 204 response is captured and replayed cleanly.
+	req204a := httptest.NewRequest(http.MethodPost, "/no-content", nil)
+	req204a.Header.Set("Idempotency-Key", "k-204")
+	w204a := httptest.NewRecorder()
+	r.ServeHTTP(w204a, req204a)
+	assert.Equal(t, http.StatusNoContent, w204a.Code)
+
+	req204b := httptest.NewRequest(http.MethodPost, "/no-content", nil)
+	req204b.Header.Set("Idempotency-Key", "k-204")
+	w204b := httptest.NewRecorder()
+	r.ServeHTTP(w204b, req204b)
+	assert.Equal(t, http.StatusNoContent, w204b.Code)
+	assert.Equal(t, "HIT - Idempotency", w204b.Header().Get("X-Cache-Lookup"))
+	assert.Equal(t, 3, calls)
+
+	// 103 Early Hints + Flush + Unwrap.
+	reqFlush := httptest.NewRequest(http.MethodPost, "/flush-1xx", nil)
+	reqFlush.Header.Set("Idempotency-Key", "k-flush")
+	wFlush := httptest.NewRecorder()
+	r.ServeHTTP(wFlush, reqFlush)
+	assert.True(t, wFlush.Flushed)
+	assert.Equal(t, "flushed", wFlush.Body.String())
+
+	// Nil store fails closed with 500 instead of panicking.
+	rNil := gin.New()
+	rNil.Use(ginmw.Idempotency(nil))
+	rNil.POST("/nil", func(c *gin.Context) { c.Status(http.StatusOK) })
+	reqNil := httptest.NewRequest(http.MethodPost, "/nil", nil)
+	reqNil.Header.Set("Idempotency-Key", "k-nil")
+	wNil := httptest.NewRecorder()
+	rNil.ServeHTTP(wNil, reqNil)
+	assert.Equal(t, http.StatusInternalServerError, wNil.Code)
+}

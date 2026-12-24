@@ -3,26 +3,31 @@
 package idempotency
 
 import (
+	"container/list"
 	"context"
 	"sync"
 	"time"
 )
 
 type memoryRecord struct {
+	key       string
 	Status    Status
 	Response  *Response
 	UpdatedAt time.Time
+	elem      *list.Element
 }
 
 // MemoryStore is a thread-safe, in-memory implementation of Store.
 // It is primarily intended for testing and single-instance deployments.
 // For production deployments with multiple instances, use a distributed store.
 type MemoryStore struct {
-	mu          sync.Mutex
-	data        map[string]*memoryRecord
-	lockTTL     time.Duration
-	responseTTL time.Duration
-	maxEntries  int
+	mu              sync.Mutex
+	data            map[string]*memoryRecord
+	inProgressOrder *list.List
+	completedOrder  *list.List
+	lockTTL         time.Duration
+	responseTTL     time.Duration
+	maxEntries      int
 }
 
 // Option configures MemoryStore.
@@ -45,7 +50,8 @@ func WithResponseTTL(ttl time.Duration) Option {
 }
 
 // WithMaxEntries sets the upper bound on the number of records retained in memory.
-// When capacity is reached, expired and least-recently-updated records are evicted.
+// When capacity is reached, expired records and oldest completed records are
+// evicted in O(1) without ever evicting active unexpired in-progress locks.
 func WithMaxEntries(maxEntries int) Option {
 	return func(s *MemoryStore) {
 		s.maxEntries = maxEntries
@@ -60,13 +66,17 @@ func WithMaxEntries(maxEntries int) Option {
 // to remove a bound.
 func NewMemoryStore(opts ...Option) *MemoryStore {
 	s := &MemoryStore{
-		data:        make(map[string]*memoryRecord),
-		lockTTL:     DefaultLockTTL,
-		responseTTL: DefaultResponseTTL,
-		maxEntries:  DefaultMemoryMaxEntries,
+		data:            make(map[string]*memoryRecord),
+		inProgressOrder: list.New(),
+		completedOrder:  list.New(),
+		lockTTL:         DefaultLockTTL,
+		responseTTL:     DefaultResponseTTL,
+		maxEntries:      DefaultMemoryMaxEntries,
 	}
 	for _, opt := range opts {
-		opt(s)
+		if opt != nil {
+			opt(s)
+		}
 	}
 	return s
 }
@@ -85,16 +95,17 @@ func (s *MemoryStore) Lock(ctx context.Context, key string) (bool, *Record, erro
 		// If lock has timed out while still in progress, allow re-acquiring
 		if s.lockTTL > 0 && rec.Status == StatusInProgress && now.Sub(rec.UpdatedAt) > s.lockTTL {
 			rec.UpdatedAt = now
+			s.inProgressOrder.MoveToBack(rec.elem)
 			return false, nil, nil
 		}
 
-		// If response retention TTL has expired on completed record, evict it
+		// If response retention TTL has expired on completed record, reclaim as in-progress
 		if s.responseTTL > 0 && rec.Status == StatusCompleted && now.Sub(rec.UpdatedAt) > s.responseTTL {
-			delete(s.data, key)
-			s.data[key] = &memoryRecord{
-				Status:    StatusInProgress,
-				UpdatedAt: now,
-			}
+			s.completedOrder.Remove(rec.elem)
+			rec.Status = StatusInProgress
+			rec.Response = nil
+			rec.UpdatedAt = now
+			rec.elem = s.inProgressOrder.PushBack(rec)
 			return false, nil, nil
 		}
 
@@ -108,19 +119,18 @@ func (s *MemoryStore) Lock(ctx context.Context, key string) (bool, *Record, erro
 		return true, recCopy, nil
 	}
 
-	// Evict before inserting if max capacity reached
-	if s.maxEntries > 0 && len(s.data) >= s.maxEntries {
-		s.evictExpired(now)
-		if len(s.data) >= s.maxEntries {
-			s.evictOldest()
-		}
+	if !s.ensureCapacityLocked(now) {
+		return false, nil, ErrStoreFull
 	}
 
 	// Create new record in progress
-	s.data[key] = &memoryRecord{
+	rec := &memoryRecord{
+		key:       key,
 		Status:    StatusInProgress,
 		UpdatedAt: now,
 	}
+	rec.elem = s.inProgressOrder.PushBack(rec)
+	s.data[key] = rec
 
 	return false, nil, nil
 }
@@ -137,17 +147,27 @@ func (s *MemoryStore) Save(ctx context.Context, key string, response Response) e
 	now := time.Now()
 	rec, exists := s.data[key]
 	if !exists {
-		if s.maxEntries > 0 && len(s.data) >= s.maxEntries {
-			s.evictExpired(now)
-			if len(s.data) >= s.maxEntries {
-				s.evictOldest()
-			}
+		if !s.ensureCapacityLocked(now) {
+			return ErrStoreFull
 		}
-		rec = &memoryRecord{}
+		rec = &memoryRecord{
+			key:       key,
+			Status:    StatusCompleted,
+			UpdatedAt: now,
+			Response:  deepCopyResponse(&response),
+		}
+		rec.elem = s.completedOrder.PushBack(rec)
 		s.data[key] = rec
+		return nil
 	}
 
-	rec.Status = StatusCompleted
+	if rec.Status == StatusInProgress {
+		s.inProgressOrder.Remove(rec.elem)
+		rec.Status = StatusCompleted
+		rec.elem = s.completedOrder.PushBack(rec)
+	} else {
+		s.completedOrder.MoveToBack(rec.elem)
+	}
 	rec.UpdatedAt = now
 	rec.Response = deepCopyResponse(&response)
 	return nil
@@ -162,10 +182,8 @@ func (s *MemoryStore) Unlock(ctx context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if rec, exists := s.data[key]; exists {
-		if rec.Status == StatusInProgress {
-			delete(s.data, key)
-		}
+	if rec, exists := s.data[key]; exists && rec.Status == StatusInProgress {
+		s.deleteRecordLocked(rec)
 	}
 	return nil
 }
@@ -179,7 +197,9 @@ func (s *MemoryStore) Delete(ctx context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	delete(s.data, key)
+	if rec, exists := s.data[key]; exists {
+		s.deleteRecordLocked(rec)
+	}
 	return nil
 }
 
@@ -198,34 +218,57 @@ func (s *MemoryStore) EvictExpired() int {
 	return s.evictExpired(time.Now())
 }
 
+func (s *MemoryStore) deleteRecordLocked(rec *memoryRecord) {
+	if rec.Status == StatusInProgress {
+		s.inProgressOrder.Remove(rec.elem)
+	} else {
+		s.completedOrder.Remove(rec.elem)
+	}
+	delete(s.data, rec.key)
+}
+
+func (s *MemoryStore) ensureCapacityLocked(now time.Time) bool {
+	if s.maxEntries <= 0 || len(s.data) < s.maxEntries {
+		return true
+	}
+	s.evictExpired(now)
+	if len(s.data) < s.maxEntries {
+		return true
+	}
+	if front := s.completedOrder.Front(); front != nil {
+		s.deleteRecordLocked(front.Value.(*memoryRecord))
+		return true
+	}
+	return false
+}
+
 func (s *MemoryStore) evictExpired(now time.Time) int {
 	evicted := 0
-	for k, rec := range s.data {
-		if s.responseTTL > 0 && rec.Status == StatusCompleted && now.Sub(rec.UpdatedAt) > s.responseTTL {
-			delete(s.data, k)
+	if s.lockTTL > 0 {
+		for front := s.inProgressOrder.Front(); front != nil; {
+			rec := front.Value.(*memoryRecord)
+			if now.Sub(rec.UpdatedAt) <= s.lockTTL {
+				break
+			}
+			next := front.Next()
+			s.deleteRecordLocked(rec)
 			evicted++
-		} else if s.lockTTL > 0 && rec.Status == StatusInProgress && now.Sub(rec.UpdatedAt) > s.lockTTL {
-			delete(s.data, k)
+			front = next
+		}
+	}
+	if s.responseTTL > 0 {
+		for front := s.completedOrder.Front(); front != nil; {
+			rec := front.Value.(*memoryRecord)
+			if now.Sub(rec.UpdatedAt) <= s.responseTTL {
+				break
+			}
+			next := front.Next()
+			s.deleteRecordLocked(rec)
 			evicted++
+			front = next
 		}
 	}
 	return evicted
-}
-
-func (s *MemoryStore) evictOldest() {
-	var oldestKey string
-	var oldestTime time.Time
-	first := true
-	for k, rec := range s.data {
-		if first || rec.UpdatedAt.Before(oldestTime) {
-			oldestKey = k
-			oldestTime = rec.UpdatedAt
-			first = false
-		}
-	}
-	if oldestKey != "" {
-		delete(s.data, oldestKey)
-	}
 }
 
 func deepCopyResponse(res *Response) *Response {

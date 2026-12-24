@@ -97,9 +97,22 @@ func (s *MemoryIdempotencyStore) evictOldestLocked() {
 		limit = defaultMemoryIdempotencyMaxKeys
 	}
 	for len(s.records) >= limit && s.order.Len() > 0 {
-		oldest := s.order.Front().Value.(string)
-		s.removeLocked(oldest)
+		victim := s.findCompletedVictimLocked()
+		if victim == "" {
+			victim = s.order.Front().Value.(string)
+		}
+		s.removeLocked(victim)
 	}
+}
+
+func (s *MemoryIdempotencyStore) findCompletedVictimLocked() string {
+	for elem := s.order.Front(); elem != nil; elem = elem.Next() {
+		key := elem.Value.(string)
+		if rec, ok := s.records[key]; ok && rec.Status == IdempotencyStatusCompleted {
+			return key
+		}
+	}
+	return ""
 }
 
 // Lock atomically claims key with IdempotencyStatusInProgress or returns an existing record.
@@ -183,13 +196,14 @@ func cloneIdempotencyResponse(r *IdempotencyResponse) *IdempotencyResponse {
 }
 
 type idempotencyConfig struct {
-	headerName        string
-	enforceHeader     bool
-	ignoredMethods    map[string]struct{}
-	statusCodeMatcher func(int) bool
-	keyScope          func(*http.Request) string
-	maxResponseBytes  int64
-	errorWriter       ErrorWriter
+	headerName          string
+	enforceHeader       bool
+	ignoredMethods      map[string]struct{}
+	statusCodeMatcher   func(int) bool
+	keyScope            func(*http.Request) string
+	maxResponseBytes    int64
+	maxFingerprintBytes int64
+	errorWriter         ErrorWriter
 }
 
 // IdempotencyOption configures the stdlib Idempotency middleware.
@@ -254,8 +268,21 @@ func WithIdempotencyMaxResponseBytes(n int64) IdempotencyOption {
 	}
 }
 
+// WithIdempotencyMaxFingerprintBytes bounds the maximum request body size
+// buffered and hashed into the request fingerprint. Requests exceeding n bytes
+// fail closed with HTTP 413 IDEMPOTENCY_BODY_TOO_LARGE. Non-positive values are
+// ignored.
+func WithIdempotencyMaxFingerprintBytes(n int64) IdempotencyOption {
+	return func(c *idempotencyConfig) {
+		if n > 0 {
+			c.maxFingerprintBytes = n
+		}
+	}
+}
+
 // WithIdempotencyErrorWriter overrides the JSON error envelope written on missing
-// header (400), concurrent conflict (409), or store failure (500).
+// or invalid header (400), concurrent conflict (409), oversized body (413),
+// key mismatch (422), or store failure (500).
 func WithIdempotencyErrorWriter(fn ErrorWriter) IdempotencyOption {
 	return func(c *idempotencyConfig) {
 		if fn != nil {
@@ -270,9 +297,10 @@ func WithIdempotencyErrorWriter(fn ErrorWriter) IdempotencyOption {
 //
 // It delegates to idempotency.Middleware, so stored keys are scoped by HTTP
 // method, route path and caller (WithIdempotencyKeyScope, or a digest of the
-// Authorization/Cookie header by default), a key reused for a different
-// request is rejected with 422 IDEMPOTENCY_KEY_MISMATCH, and Set-Cookie is
-// never replayed.
+// Authorization/Cookie/X-API-Key header by default), a key reused for a
+// different request is rejected with 422 IDEMPOTENCY_KEY_MISMATCH, bodies
+// above MaxFingerprintBytes fail closed with 413 IDEMPOTENCY_BODY_TOO_LARGE,
+// and Set-Cookie/sensitive auth headers are never stored or replayed.
 func Idempotency(store IdempotencyStore, opts ...IdempotencyOption) Middleware {
 	if store == nil {
 		return func(next http.Handler) http.Handler { return next }
@@ -289,6 +317,7 @@ func Idempotency(store IdempotencyStore, opts ...IdempotencyOption) Middleware {
 		idempotency.WithStatusCodeMatcher(cfg.statusCodeMatcher),
 		idempotency.WithKeyScope(cfg.keyScope),
 		idempotency.WithMaxResponseBytes(cfg.maxResponseBytes),
+		idempotency.WithMaxFingerprintBytes(cfg.maxFingerprintBytes),
 		idempotency.WithErrorHandler(func(w http.ResponseWriter, r *http.Request, status int, code, message string) {
 			writeMiddlewareError(w, r, cfg.errorWriter, status, code, message)
 		}),

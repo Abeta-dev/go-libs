@@ -594,4 +594,20 @@ func TestIdempotency_KeysAreScopedPerCaller(t *testing.T) {
 	if calls != 2 || len(again.Header().Values("Set-Cookie")) != 0 {
 		t.Fatalf("replay must not include Set-Cookie: calls=%d cookies=%v", calls, again.Header().Values("Set-Cookie"))
 	}
+
+	// Parity: WithIdempotencyMaxFingerprintBytes fails closed with 413 + nosniff.
+	hBounded := httpmw.Idempotency(
+		httpmw.NewMemoryIdempotencyStore(),
+		httpmw.WithIdempotencyMaxFingerprintBytes(0),
+		httpmw.WithIdempotencyMaxFingerprintBytes(4),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	reqBig := httptest.NewRequest(http.MethodPost, "/bounded", strings.NewReader("012345"))
+	reqBig.Header.Set("Idempotency-Key", "k-big")
+	recBig := httptest.NewRecorder()
+	hBounded.ServeHTTP(recBig, reqBig)
+	if recBig.Code != http.StatusRequestEntityTooLarge || recBig.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected 413 + nosniff, got code=%d nosniff=%q", recBig.Code, recBig.Header().Get("X-Content-Type-Options"))
+	}
 }
