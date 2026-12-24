@@ -52,6 +52,39 @@ func TestFormatAndParseHeaderRoundTrip(t *testing.T) {
 	}
 }
 
+func TestFormatGlobalHeaderAndParseRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		global uint64
+		want   string
+	}{
+		{name: "zero", global: 0, want: "g:0"},
+		{name: "small", global: 12, want: "g:12"},
+		{name: "max_uint64", global: math.MaxUint64, want: "g:18446744073709551615"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := cacheepoch.FormatGlobalHeader(tc.global)
+			if got != tc.want {
+				t.Fatalf("FormatGlobalHeader(%d) = %q, want %q", tc.global, got, tc.want)
+			}
+			parsed, err := cacheepoch.ParseHeader(got)
+			if err != nil {
+				t.Fatalf("ParseHeader(%q) unexpected error: %v", got, err)
+			}
+			wantEpochs := cacheepoch.Epochs{Global: tc.global, User: 0}
+			if parsed != wantEpochs {
+				t.Fatalf("ParseHeader(%q) = %+v, want %+v", got, parsed, wantEpochs)
+			}
+		})
+	}
+}
+
 func TestParseHeaderRejectsInvalidInputs(t *testing.T) {
 	t.Parallel()
 
@@ -60,7 +93,13 @@ func TestParseHeaderRejectsInvalidInputs(t *testing.T) {
 		raw  string
 	}{
 		{name: "empty", raw: ""},
-		{name: "global_only", raw: "g:1"},
+		{name: "missing_global_value", raw: "g:"},
+		{name: "global_only_leading_zero", raw: "g:01"},
+		{name: "global_only_negative", raw: "g:-1"},
+		{name: "global_only_alpha", raw: "g:1a"},
+		{name: "global_only_trailing_space", raw: "g:1 "},
+		{name: "global_only_unknown_tag", raw: "g:1:x:2"},
+		{name: "global_only_overflow", raw: "g:18446744073709551616"},
 		{name: "missing_prefix", raw: "1:u:2"},
 		{name: "uppercase_prefix", raw: "G:1:u:2"},
 		{name: "uppercase_user_tag", raw: "g:1:U:2"},
@@ -103,12 +142,16 @@ func TestParseHeaderRejectsInvalidInputs(t *testing.T) {
 }
 
 func FuzzParseHeader(f *testing.F) {
+	f.Add("g:0")
+	f.Add("g:42")
+	f.Add("g:18446744073709551615")
 	f.Add("g:0:u:0")
 	f.Add("g:12:u:5")
 	f.Add("g:18446744073709551615:u:18446744073709551615")
 	f.Add("g:18446744073709551616:u:0")
 	f.Add("g:-1:u:0")
 	f.Add("g:01:u:0")
+	f.Add("g:01")
 	f.Add("")
 	f.Add("g:1:u:2:u:3")
 
@@ -120,8 +163,17 @@ func FuzzParseHeader(f *testing.F) {
 			}
 			return
 		}
-		if formatted := cacheepoch.FormatHeader(ep); formatted != raw {
-			t.Fatalf("non-canonical roundtrip: ParseHeader(%q) -> %+v -> %q", raw, ep, formatted)
+		if strings.Contains(raw, ":u:") {
+			if formatted := cacheepoch.FormatHeader(ep); formatted != raw {
+				t.Fatalf("non-canonical roundtrip: ParseHeader(%q) -> %+v -> %q", raw, ep, formatted)
+			}
+			return
+		}
+		if ep.User != 0 {
+			t.Fatalf("global-only ParseHeader(%q) returned non-zero User %d", raw, ep.User)
+		}
+		if formatted := cacheepoch.FormatGlobalHeader(ep.Global); formatted != raw {
+			t.Fatalf("non-canonical global roundtrip: ParseHeader(%q) -> %+v -> %q", raw, ep, formatted)
 		}
 	})
 }
@@ -131,6 +183,13 @@ func BenchmarkFormatHeader(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = cacheepoch.FormatHeader(ep)
+	}
+}
+
+func BenchmarkFormatGlobalHeader(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = cacheepoch.FormatGlobalHeader(123456)
 	}
 }
 

@@ -297,7 +297,11 @@ func inspectArchive(data []byte, cfg config) (ooxmlMIME string, entries int, tot
 			return "", 0, 0, dupErr
 		}
 
-		inflated, entryErr := inspectArchiveEntryContent(f, cleanLower, isDir, cfg, budget-totalUncompressed)
+		entryLimit := budget - totalUncompressed
+		if cfg.maxZipEntryBytes > 0 && cfg.maxZipEntryBytes < entryLimit {
+			entryLimit = cfg.maxZipEntryBytes
+		}
+		inflated, entryErr := inspectArchiveEntryContent(f, cleanLower, isDir, cfg, entryLimit)
 		if entryErr != nil {
 			return "", 0, 0, entryErr
 		}

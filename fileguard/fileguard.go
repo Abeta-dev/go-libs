@@ -108,7 +108,10 @@ type config struct {
 	maxPayloadBytes              int64
 	maxZipEntries                int
 	maxUncompressedBytes         int64
+	maxZipEntryBytes             int64
 	maxCompressionRatio          float64
+	imagePolyglotScanBytes       int
+	textMarkupPrefixBytes        int
 	allowedMIMEs                 map[string]struct{}
 	allowlistConfigured          bool
 	requireDeclaredMatch         bool
@@ -157,6 +160,55 @@ func WithMaxUncompressedBytes(n int64) Option {
 	return func(c *config) {
 		if n > 0 {
 			c.maxUncompressedBytes = n
+		}
+	}
+}
+
+// WithMaxZipEntryBytes sets a per-entry uncompressed byte cap for ZIP/OOXML
+// archives enforced against both entry headers (UncompressedSize64) and real
+// bounded inflation (io.LimitReader(rc, entryCap+1)), preventing spoofed-header
+// entries from bypassing per-entry limits even when cumulative archive size and
+// compression ratio remain within bounds. Zero (the default) applies no separate
+// per-entry cap beyond the cumulative archive budget. Negative values are ignored.
+func WithMaxZipEntryBytes(n int64) Option {
+	return func(c *config) {
+		if n >= 0 {
+			c.maxZipEntryBytes = n
+		}
+	}
+}
+
+// WithImagePolyglotScanBytes caps polyglot active-markup scanning on verified
+// binary images (PNG, JPEG, GIF, WebP) to the leading n bytes with safe
+// truncated-XMP handling so real-world photos with compressed pixel entropy or
+// >4 KiB Adobe XMP metadata packets never false-fail while polyglot active tags
+// and scripts inside the scanned header remain rejected. Zero (the default)
+// scans the entire payload for full backward compatibility. Negative values are
+// ignored. Non-image binary formats (such as PDF and OLE2) continue scanning the
+// full payload.
+func WithImagePolyglotScanBytes(n int) Option {
+	return func(c *config) {
+		if n >= 0 {
+			c.imagePolyglotScanBytes = n
+		}
+	}
+}
+
+// WithTextMarkupPrefixBytes restricts active-markup screening on non-binary
+// text and CSV uploads to the leading n bytes after trimming leading UTF-8 BOMs,
+// whitespace, and control/format characters. It screens leading HTML comments
+// ("<!--"), active document prefixes (<!doctype, <html, <svg, <script, <?xml,
+// <?php, <?=, <iframe, <body, <head, <object, <embed, <!entity), UTF-16
+// active-document prefixes, binary magic headers (MZ, ELF, ZIP, PDF, PNG, JPEG,
+// GIF, WebP, OLE2), and http.DetectContentType on the trimmed prefix, allowing
+// legitimate CSV exports containing HTML columns (such as Shopify "Body (HTML)")
+// to pass natively while blocking HTML/SVG/PHP/binary smuggling. Zero (the
+// default) scans the entire payload for full backward compatibility. Negative
+// values are ignored.
+func WithTextMarkupPrefixBytes(n int) Option {
+	return func(c *config) {
+		if n >= 0 {
+			c.textMarkupPrefixBytes = n
 		}
 	}
 }
@@ -338,16 +390,57 @@ func normalizeMIME(raw string) string {
 
 func sniffMIME(data []byte, declared string, cfg config) (string, error) {
 	if m := matchBinaryMagic(data); m != "" {
-		if m != mimeZIP && hasPolyglotActiveMarkup(data) {
+		if m != mimeZIP && hasBinaryPolyglotMarkup(data, m, cfg) {
 			return "", fmt.Errorf("%w: active markup or script polyglot found in %s", ErrUnsafeContent, m)
 		}
 		return m, nil
+	}
+	if cfg.textMarkupPrefixBytes > 0 {
+		return sniffTextPrefixMode(data, declared, cfg)
 	}
 	if hasActiveMarkup(data) {
 		return "", fmt.Errorf("%w: active markup or script signature found", ErrUnsafeContent)
 	}
 	detected := normalizeMIME(http.DetectContentType(data))
-	if _, forbidden := dangerousDeclaredMIMEs[detected]; forbidden {
+	if isForbiddenMIME(detected) {
+		return "", fmt.Errorf("%w: detected %q", ErrUnsafeContent, detected)
+	}
+	if detected == mimeText {
+		return classifyPlainText(data, declared, cfg), nil
+	}
+	return detected, nil
+}
+
+func isImageMIME(mime string) bool {
+	return mime == mimePNG || mime == mimeJPEG || mime == mimeGIF || mime == mimeWebP
+}
+
+func isForbiddenMIME(mime string) bool {
+	_, forbidden := dangerousDeclaredMIMEs[mime]
+	return forbidden
+}
+
+func hasBinaryPolyglotMarkup(data []byte, mime string, cfg config) bool {
+	if cfg.imagePolyglotScanBytes > 0 && isImageMIME(mime) {
+		return hasPolyglotActiveMarkupBounded(data, cfg.imagePolyglotScanBytes)
+	}
+	return hasPolyglotActiveMarkup(data)
+}
+
+func sniffTextPrefixMode(data []byte, declared string, cfg config) (string, error) {
+	trimmed := trimLeadingTextProlog(data)
+	if hasTrimmedActiveDocPrefix(trimmed, cfg.textMarkupPrefixBytes) ||
+		hasUTF16ActiveDocPrefix(data, cfg.textMarkupPrefixBytes) {
+		return "", fmt.Errorf("%w: active markup or binary signature found in prefix", ErrUnsafeContent)
+	}
+	if len(trimmed) > 0 {
+		prefix := trimmed[:min(len(trimmed), cfg.textMarkupPrefixBytes)]
+		if sniffed := normalizeMIME(http.DetectContentType(prefix)); isForbiddenMIME(sniffed) {
+			return "", fmt.Errorf("%w: detected %q", ErrUnsafeContent, sniffed)
+		}
+	}
+	detected := normalizeMIME(http.DetectContentType(data))
+	if isForbiddenMIME(detected) {
 		return "", fmt.Errorf("%w: detected %q", ErrUnsafeContent, detected)
 	}
 	if detected == mimeText {

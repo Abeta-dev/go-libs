@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `cacheepoch`: Added global-only header formatting (`FormatGlobalHeader`) and opt-in `Middleware` options `WithGlobalOnly` and `WithOmitZeroUser` so unauthenticated, public, or 401 routes stamp global-only `g:<n>` headers (never `:u:0`) when no user epoch is resolved while preserving already-stamped inner headers untouched with zero duplicates; extended `ParseHeader` to parse both `g:<n>` (global-only, with `User: 0`) and `g:<n>:u:<m>` canonical wire formats.
+- `fileguard`: Added opt-in `WithImagePolyglotScanBytes` (default `0` full-buffer scan) for header-only polyglot scanning on PNG, JPEG, GIF, and WebP uploads with safe truncated-XMP handling so real-world photos with compressed entropy or >4 KiB Adobe XMP packets never false-fail while polyglots inside the scanned header remain rejected; added opt-in `WithTextMarkupPrefixBytes` (default `0` full-body scan) screening leading UTF-8 BOMs, whitespace, control/format characters, leading HTML comments, active document prefixes, UTF-16 active prefixes, binary magic headers (MZ, ELF, ZIP, PDF, PNG, JPEG, GIF, WebP, OLE2), and `http.DetectContentType` on the trimmed prefix so legitimate CSV exports containing HTML columns pass natively while blocking HTML/SVG/PHP/binary smuggling; added opt-in `WithMaxZipEntryBytes` enforcing per-entry ZIP/OOXML uncompressed byte limits against both `UncompressedSize64` headers and bounded real inflation (`io.LimitReader`) even when cumulative archive size and compression ratio stay within limits.
+
+### Fixed
+- `cacheepoch`: Updated `Middleware` response writer `Flush` to delegate through `http.NewResponseController` so Go 1.20+ `Unwrap`-only outer middleware wrappers and SSE streams flush cleanly while preserving `Unwrap`, non-premature 1xx informational status handling, and implicit empty 200 header stamping before handler return.
+
 ## [0.21.0] - 2026-12-23
 
 ### Added

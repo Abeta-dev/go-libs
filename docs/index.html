@@ -1814,8 +1814,8 @@ func main() {
         name: "cacheepoch",
         category: "http",
         coverage: "100.0%",
-        desc: "Zero-dependency global & per-user X-Cache-Epoch (g:global:u:user) HTTP cache-invalidation protocol, pluggable Store/MemoryStore, bounded LRU singleflight TTL Service, and fail-open net/http Middleware.",
-        exports: ["DefaultHeaderName", "Epochs", "FormatHeader", "ParseHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "Middleware", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader"]
+        desc: "Zero-dependency global & per-user X-Cache-Epoch (g:global:u:user or global-only g:global) HTTP cache-invalidation protocol, pluggable Store/MemoryStore, bounded LRU singleflight TTL Service, and fail-open net/http Middleware with ResponseController Flush delegation.",
+        exports: ["DefaultHeaderName", "Epochs", "FormatHeader", "FormatGlobalHeader", "ParseHeader", "Store", "MemoryStore", "NewMemoryStore", "Service", "NewService", "Middleware", "WithHeaderName", "WithUserIDFunc", "WithExposeHeader", "WithGlobalOnly", "WithOmitZeroUser"]
       },
       {
         name: "circuitbreaker",
@@ -1905,8 +1905,8 @@ func main() {
         name: "fileguard",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML masquerades, ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
-        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
+        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in header-only image polyglot scan, prefix-only text/CSV screening, legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML/PHP masquerades, per-entry & cumulative ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
+        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxZipEntryBytes", "WithImagePolyglotScanBytes", "WithTextMarkupPrefixBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
       },
       {
         name: "forwardauth",

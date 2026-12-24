@@ -14,6 +14,8 @@ type middlewareConfig struct {
 	headerName   string
 	userIDFn     func(*http.Request) string
 	exposeHeader bool
+	globalOnly   bool
+	omitZeroUser bool
 }
 
 // MiddlewareOption configures the HTTP middleware returned by Middleware.
@@ -36,7 +38,8 @@ func WithHeaderName(name string) MiddlewareOption {
 
 // WithUserIDFunc configures a request extractor that returns the authenticated
 // user ID for per-user epoch stamping. Returning an empty string stamps the
-// global epoch with u:0.
+// global epoch with u:0 by default, or global-only "g:<global>" when
+// WithOmitZeroUser(true) is enabled. Ignored when WithGlobalOnly(true) is set.
 func WithUserIDFunc(fn func(*http.Request) string) MiddlewareOption {
 	return func(c *middlewareConfig) {
 		c.userIDFn = fn
@@ -52,20 +55,48 @@ func WithExposeHeader(expose bool) MiddlewareOption {
 	}
 }
 
+// WithGlobalOnly configures the middleware to query only the global epoch
+// (skipping any WithUserIDFunc lookup) and emit global-only "g:<global>"
+// headers without a ":u:0" suffix. Already-stamped headers from an inner
+// authenticated middleware remain untouched (zero duplicate headers). Defaults
+// to false for full backward compatibility.
+func WithGlobalOnly(enabled bool) MiddlewareOption {
+	return func(c *middlewareConfig) {
+		c.globalOnly = enabled
+	}
+}
+
+// WithOmitZeroUser configures the middleware to emit global-only "g:<global>"
+// headers (omitting ":u:0") whenever no per-user epoch is resolved (anonymous,
+// public, or 401 routes where userID is empty, or authenticated users whose
+// per-user epoch is 0), while emitting "g:<global>:u:<user>" when User > 0.
+// Already-stamped headers from an inner middleware remain untouched. Defaults
+// to false for full backward compatibility.
+func WithOmitZeroUser(omit bool) MiddlewareOption {
+	return func(c *middlewareConfig) {
+		c.omitZeroUser = omit
+	}
+}
+
 // Middleware returns a stdlib net/http middleware that stamps the encoded
-// cache-invalidation epoch header ("g:<global>:u:<user>") onto HTTP responses
-// immediately before response headers are committed (WriteHeader, Write, Flush,
-// or handler completion for implicit 200 responses).
+// cache-invalidation epoch header ("g:<global>:u:<user>", or global-only
+// "g:<global>" when WithGlobalOnly or WithOmitZeroUser is enabled) onto HTTP
+// responses immediately before response headers are committed (WriteHeader,
+// Write, Flush, or handler completion for implicit 200 responses).
 //
 // Stamping lazily on header commit lets handlers that call BumpGlobal or
 // BumpUser emit the updated epoch on the very same response, preserves an
 // already-stamped header from an inner authenticated middleware when nested
-// inside a global outer middleware, and fails open on nil services or transient
-// Store errors so cache-epoch outages never break API responses.
+// inside a global outer middleware, ignores 1xx informational status codes
+// without premature stamping, delegates Flush cleanly through
+// http.NewResponseController (supporting Go 1.20+ Unwrap-only wrappers and SSE
+// streams), and fails open on nil services or transient Store errors so
+// cache-epoch outages never break API responses.
 //
 // For per-user epochs, mount Middleware after authentication middleware so
 // WithUserIDFunc can read the authenticated identity from r.Context(), or pair
-// an outer global Middleware with an inner authenticated Middleware.
+// an outer global Middleware (e.g. WithGlobalOnly(true)) with an inner
+// authenticated Middleware.
 func Middleware(svc *Service, opts ...MiddlewareOption) func(http.Handler) http.Handler {
 	cfg := middlewareConfig{
 		headerName: DefaultHeaderName,
@@ -91,6 +122,8 @@ func Middleware(svc *Service, opts ...MiddlewareOption) func(http.Handler) http.
 				headerName:   cfg.headerName,
 				userIDFn:     cfg.userIDFn,
 				exposeHeader: cfg.exposeHeader,
+				globalOnly:   cfg.globalOnly,
+				omitZeroUser: cfg.omitZeroUser,
 			}
 			next.ServeHTTP(ew, r)
 			if !ew.headerWritten {
@@ -107,6 +140,8 @@ type epochResponseWriter struct {
 	headerName    string
 	userIDFn      func(*http.Request) string
 	exposeHeader  bool
+	globalOnly    bool
+	omitZeroUser  bool
 	headerWritten bool
 }
 
@@ -138,9 +173,7 @@ func (w *epochResponseWriter) Flush() {
 	if !w.headerWritten {
 		w.WriteHeader(http.StatusOK)
 	}
-	if f, ok := w.w.(http.Flusher); ok {
-		f.Flush()
-	}
+	_ = http.NewResponseController(w.w).Flush()
 }
 
 func (w *epochResponseWriter) Unwrap() http.ResponseWriter {
@@ -159,7 +192,7 @@ func (w *epochResponseWriter) stamp() {
 	var userID string
 	if w.req != nil {
 		ctx = w.req.Context()
-		if w.userIDFn != nil {
+		if !w.globalOnly && w.userIDFn != nil {
 			userID = w.userIDFn(w.req)
 		}
 	}
@@ -167,10 +200,17 @@ func (w *epochResponseWriter) stamp() {
 	if err != nil {
 		return
 	}
-	h.Set(w.headerName, FormatHeader(ep))
+	h.Set(w.headerName, formatEpochHeader(ep, w.globalOnly, w.omitZeroUser))
 	if w.exposeHeader {
 		mergeExposeHeader(h, w.headerName)
 	}
+}
+
+func formatEpochHeader(ep Epochs, globalOnly, omitZeroUser bool) string {
+	if globalOnly || (omitZeroUser && ep.User == 0) {
+		return FormatGlobalHeader(ep.Global)
+	}
+	return FormatHeader(ep)
 }
 
 func hasControlOrNonASCII(s string) bool {

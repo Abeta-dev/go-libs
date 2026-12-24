@@ -13,8 +13,10 @@ import (
 
 func ExampleFormatHeader() {
 	fmt.Println(cacheepoch.FormatHeader(cacheepoch.Epochs{Global: 12, User: 5}))
+	fmt.Println(cacheepoch.FormatGlobalHeader(12))
 	// Output:
 	// g:12:u:5
+	// g:12
 }
 
 func ExampleParseHeader() {
@@ -23,9 +25,16 @@ func ExampleParseHeader() {
 		fmt.Println("invalid:", err)
 		return
 	}
+	globalOnly, err := cacheepoch.ParseHeader("g:12")
+	if err != nil {
+		fmt.Println("invalid:", err)
+		return
+	}
 	fmt.Printf("global=%d user=%d\n", ep.Global, ep.User)
+	fmt.Printf("global=%d user=%d\n", globalOnly.Global, globalOnly.User)
 	// Output:
 	// global=12 user=5
+	// global=12 user=0
 }
 
 func ExampleMiddleware() {
