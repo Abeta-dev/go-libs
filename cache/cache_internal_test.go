@@ -29,7 +29,8 @@ func TestCache_InternalBranches(t *testing.T) {
 	}
 
 	// 2. NewTypedCache with empty Metrics{} and nil clock option
-	tcNil := NewTypedCache[int](
+	tcNil := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU),
+		WithEvictionPolicy[int](EvictionSampledLRU),
 		WithMetrics[int](Metrics{}),
 		func(c *TypedCache[int]) { c.clock = nil },
 	)
@@ -41,10 +42,10 @@ func TestCache_InternalBranches(t *testing.T) {
 
 	// 3. findFallbackEvictionCandidate & findSampledEvictionCandidate branches
 	now := time.Now().UnixNano()
-	tcEvict := NewTypedCache[int](WithCapacity[int](2))
+	tcEvict := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](2))
 	tcEvict.evictIfNeeded("noop") // capacity > 0, size == 0
 
-	tcUnbounded := NewTypedCache[int]()
+	tcUnbounded := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](0))
 	tcUnbounded.evictIfNeeded("noop") // capacity <= 0 early return
 
 	// Empty data with artificially high size -> targetKey == nil break
@@ -74,7 +75,7 @@ func TestCache_InternalBranches(t *testing.T) {
 	// findSampledEvictionCandidate:
 	// - stride > 1 (size >= 32)
 	// - fallback when offset skips only element
-	tcStride := NewTypedCache[int](WithCapacity[int](32))
+	tcStride := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](32))
 	tcStride.size.Store(32)       // stride = 32 / 16 = 2
 	tcStride.evictOffset.Store(0) // Add(1) % 2 == 1 -> offset = 1
 	tcStride.data.Store("only-one", Item[int]{Value: 10, CreatedAt: now})
@@ -83,12 +84,12 @@ func TestCache_InternalBranches(t *testing.T) {
 	}
 
 	// findSampledEvictionCandidate with expired item and non-Item value
-	tcSample := NewTypedCache[int](WithCapacity[int](4))
+	tcSample := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](4))
 	tcSample.size.Store(2)
 	tcSample.data.Store("raw", "not-an-item")
 	_ = tcSample.findSampledEvictionCandidate("newKey", now)
 
-	tcSampleExp := NewTypedCache[int](WithCapacity[int](4))
+	tcSampleExp := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](4))
 	tcSampleExp.size.Store(1)
 	tcSampleExp.data.Store("expKey", Item[int]{Value: 1, Expiration: now - 5, CreatedAt: now})
 	if got := tcSampleExp.findSampledEvictionCandidate("newKey", now); got != "expKey" {
@@ -104,7 +105,7 @@ func TestCache_InternalBranches(t *testing.T) {
 		t.Fatal("expected error for cancelled context in getOrFetchSampledLRU")
 	}
 
-	tcCap1 := NewTypedCache[int](WithCapacity[int](1))
+	tcCap1 := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](1))
 	tcCap1.data.Store("existing2", Item[int]{Value: 1, Expiration: now - 100, CreatedAt: now - 200})
 	tcCap1.data.Store("extra", Item[int]{Value: 99, CreatedAt: now - 100})
 	tcCap1.size.Store(2) // existing2 exists (expired), so pre-swap evictIfNeeded is skipped and post-swap evictIfNeeded runs
@@ -116,7 +117,7 @@ func TestCache_InternalBranches(t *testing.T) {
 	}
 
 	// Deterministic Set post-swap over-capacity eviction branch (c.size.Load() > int64(c.capacity))
-	tcCapSet := NewTypedCache[int](WithCapacity[int](1))
+	tcCapSet := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU), WithCapacity[int](1))
 	tcCapSet.data.Store("existingSet", Item[int]{Value: 1, CreatedAt: now - 200})
 	tcCapSet.data.Store("extraSet", Item[int]{Value: 99, CreatedAt: now - 100})
 	tcCapSet.size.Store(2)
@@ -217,7 +218,7 @@ func TestLFU_FreqBucketsNoMemoryLeak(t *testing.T) {
 
 func TestSampledLRU_ConcurrentEvictionExpiryAndTagInvalidationNoDeadlock(t *testing.T) {
 	fc := clock.NewFake()
-	c := NewTypedCache[int](
+	c := NewTypedCache[int](WithEvictionPolicy[int](EvictionSampledLRU),
 		WithCapacity[int](4),
 		WithClock[int](fc),
 	)

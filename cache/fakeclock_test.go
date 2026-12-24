@@ -32,7 +32,7 @@ func TestTypedCache_WithFakeClock_TTLExpiration_AllPolicies(t *testing.T) {
 	for _, tc := range policies {
 		t.Run(tc.name, func(t *testing.T) {
 			fc := clock.NewFake()
-			c := cache.NewTypedCache[string](
+			c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 				cache.WithCapacity[string](10),
 				cache.WithEvictionPolicy[string](tc.policy),
 				cache.WithClock[string](fc),
@@ -66,7 +66,7 @@ func TestTypedCache_WithFakeClock_TTLExpiration_AllPolicies(t *testing.T) {
 
 func TestTypedCache_WithFakeClock_GetOrFetch_TTLExpiration(t *testing.T) {
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[int](
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
 		cache.WithCapacity[int](10),
 		cache.WithClock[int](fc),
 	)
@@ -114,7 +114,7 @@ func TestTypedCache_BackgroundEvictionSweeper_AllPolicies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fc := clock.NewFake()
 			evictions := &atomicCounter{}
-			c := cache.NewTypedCache[string](
+			c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 				cache.WithCapacity[string](10),
 				cache.WithEvictionPolicy[string](tc.policy),
 				cache.WithClock[string](fc),
@@ -177,7 +177,7 @@ func TestLFU_StaleMinFreqAfterExpiryStillEnforcesCapacity(t *testing.T) {
 	t.Parallel()
 
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[string](
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 		cache.WithCapacity[string](2),
 		cache.WithEvictionPolicy[string](cache.EvictionLFU),
 		cache.WithClock[string](fc),

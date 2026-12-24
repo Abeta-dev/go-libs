@@ -35,7 +35,7 @@ func TestTypedCache_GetOrFetchSWR_LifecycleAllPolicies(t *testing.T) {
 	for _, tc := range policies {
 		t.Run(tc.name, func(t *testing.T) {
 			fc := clock.NewFake()
-			c := cache.NewTypedCache[string](
+			c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 				cache.WithCapacity[string](16),
 				cache.WithEvictionPolicy[string](tc.policy),
 				cache.WithClock[string](fc),
@@ -145,7 +145,7 @@ func TestTypedCache_GetOrFetchSWR_LifecycleAllPolicies(t *testing.T) {
 
 func TestTypedCache_GetOrFetchSWR_EdgeTTLsAndErrors(t *testing.T) {
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[string](cache.WithClock[string](fc))
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU), cache.WithClock[string](fc))
 	defer c.Close()
 
 	// Pre-canceled context returns error immediately.
@@ -249,7 +249,7 @@ func TestTypedCache_GetOrFetchSWR_EdgeTTLsAndErrors(t *testing.T) {
 
 func TestTypedCache_GetOrFetchSWR_CloseCancelsAndWaits(t *testing.T) {
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[string](cache.WithClock[string](fc))
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU), cache.WithClock[string](fc))
 
 	_, _, err := c.GetOrFetchSWR(context.Background(), "k", 5*time.Second, 20*time.Second, func(context.Context) (string, error) {
 		return "v1", nil
@@ -294,7 +294,7 @@ func TestTypedCache_GetOrFetchSWR_CloseCancelsAndWaits(t *testing.T) {
 
 func TestTypedCache_GetOrFetchSWR_DeleteDuringRefreshDoesNotResurrect(t *testing.T) {
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[string](cache.WithClock[string](fc))
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU), cache.WithClock[string](fc))
 
 	_, _, _ = c.GetOrFetchSWR(context.Background(), "k", 5*time.Second, 20*time.Second, func(context.Context) (string, error) {
 		return "v1", nil
@@ -332,7 +332,7 @@ func TestTypedCache_GetOrFetchSWR_DeleteDuringRefreshDoesNotResurrect(t *testing
 func TestTypedCache_GetOrFetchSWR_SetDeletePrefixConcurrencyTimeoutAndNilFn(t *testing.T) {
 	// 1. WithMaxSWRConcurrency bounds simultaneous background refreshes non-blockingly.
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[string](
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 		cache.WithClock[string](fc),
 		cache.WithMaxSWRConcurrency[string](1),
 		cache.WithSWRRefreshTimeout[string](5*time.Second),
@@ -390,7 +390,7 @@ func TestTypedCache_GetOrFetchSWR_SetDeletePrefixConcurrencyTimeoutAndNilFn(t *t
 
 	// 2. Manual Set while background SWR refresh is in flight cancels the refresh and preserves the Set value.
 	fc2 := clock.NewFake()
-	c2 := cache.NewTypedCache[string](cache.WithClock[string](fc2))
+	c2 := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU), cache.WithClock[string](fc2))
 	_, _, _ = c2.GetOrFetchSWR(context.Background(), "kset", time.Second, 20*time.Second, func(context.Context) (string, error) {
 		return "old", nil
 	})
@@ -412,7 +412,7 @@ func TestTypedCache_GetOrFetchSWR_SetDeletePrefixConcurrencyTimeoutAndNilFn(t *t
 
 	// 3. WithSWRRefreshTimeout bounds hung background refreshes cleanly.
 	fc3 := clock.NewFake()
-	c3 := cache.NewTypedCache[string](
+	c3 := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 		cache.WithClock[string](fc3),
 		cache.WithSWRRefreshTimeout[string](20*time.Millisecond),
 	)
@@ -439,7 +439,7 @@ func TestTypedCache_GetOrFetchSWR_SetDeletePrefixConcurrencyTimeoutAndNilFn(t *t
 
 func TestTypedCache_GetOrFetchSWR_BackgroundPanicIsolated(t *testing.T) {
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[string](cache.WithClock[string](fc))
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU), cache.WithClock[string](fc))
 
 	_, _, _ = c.GetOrFetchSWR(context.Background(), "k", 5*time.Second, 20*time.Second, func(context.Context) (string, error) {
 		return "v1", nil
@@ -472,7 +472,7 @@ func TestTypedCache_GetOrFetchSWR_ZeroValue(t *testing.T) {
 }
 
 func TestTypedCache_GetOrFetchSWR_ConcurrentMissCoalescing(t *testing.T) {
-	c := cache.NewTypedCache[string]()
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU))
 	defer c.Close()
 
 	entered := make(chan struct{})

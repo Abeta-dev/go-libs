@@ -68,11 +68,11 @@ func (c *TypedCache[T]) GetOrFetchWithTags(ctx context.Context, key string, ttl 
 	}
 	switch c.policy {
 	case EvictionLRU:
-		return c.lru.GetOrFetchWithStatus(ctx, key, ttl, onStore, fetchFn)
+		return c.lru.GetOrFetchWithStatus(ctx, key, ttl, c, onStore, fetchFn)
 	case EvictionLFU:
-		return c.lfu.GetOrFetchWithStatus(ctx, key, ttl, onStore, fetchFn)
+		return c.lfu.GetOrFetchWithStatus(ctx, key, ttl, c, onStore, fetchFn)
 	case EvictionFIFO:
-		return c.fifo.GetOrFetchWithStatus(ctx, key, ttl, onStore, fetchFn)
+		return c.fifo.GetOrFetchWithStatus(ctx, key, ttl, c, onStore, fetchFn)
 	default:
 		return c.getOrFetchSampledLRU(ctx, key, ttl, tags, fetchFn)
 	}
@@ -93,10 +93,10 @@ func (c *TypedCache[T]) DeletePrefix(prefix string) int {
 	if c.swrActive.Load() > 0 {
 		c.swrMu.Lock()
 		c.cancelSWRPrefixLocked(prefix)
-		deleted = c.deletePrefixBackend(prefix)
+		c.invalidateAll(func() { deleted = c.deletePrefixBackend(prefix) })
 		c.swrMu.Unlock()
 	} else {
-		deleted = c.deletePrefixBackend(prefix)
+		c.invalidateAll(func() { deleted = c.deletePrefixBackend(prefix) })
 	}
 	for _, k := range deleted {
 		c.removeKeyTags(k)

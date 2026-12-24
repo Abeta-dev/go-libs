@@ -10,7 +10,7 @@ import (
 )
 
 func BenchmarkTTL_GetSet(b *testing.B) {
-	c := cache.NewTypedCache[int]()
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU))
 	for i := 0; i < 1000; i++ {
 		c.Set(strconv.Itoa(i), i)
 	}
@@ -25,7 +25,7 @@ func BenchmarkTTL_GetSet(b *testing.B) {
 }
 
 func BenchmarkLRU_GetSet(b *testing.B) {
-	lru := cache.NewTypedCache[int](cache.WithCapacity[int](1000), cache.WithEvictionPolicy[int](cache.EvictionLRU))
+	lru := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](1000), cache.WithEvictionPolicy[int](cache.EvictionLRU))
 	for i := 0; i < 1000; i++ {
 		lru.Set(strconv.Itoa(i), i)
 	}
@@ -40,7 +40,7 @@ func BenchmarkLRU_GetSet(b *testing.B) {
 }
 
 func BenchmarkLFU_GetSet(b *testing.B) {
-	lfu := cache.NewTypedCache[int](cache.WithCapacity[int](1000), cache.WithEvictionPolicy[int](cache.EvictionLFU))
+	lfu := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](1000), cache.WithEvictionPolicy[int](cache.EvictionLFU))
 	for i := 0; i < 1000; i++ {
 		lfu.Set(strconv.Itoa(i), i)
 	}
@@ -55,7 +55,7 @@ func BenchmarkLFU_GetSet(b *testing.B) {
 }
 
 func BenchmarkFIFO_GetSet(b *testing.B) {
-	fifo := cache.NewTypedCache[int](cache.WithCapacity[int](1000), cache.WithEvictionPolicy[int](cache.EvictionFIFO))
+	fifo := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](1000), cache.WithEvictionPolicy[int](cache.EvictionFIFO))
 	for i := 0; i < 1000; i++ {
 		fifo.Set(strconv.Itoa(i), i)
 	}
@@ -71,7 +71,7 @@ func BenchmarkFIFO_GetSet(b *testing.B) {
 
 func BenchmarkCache_CapacityEviction_Concurrent(b *testing.B) {
 	const capLimit = 100
-	c := cache.NewTypedCache[int](cache.WithCapacity[int](capLimit))
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](capLimit))
 
 	// Pre-fill cache to capacity limit
 	for i := 0; i < capLimit; i++ {

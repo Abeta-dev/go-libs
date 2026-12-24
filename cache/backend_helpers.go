@@ -30,9 +30,20 @@ func addDeadlineUnixNano(nowNano int64, d time.Duration) int64 {
 	return nowNano + dn
 }
 
+// storeGuard prevents a fetch that started before a Set, Delete or
+// invalidation of key from overwriting the newer state when it completes.
+type storeGuard interface {
+	// fetchGeneration returns the invalidation generation for key, captured
+	// before fetchFn runs.
+	fetchGeneration(key string) uint64
+	// storeIfCurrent runs store only if key has not been invalidated since gen.
+	storeIfCurrent(key string, gen uint64, store func())
+}
+
 func doSingleflight[T any](
 	ctx context.Context,
 	sf *singleflight.Group,
+	guard storeGuard,
 	key string,
 	fetchFn func(context.Context) (T, error),
 	storeFn func(T),
@@ -46,13 +57,21 @@ func doSingleflight[T any](
 				err = nil
 			}
 		}()
+		var gen uint64
+		if guard != nil {
+			gen = guard.fetchGeneration(key)
+		}
 		bgCtx := context.WithoutCancel(ctx)
 		newValue, fetchErr := fetchFn(bgCtx)
 		if fetchErr != nil {
 			var zero T
 			return zero, fetchErr
 		}
-		storeFn(newValue)
+		if guard != nil {
+			guard.storeIfCurrent(key, gen, func() { storeFn(newValue) })
+		} else {
+			storeFn(newValue)
+		}
 		return newValue, nil
 	})
 
@@ -68,10 +87,13 @@ func doSingleflight[T any](
 			var zero T
 			return zero, "", res.Err
 		}
+		// A nil result for an interface T (for example MemoryCache) must not
+		// panic on the type assertion.
+		v, _ := res.Val.(T)
 		if executed.Load() {
-			return res.Val.(T), FetchStatusMiss, nil
+			return v, FetchStatusMiss, nil
 		}
-		return res.Val.(T), FetchStatusCoalesced, nil
+		return v, FetchStatusCoalesced, nil
 	}
 }
 
@@ -135,6 +157,7 @@ func hasMapEntrySeq[N any](mu *sync.Mutex, items map[string]*N, key string, seq 
 func getOrFetchMapBackend[T any](
 	ctx context.Context,
 	sf *singleflight.Group,
+	guard storeGuard,
 	key string,
 	ttl time.Duration,
 	getFn func(string) (T, bool),
@@ -149,7 +172,7 @@ func getOrFetchMapBackend[T any](
 	if val, ok := getFn(key); ok {
 		return val, FetchStatusHit, nil
 	}
-	return doSingleflight(ctx, sf, key, fetchFn, func(newValue T) {
+	return doSingleflight(ctx, sf, guard, key, fetchFn, func(newValue T) {
 		setFn(key, newValue, ttl)
 		if onStore != nil {
 			onStore()

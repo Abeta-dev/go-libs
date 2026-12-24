@@ -4,12 +4,15 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 )
+
+var errSWRRefreshPanic = errors.New("cache: stale-while-revalidate refresh panicked")
 
 const (
 	defaultMaxSWRConcurrency = 64
@@ -54,7 +57,7 @@ func (c *TypedCache[T]) GetOrFetchSWR(
 		return meta.value, FetchStatusHit, nil
 	}
 
-	return doSingleflight(ctx, c.singleflightGroup(), key, fetchFn, func(newValue T) {
+	return doSingleflight(ctx, c.singleflightGroup(), c, key, fetchFn, func(newValue T) {
 		c.storeSWRValue(key, newValue, freshTTL, staleTTL)
 	})
 }
@@ -110,14 +113,15 @@ func (c *TypedCache[T]) storeSWRValue(key string, newValue T, freshTTL, staleTTL
 }
 
 func (c *TypedCache[T]) setAndCancelSWR(key string, value T, ttl time.Duration) {
+	set := func() { c.setValueWithMeta(key, value, ttl, 0) }
 	if c.swrActive.Load() > 0 {
 		c.swrMu.Lock()
 		c.cancelSWRFlightLocked(key)
-		c.setValueWithMeta(key, value, ttl, 0)
+		c.invalidateKey(key, set)
 		c.swrMu.Unlock()
 		return
 	}
-	c.setValueWithMeta(key, value, ttl, 0)
+	c.invalidateKey(key, set)
 }
 
 func (c *TypedCache[T]) cancelSWRFlightLocked(key string) {
@@ -237,7 +241,15 @@ func (c *TypedCache[T]) runSWRRefresh(
 		_ = recover()
 	}()
 
-	_, _, _ = c.singleflightGroup().Do(key, func() (any, error) {
+	_, _, _ = c.singleflightGroup().Do(key, func() (val any, err error) {
+		// Recover inside the flight: a GetOrFetch caller coalesced onto this
+		// refresh via DoChan would otherwise make singleflight re-panic in a
+		// new goroutine and crash the process.
+		defer func() {
+			if r := recover(); r != nil {
+				val, err = nil, errSWRRefreshPanic
+			}
+		}()
 		newValue, err := fetchFn(refreshCtx)
 		if err != nil {
 			return nil, err
