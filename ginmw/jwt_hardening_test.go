@@ -3,6 +3,7 @@
 package ginmw_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -96,4 +97,12 @@ func TestAuthMiddleware_Leeway(t *testing.T) {
 	tok := signHS256(t, claims, testJWTSecret)
 	assert.Equal(t, http.StatusUnauthorized, authStatus(t, tok))
 	assert.Equal(t, http.StatusOK, authStatus(t, tok, ginmw.WithJWTLeeway(time.Minute)))
+}
+
+// A zero TenantID is omitted from the token payload (omitzero, not omitempty,
+// which never omits a [16]byte UUID).
+func TestClaims_ZeroTenantOmitted(t *testing.T) {
+	b, err := json.Marshal(&ginmw.Claims{Email: "a@example.com"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "tenant_id")
 }

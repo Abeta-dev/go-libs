@@ -19,7 +19,7 @@ import (
 // Claims represents the JWT payload for generic multi-tenant authorization.
 type Claims struct {
 	UserID   uuid.UUID      `json:"user_id"`
-	TenantID uuid.UUID      `json:"tenant_id,omitempty"`
+	TenantID uuid.UUID      `json:"tenant_id,omitzero"`
 	Email    string         `json:"email,omitempty"`
 	Roles    []string       `json:"roles,omitempty"`
 	Custom   map[string]any `json:"custom,omitempty"`
