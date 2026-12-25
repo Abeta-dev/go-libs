@@ -179,14 +179,14 @@ func (c *lfuBackend[T]) setEntry(key string, value T, ttl time.Duration, freshUn
 
 // GetOrFetch retrieves an item or executes fetchFn under singleflight stampede protection.
 func (c *lfuBackend[T]) GetOrFetch(ctx context.Context, key string, ttl time.Duration, fetchFn func(context.Context) (T, error)) (T, error) {
-	v, _, err := c.GetOrFetchWithStatus(ctx, key, ttl, nil, fetchFn)
+	v, _, err := c.GetOrFetchWithStatus(ctx, key, ttl, nil, nil, nil, fetchFn)
 	return v, err
 }
 
 // GetOrFetchWithStatus retrieves an item or executes fetchFn under singleflight stampede protection,
 // reporting whether the result was a HIT, MISS, or COALESCED fetch.
-func (c *lfuBackend[T]) GetOrFetchWithStatus(ctx context.Context, key string, ttl time.Duration, onStore func(), fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {
-	return getOrFetchMapBackend(ctx, &c.sf, key, ttl, c.Get, c.Set, onStore, fetchFn)
+func (c *lfuBackend[T]) GetOrFetchWithStatus(ctx context.Context, key string, ttl time.Duration, guard flightGuard[T], tags []string, onStore func([]string), fetchFn func(context.Context) (T, error)) (T, FetchStatus, error) {
+	return getOrFetchMapBackend(ctx, &c.sf, guard, key, ttl, tags, c.Get, c.Set, onStore, fetchFn)
 }
 
 // Delete removes an item from the cache and reports whether it existed.

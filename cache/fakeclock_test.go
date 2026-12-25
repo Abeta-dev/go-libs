@@ -66,7 +66,7 @@ func TestTypedCache_WithFakeClock_TTLExpiration_AllPolicies(t *testing.T) {
 
 func TestTypedCache_WithFakeClock_GetOrFetch_TTLExpiration(t *testing.T) {
 	fc := clock.NewFake()
-	c := cache.NewTypedCache[int](
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
 		cache.WithCapacity[int](10),
 		cache.WithClock[int](fc),
 	)

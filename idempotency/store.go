@@ -11,6 +11,9 @@ import (
 // ErrAlreadyInProgress is returned if a client requests an operation that is currently executing.
 var ErrAlreadyInProgress = errors.New("idempotent operation already in progress")
 
+// ErrStoreFull is returned by bounded stores when capacity is exhausted by active in-progress locks.
+var ErrStoreFull = errors.New("idempotency: store capacity reached with active locks")
+
 // Response encapsulates the HTTP response to be returned to the client.
 type Response struct {
 	StatusCode int

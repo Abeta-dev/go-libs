@@ -14,9 +14,11 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// DefaultCapacity is the default maximum number of entries allowed in the cache (0 means unbounded).
-// Capacity enforcement is opt-in via WithCapacity(n).
-const DefaultCapacity = 0
+// DefaultCapacity is the default maximum number of entries allowed in a cache
+// created by NewTypedCache or NewMemoryCache. Pass
+// WithEvictionPolicy(EvictionSampledLRU) together with WithCapacity(0) for an
+// unbounded cache.
+const DefaultCapacity = 10000
 
 const (
 	numStripes         = 16
@@ -63,7 +65,7 @@ const (
 )
 
 // WithEvictionPolicy sets the eviction policy to use when capacity is exceeded.
-// Defaults to EvictionSampledLRU.
+// NewTypedCache and NewMemoryCache default to EvictionLRU.
 func WithEvictionPolicy[T any](policy EvictionPolicy) Option[T] {
 	return func(c *TypedCache[T]) {
 		c.policy = policy
@@ -99,8 +101,12 @@ func WithEvictionInterval[T any](d time.Duration) Option[T] {
 }
 
 // WithCapacity sets an upper bound on the number of entries stored in the cache.
-// When capacity is exceeded, an existing entry (the oldest or an expired entry) is evicted.
-// If maxEntries <= 0, capacity enforcement is disabled (unbounded).
+// When capacity is exceeded, an existing entry is evicted according to the
+// configured EvictionPolicy.
+//
+// For EvictionSampledLRU, maxEntries <= 0 disables capacity enforcement
+// (unbounded). For EvictionLRU, EvictionLFU, and EvictionFIFO, maxEntries <= 0
+// falls back to a bounded default of 128 entries.
 func WithCapacity[T any](maxEntries int) Option[T] {
 	return func(c *TypedCache[T]) {
 		c.capacity = maxEntries
@@ -164,6 +170,11 @@ type TypedCache[T any] struct {
 	fifo     *fifoBackend[T]
 	initOnce sync.Once
 
+	// flightStripes coordinate active fetches against Set, Delete,
+	// DeletePrefix, and InvalidateTag(s) per key stripe so stale fetches
+	// neither overwrite newer state nor attract new coalesced callers.
+	flightStripes [numStripes]flightStripe
+
 	tagMu     sync.Mutex
 	tagToKeys map[string]map[string]struct{}
 	keyToTags map[string]map[string]struct{}
@@ -222,11 +233,14 @@ func (c *TypedCache[T]) getStripe(key string) *sync.Mutex {
 	return &c.stripes[fnv32(key)%numStripes]
 }
 
-// NewTypedCache creates a new type-safe in-memory cache for type T with DefaultCapacity (unbounded).
+// NewTypedCache creates a new type-safe in-memory cache for type T. By default
+// it uses EvictionLRU bounded to DefaultCapacity entries; expired entries are
+// removed lazily on access and by LRU eviction, or eagerly with
+// WithEvictionInterval.
 func NewTypedCache[T any](opts ...Option[T]) *TypedCache[T] {
 	c := &TypedCache[T]{
 		capacity: DefaultCapacity,
-		policy:   EvictionSampledLRU,
+		policy:   EvictionLRU,
 		clock:    clock.NewReal(),
 		metrics: Metrics{
 			Hits:      metrics.NoopCounter{},
@@ -502,6 +516,8 @@ func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, tt
 		return zero, "", err
 	}
 
+	epochBefore := c.stripeEpoch(key)
+
 	// Fast path: check cache
 	if val, ok := c.data.Load(key); ok {
 		item := val.(Item[T])
@@ -514,8 +530,8 @@ func (c *TypedCache[T]) getOrFetchSampledLRU(ctx context.Context, key string, tt
 	c.metrics.Misses.Inc()
 
 	// Cache miss or expired: use singleflight to fetch
-	return doSingleflight(ctx, &c.sf, key, fetchFn, func(newValue T) {
-		c.storeSampledItem(key, newValue, ttl, tags)
+	return doSingleflight(ctx, &c.sf, c, epochBefore, key, tags, fetchFn, func(newValue T, storedTags []string) {
+		c.storeSampledItem(key, newValue, ttl, storedTags)
 	})
 }
 
@@ -578,7 +594,9 @@ func (c *TypedCache[T]) Set(key string, value T, ttl ...time.Duration) {
 	if len(ttl) > 0 {
 		d = ttl[0]
 	}
-	c.setAndCancelSWR(key, value, d)
+	s := c.lockInvalidateKey(key)
+	defer s.mu.Unlock()
+	c.setValueWithMeta(key, value, d, 0)
 	c.removeKeyTags(key)
 }
 
@@ -633,16 +651,9 @@ func (c *TypedCache[T]) Delete(key string) {
 }
 
 func (c *TypedCache[T]) deleteKey(key string) bool {
-	c.ensureInit()
-	var deleted bool
-	if c.swrActive.Load() > 0 {
-		c.swrMu.Lock()
-		c.cancelSWRFlightLocked(key)
-		deleted = c.deleteKeyBackend(key)
-		c.swrMu.Unlock()
-	} else {
-		deleted = c.deleteKeyBackend(key)
-	}
+	s := c.lockInvalidateKey(key)
+	defer s.mu.Unlock()
+	deleted := c.deleteKeyBackend(key)
 	c.removeKeyTags(key)
 	return deleted
 }

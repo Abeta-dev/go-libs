@@ -39,8 +39,8 @@ type Cache[T any] interface {
 
 | Algorithm | Policy Option | Best For | Time Complexity | Latency (ns/op) | Allocations |
 |:---|:---|:---|:---|:---|:---|
-| **Sampled LRU (Default)** | `WithEvictionPolicy(EvictionSampledLRU)` | Highly concurrent striped in-memory caching | $O(1)$ | 94.7 ns/op | 0 allocs/op |
-| **LRU (Least Recently Used)** | `WithEvictionPolicy(EvictionLRU)` | Working sets where recently accessed data is most likely to be requested again | $O(1)$ | 69.4 ns/op | 0 allocs/op |
+| **LRU (Least Recently Used, Default)** | `WithEvictionPolicy(EvictionLRU)` | Working sets where recently accessed data is most likely to be requested again (default `DefaultCapacity` = 10,000) | $O(1)$ | 69.4 ns/op | 0 allocs/op |
+| **Sampled LRU** | `WithEvictionPolicy(EvictionSampledLRU)` | Highly concurrent striped in-memory caching (pass `WithCapacity(0)` for unbounded) | $O(1)$ | 94.7 ns/op | 0 allocs/op |
 | **LFU (Least Frequently Used)** | `WithEvictionPolicy(EvictionLFU)` | High-frequency catalog items, top sellers, steady-state access patterns | $O(1)$ | 113.1 ns/op | 0 allocs/op |
 | **FIFO (First-In, First-Out)** | `WithEvictionPolicy(EvictionFIFO)` | Queue-like streams, sequential processing where recency has no bearing | $O(1)$ | 65.9 ns/op | 0 allocs/op |
 

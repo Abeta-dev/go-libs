@@ -17,7 +17,7 @@ import (
 )
 
 func TestMemoryCache_GetOrFetch(t *testing.T) {
-	c := cache.NewMemoryCache()
+	c := cache.NewMemoryCache(cache.WithEvictionPolicy[any](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	var fetchCount int32
@@ -67,7 +67,7 @@ func TestMemoryCache_GetOrFetch(t *testing.T) {
 }
 
 func TestMemoryCache_FetchError(t *testing.T) {
-	c := cache.NewMemoryCache()
+	c := cache.NewMemoryCache(cache.WithEvictionPolicy[any](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	expectedErr := errors.New("db error")
@@ -80,7 +80,7 @@ func TestMemoryCache_FetchError(t *testing.T) {
 }
 
 func TestMemoryCache_Expiration(t *testing.T) {
-	c := cache.NewMemoryCache()
+	c := cache.NewMemoryCache(cache.WithEvictionPolicy[any](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	var fetchCount int32
@@ -108,7 +108,7 @@ func TestTypedCache_Generics(t *testing.T) {
 		Name string
 	}
 
-	c := cache.NewTypedCache[User]()
+	c := cache.NewTypedCache[User](cache.WithEvictionPolicy[User](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	user, err := c.GetOrFetch(ctx, "user:1", time.Minute, func(ctx context.Context) (User, error) {
@@ -154,7 +154,7 @@ func TestCache_MetricsAndEviction(t *testing.T) {
 	misses := &safeCounter{}
 	evictions := &safeCounter{}
 
-	c := cache.NewTypedCache[string](
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 		cache.WithMetrics[string](cache.Metrics{
 			Hits:      hits,
 			Misses:    misses,
@@ -189,7 +189,7 @@ func TestCache_MetricsAndEviction(t *testing.T) {
 }
 
 func TestTypedCache_GetSetLen(t *testing.T) {
-	c := cache.NewTypedCache[string]()
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU))
 	assert.Equal(t, 0, c.Len())
 
 	// Miss on empty
@@ -438,7 +438,7 @@ func TestFIFOCache(t *testing.T) {
 }
 
 func TestTypedCache_Adversarial_ZeroTTLExpiration(t *testing.T) {
-	c := cache.NewTypedCache[string]()
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	// Set key without expiration (Expiration == 0)
@@ -456,7 +456,7 @@ func TestTypedCache_Adversarial_ZeroTTLExpiration(t *testing.T) {
 }
 
 func TestTypedCache_Adversarial_LeaderCancelDoesNotPoisonFollowers(t *testing.T) {
-	c := cache.NewTypedCache[string]()
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU))
 
 	leaderStarted := make(chan struct{})
 	var fetchCount atomic.Int32
@@ -511,7 +511,7 @@ func TestTypedCache_Adversarial_LeaderCancelDoesNotPoisonFollowers(t *testing.T)
 }
 
 func TestTypedCache_Adversarial_HighConcurrencyStampede(t *testing.T) {
-	c := cache.NewTypedCache[int]()
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	var fetchCount atomic.Int32
@@ -538,7 +538,7 @@ func TestTypedCache_Adversarial_HighConcurrencyStampede(t *testing.T) {
 
 func TestTypedCache_NoTTLEntriesSurviveEvictionSweep(t *testing.T) {
 	evictions := &safeCounter{}
-	c := cache.NewTypedCache[string](
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 		cache.WithEvictionInterval[string](10*time.Millisecond),
 		cache.WithMetrics[string](cache.Metrics{
 			Evictions: evictions,
@@ -574,7 +574,7 @@ func TestTypedCache_NoTTLEntriesSurviveEvictionSweep(t *testing.T) {
 
 func TestTypedCache_WithCapacity(t *testing.T) {
 	evictions := &safeCounter{}
-	c := cache.NewTypedCache[string](
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU),
 		cache.WithCapacity[string](3),
 		cache.WithMetrics[string](cache.Metrics{
 			Evictions: evictions,
@@ -624,7 +624,7 @@ func TestTypedCache_WithCapacity(t *testing.T) {
 
 func TestTypedCache_WithCapacity_Concurrent(t *testing.T) {
 	capacity := 10
-	c := cache.NewTypedCache[int](
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
 		cache.WithCapacity[int](capacity),
 	)
 
@@ -645,7 +645,7 @@ func TestTypedCache_WithCapacity_Concurrent(t *testing.T) {
 }
 
 func TestTypedCache_DefaultCapacity_And_O1Len(t *testing.T) {
-	c := cache.NewTypedCache[string]()
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU))
 	assert.Equal(t, 0, c.Len())
 
 	// Add items and verify atomic size tracking
@@ -666,27 +666,42 @@ func TestTypedCache_DefaultCapacity_And_O1Len(t *testing.T) {
 	assert.Equal(t, 1, c.Len())
 }
 
-func TestTypedCache_DefaultCapacityUnbounded(t *testing.T) {
-	assert.Equal(t, 0, cache.DefaultCapacity)
+// Regression for review finding 17: the default cache is bounded LRU, so
+// writing more than DefaultCapacity keys evicts the least recently used.
+func TestTypedCache_DefaultCapacityBoundedLRU(t *testing.T) {
+	assert.Equal(t, 10000, cache.DefaultCapacity)
 
 	c := cache.NewTypedCache[int]()
 	const total = 12000
 	for i := 0; i < total; i++ {
 		c.Set(strconv.Itoa(i), i)
+		if i == 0 {
+			continue
+		}
+		// Keep key "0" hot so LRU (not insertion order) decides eviction.
+		_, _ = c.Get("0")
 	}
 
-	assert.Equal(t, total, c.Len(), "Default cache should be unbounded (capacity=0)")
-	for i := 0; i < total; i += 1000 {
-		val, ok := c.Get(strconv.Itoa(i))
-		assert.True(t, ok)
-		assert.Equal(t, i, val)
+	assert.Equal(t, cache.DefaultCapacity, c.Len())
+	_, ok := c.Get("0")
+	assert.True(t, ok, "recently used key must survive")
+	_, ok = c.Get("1")
+	assert.False(t, ok, "least recently used key must be evicted")
+	val, ok := c.Get(strconv.Itoa(total - 1))
+	assert.True(t, ok)
+	assert.Equal(t, total-1, val)
+
+	unbounded := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](0))
+	for i := 0; i < total; i++ {
+		unbounded.Set(strconv.Itoa(i), i)
 	}
+	assert.Equal(t, total, unbounded.Len(), "capacity 0 on SampledLRU stays unbounded when asked for explicitly")
 }
 
 func TestTypedCache_Len_ConcurrentSetDelete_NoDrift(t *testing.T) {
 	runTest := func(name string, opts ...cache.Option[int]) {
 		t.Run(name, func(t *testing.T) {
-			c := cache.NewTypedCache[int](opts...)
+			c := cache.NewTypedCache[int](append([]cache.Option[int]{cache.WithEvictionPolicy[int](cache.EvictionSampledLRU)}, opts...)...)
 			var wg sync.WaitGroup
 			workers := 20
 			opsPerWorker := 300
@@ -718,14 +733,14 @@ func TestTypedCache_Len_ConcurrentSetDelete_NoDrift(t *testing.T) {
 		})
 	}
 
-	runTest("Unbounded")
+	runTest("Unbounded", cache.WithCapacity[int](0))
 	runTest("BoundedCapacity", cache.WithCapacity[int](15))
 }
 
 func TestTypedCache_UniformEvictionSampling(t *testing.T) {
 	evictions := &safeCounter{}
 	capacity := 30
-	c := cache.NewTypedCache[int](
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU),
 		cache.WithCapacity[int](capacity),
 		cache.WithMetrics[int](cache.Metrics{
 			Evictions: evictions,

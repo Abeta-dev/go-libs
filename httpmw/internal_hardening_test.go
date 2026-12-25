@@ -50,6 +50,19 @@ func TestInternalHardening_MetricsSampleAndMemoryIdempotencyBounds(t *testing.T)
 			len(zeroStore.records), zeroStore.order.Len(), len(zeroStore.elements))
 	}
 
+	// Active IN_PROGRESS lock is preferred to survive over COMPLETED entries at capacity.
+	prefStore := &MemoryIdempotencyStore{maxEntries: 2}
+	_, _, _ = prefStore.Lock(context.Background(), "active-lock")
+	_, _, _ = prefStore.Lock(context.Background(), "completed-entry")
+	_ = prefStore.Save(context.Background(), "completed-entry", IdempotencyResponse{StatusCode: 200})
+	_, _, _ = prefStore.Lock(context.Background(), "new-entry") // must evict completed-entry, keeping active-lock
+	if exists, rec, err := prefStore.Lock(context.Background(), "active-lock"); err != nil || !exists || rec.Status != IdempotencyStatusInProgress {
+		t.Fatalf("active IN_PROGRESS lock was evicted ahead of completed entry: exists=%t rec=%+v err=%v", exists, rec, err)
+	}
+	if _, ok := prefStore.records["completed-entry"]; ok {
+		t.Fatal("expected completed-entry to be evicted before active-lock")
+	}
+
 	// Ghost-key live-lock eviction regression PoC:
 	// Lock+Unlock "victim", fill capacity, re-Lock "victim", insert next key -> "victim" MUST stay locked.
 	ghostStore := &MemoryIdempotencyStore{maxEntries: 2}
@@ -138,5 +151,20 @@ func TestInternalHardening_RecordRouteDoubleCheckAt512thRoute(t *testing.T) {
 	if burstSnap.RouteCounts["/route-512"] != workers || burstSnap.RouteCounts[overflowRouteLabel] != 0 {
 		t.Fatalf("concurrent 512th route race failed: route512=%d overflow=%d",
 			burstSnap.RouteCounts["/route-512"], burstSnap.RouteCounts[overflowRouteLabel])
+	}
+}
+
+func TestIdempotencyStoreAdapter_Delete(t *testing.T) {
+	mem := NewMemoryIdempotencyStore()
+	a := idempotencyStoreAdapter{mem}
+	ctx := context.Background()
+	if _, _, err := a.Lock(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Delete(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if exists, _, _ := mem.Lock(ctx, "k"); exists {
+		t.Fatal("expected key to be deleted")
 	}
 }
