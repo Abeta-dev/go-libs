@@ -110,7 +110,7 @@ func TestCORS_AllowMethodsContainsPUT(t *testing.T) {
 // ── JWT ───────────────────────────────────────────────────────────────────────
 
 func TestAuthMiddleware_MissingToken(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 	r := newRouter(ginmw.AuthMiddleware())
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/test", nil)
@@ -119,7 +119,7 @@ func TestAuthMiddleware_MissingToken(t *testing.T) {
 }
 
 func TestAuthMiddleware_InvalidToken(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 	r := newRouter(ginmw.AuthMiddleware())
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/test", nil)
@@ -129,7 +129,7 @@ func TestAuthMiddleware_InvalidToken(t *testing.T) {
 }
 
 func TestAuthMiddleware_ValidToken(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 
 	claims := &ginmw.Claims{
 		Email: "admin@example.com",
@@ -155,7 +155,7 @@ func TestAuthMiddleware_ValidToken(t *testing.T) {
 }
 
 func TestGenerateToken_PreservesRegisteredClaims(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 
 	nbf := time.Now().Add(-1 * time.Minute)
 	claims := &ginmw.Claims{
@@ -185,7 +185,7 @@ func TestGenerateToken_PreservesRegisteredClaims(t *testing.T) {
 	// Verify by parsing token back
 	parsedClaims := &ginmw.Claims{}
 	token, err := jwt.ParseWithClaims(tokenStr, parsedClaims, func(token *jwt.Token) (interface{}, error) {
-		return []byte("test-secret"), nil
+		return []byte(testJWTSecret), nil
 	})
 	require.NoError(t, err)
 	require.True(t, token.Valid)
@@ -218,7 +218,7 @@ func TestClaims_Methods(t *testing.T) {
 }
 
 func TestAuthMiddleware_BearerCaseInsensitive(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 	claims := &ginmw.Claims{Email: "test@x.com", Roles: []string{"CLIENT_ADMIN"}}
 	token, _ := ginmw.GenerateToken(claims, 15)
 
@@ -231,7 +231,7 @@ func TestAuthMiddleware_BearerCaseInsensitive(t *testing.T) {
 }
 
 func TestAuthMiddleware_QueryToken_DefaultRejected(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 	claims := &ginmw.Claims{Email: "query@example.com"}
 	token, err := ginmw.GenerateToken(claims, 15)
 	require.NoError(t, err)
@@ -245,7 +245,7 @@ func TestAuthMiddleware_QueryToken_DefaultRejected(t *testing.T) {
 }
 
 func TestAuthMiddleware_QueryToken_Allowed(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 	claims := &ginmw.Claims{Email: "ws@example.com"}
 	token, err := ginmw.GenerateToken(claims, 15)
 	require.NoError(t, err)
@@ -267,7 +267,7 @@ func TestAuthMiddleware_QueryToken_Allowed(t *testing.T) {
 }
 
 func TestAuthMiddleware_NonBearerHeader(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 	claims := &ginmw.Claims{Email: "ws@example.com"}
 	token, err := ginmw.GenerateToken(claims, 15)
 	require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestAuthMiddleware_NonBearerHeader(t *testing.T) {
 }
 
 func TestAuthMiddleware_InvalidSigningMethods(t *testing.T) {
-	ginmw.SetJWTSecret("test-secret")
+	ginmw.SetJWTSecret(testJWTSecret)
 
 	// 1. "none" algorithm attack
 	claims := &ginmw.Claims{Email: "attacker@example.com"}
@@ -308,7 +308,7 @@ func TestAuthMiddleware_InvalidSigningMethods(t *testing.T) {
 
 	// 2. Algorithm confusion / substitution: HS384 instead of HS256
 	hs384Token := jwt.NewWithClaims(jwt.SigningMethodHS384, claims)
-	hs384Str, err := hs384Token.SignedString([]byte("test-secret"))
+	hs384Str, err := hs384Token.SignedString([]byte(testJWTSecret))
 	require.NoError(t, err)
 
 	w2 := httptest.NewRecorder()
@@ -321,7 +321,7 @@ func TestAuthMiddleware_InvalidSigningMethods(t *testing.T) {
 
 func TestJWTSecret_Validation(t *testing.T) {
 	// Restore secret after this test
-	defer ginmw.SetJWTSecret("test-secret")
+	defer ginmw.SetJWTSecret(testJWTSecret)
 
 	// 1. SetJWTSecret empty string rejected
 	err := ginmw.SetJWTSecret("")
@@ -346,7 +346,7 @@ func TestJWTSecret_Validation(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "UNAUTHORIZED")
 
 	// 4. Valid secret setting succeeds
-	err = ginmw.SetJWTSecret("new-secret")
+	err = ginmw.SetJWTSecret("new-secret-that-is-at-least-32-bytes")
 	assert.NoError(t, err)
 }
 
