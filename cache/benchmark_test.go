@@ -10,7 +10,7 @@ import (
 )
 
 func BenchmarkTTL_GetSet(b *testing.B) {
-	c := cache.NewTypedCache[int]()
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU))
 	for i := 0; i < 1000; i++ {
 		c.Set(strconv.Itoa(i), i)
 	}
@@ -71,7 +71,7 @@ func BenchmarkFIFO_GetSet(b *testing.B) {
 
 func BenchmarkCache_CapacityEviction_Concurrent(b *testing.B) {
 	const capLimit = 100
-	c := cache.NewTypedCache[int](cache.WithCapacity[int](capLimit))
+	c := cache.NewTypedCache[int](cache.WithEvictionPolicy[int](cache.EvictionSampledLRU), cache.WithCapacity[int](capLimit))
 
 	// Pre-fill cache to capacity limit
 	for i := 0; i < capLimit; i++ {

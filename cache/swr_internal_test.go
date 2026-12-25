@@ -12,7 +12,7 @@ import (
 func TestSpawnSWRRefresh_SkipsDeletedOrReplacedEntry(t *testing.T) {
 	t.Parallel()
 
-	c := NewTypedCache[string]()
+	c := NewTypedCache[string](WithEvictionPolicy[string](EvictionSampledLRU))
 	defer c.Close()
 
 	c.Set("k", "v1", time.Minute)
