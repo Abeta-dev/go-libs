@@ -47,8 +47,11 @@ type tbBucket struct {
 }
 
 // NewTokenBucket creates a rate limiter using the Token Bucket algorithm.
-// - capacity: the maximum burst size (max number of tokens in the bucket)
-// - refillRate: duration to add 1 token to the bucket (e.g. 100ms for 10 req/s)
+//   - capacity: the maximum burst size (max number of tokens in the bucket)
+//   - refillRate: duration to add 1 token to the bucket (e.g. 100ms for 10 req/s)
+//
+// By default at most DefaultMaxKeys buckets are kept in memory using LRU
+// eviction; pass WithMaxKeys to override the cap.
 func NewTokenBucket(capacity int, refillRate time.Duration, opts ...Option) *TokenBucketLimiter {
 	if capacity <= 0 {
 		capacity = 1
@@ -57,7 +60,7 @@ func NewTokenBucket(capacity int, refillRate time.Duration, opts ...Option) *Tok
 		refillRate = time.Second
 	}
 
-	var cfg options
+	cfg := options{maxKeys: DefaultMaxKeys}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -91,6 +94,9 @@ func (l *TokenBucketLimiter) initDefaults() {
 	if l.refillRate <= 0 {
 		l.refillRate = time.Second
 	}
+	if l.maxKeys <= 0 {
+		l.maxKeys = DefaultMaxKeys
+	}
 	if l.clock == nil {
 		l.clock = clock.NewReal()
 	}
@@ -106,16 +112,6 @@ func (l *TokenBucketLimiter) initDefaults() {
 }
 
 func (l *TokenBucketLimiter) acquireBucket(key string) (*tbBucket, clock.Clock, int, time.Duration) {
-	l.mu.RLock()
-	if l.buckets != nil && l.maxKeys <= 0 {
-		if b, ok := l.buckets[key]; ok {
-			clk, capVal, rate := l.clock, l.capacity, l.refillRate
-			l.mu.RUnlock()
-			return b, clk, capVal, rate
-		}
-	}
-	l.mu.RUnlock()
-
 	if l.preLockHook != nil {
 		l.preLockHook()
 	}
@@ -123,17 +119,20 @@ func (l *TokenBucketLimiter) acquireBucket(key string) (*tbBucket, clock.Clock, 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	l.initDefaults()
-	l.maybeGC()
+	if l.buckets == nil {
+		l.initDefaults()
+	}
 
 	if b, ok := l.buckets[key]; ok {
-		if b.elem != nil {
+		if b.elem != nil && b.elem != l.order.Back() {
 			l.order.MoveToBack(b.elem)
 		}
 		return b, l.clock, l.capacity, l.refillRate
 	}
 
-	if l.maxKeys > 0 && len(l.buckets) >= l.maxKeys {
+	l.maybeGC()
+
+	if len(l.buckets) >= l.maxKeys {
 		l.evictOldest()
 	}
 

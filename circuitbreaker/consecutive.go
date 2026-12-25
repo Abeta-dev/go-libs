@@ -111,8 +111,9 @@ func (cb *ConsecutiveBreaker) transition(to State) func() {
 }
 
 // Execute runs the function if the circuit is closed or half-open.
-// It checks ctx.Err() prior to admission and propagates context errors during execution
-// without incrementing the failure counter on pre-admission cancellation.
+// It checks ctx.Err() prior to admission without incrementing the failure
+// counter on pre-admission cancellation, and then returns req's own result: a
+// call that succeeded is reported as a success even if ctx expired meanwhile.
 func (cb *ConsecutiveBreaker) Execute(ctx context.Context, req func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -134,20 +135,20 @@ func (cb *ConsecutiveBreaker) Execute(ctx context.Context, req func() error) err
 		}
 	}()
 
+	// A call that succeeded is recorded and reported as a success even if ctx
+	// expired meanwhile: reporting ctx.Err() would make callers retry an
+	// operation (a payment, a POST) that has already completed.
 	err := req()
-	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
-	}
 
 	cb.mu.Lock()
-	notify, recErr := cb.recordResult(isProbe, err)
+	notify := cb.recordResult(isProbe, err)
 	cb.mu.Unlock()
 
 	if notify != nil {
 		notify()
 	}
 
-	return recErr
+	return err
 }
 
 func (cb *ConsecutiveBreaker) onPanic(isProbe bool) {
@@ -156,9 +157,11 @@ func (cb *ConsecutiveBreaker) onPanic(isProbe bool) {
 	now := cb.clock.Now()
 	if isProbe {
 		cb.decrementHalfOpen()
-		cb.openedAt = now
-		cb.metrics.Failures.Inc()
-		notify = cb.transition(StateOpen)
+		if cb.state == StateHalfOpen {
+			cb.openedAt = now
+			cb.metrics.Failures.Inc()
+			notify = cb.transition(StateOpen)
+		}
 	} else if cb.state == StateClosed {
 		cb.failures++
 		cb.metrics.Failures.Inc()
@@ -174,41 +177,41 @@ func (cb *ConsecutiveBreaker) onPanic(isProbe bool) {
 	}
 }
 
-func (cb *ConsecutiveBreaker) recordResult(isProbe bool, err error) (func(), error) {
+func (cb *ConsecutiveBreaker) recordResult(isProbe bool, err error) func() {
 	now := cb.clock.Now()
 	if isProbe {
 		cb.decrementHalfOpen()
+		if cb.state != StateHalfOpen {
+			return nil
+		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				return nil, err
+				return nil
 			}
 			cb.openedAt = now
 			cb.metrics.Failures.Inc()
-			notify := cb.transition(StateOpen)
-			return notify, err
+			return cb.transition(StateOpen)
 		}
 		cb.failures = 0
-		notify := cb.transition(StateClosed)
-		return notify, nil
+		return cb.transition(StateClosed)
 	}
 
 	if cb.state == StateClosed {
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				return nil, err
+				return nil
 			}
 			cb.failures++
 			cb.metrics.Failures.Inc()
 			if cb.failures >= cb.maxFailures {
 				cb.openedAt = now
-				notify := cb.transition(StateOpen)
-				return notify, err
+				return cb.transition(StateOpen)
 			}
-			return nil, err
+			return nil
 		}
 		cb.failures = 0
 	}
-	return nil, err
+	return nil
 }
 
 func (cb *ConsecutiveBreaker) decrementHalfOpen() {

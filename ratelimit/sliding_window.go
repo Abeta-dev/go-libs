@@ -48,8 +48,11 @@ type swEntry struct {
 }
 
 // NewSlidingWindow creates a rate limiter using the Sliding Window Counter algorithm.
-// - limit: maximum number of requests allowed within any sliding window
-// - window: duration of the sliding window
+//   - limit: maximum number of requests allowed within any sliding window
+//   - window: duration of the sliding window
+//
+// By default at most DefaultMaxKeys entries are kept in memory using LRU
+// eviction; pass WithMaxKeys to override the cap.
 func NewSlidingWindow(limit int, window time.Duration, opts ...Option) *SlidingWindowLimiter {
 	if limit <= 0 {
 		limit = 1
@@ -58,7 +61,7 @@ func NewSlidingWindow(limit int, window time.Duration, opts ...Option) *SlidingW
 		window = time.Minute
 	}
 
-	var cfg options
+	cfg := options{maxKeys: DefaultMaxKeys}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -92,6 +95,9 @@ func (l *SlidingWindowLimiter) initDefaults() {
 	if l.window <= 0 {
 		l.window = time.Minute
 	}
+	if l.maxKeys <= 0 {
+		l.maxKeys = DefaultMaxKeys
+	}
 	if l.clock == nil {
 		l.clock = clock.NewReal()
 	}
@@ -107,16 +113,6 @@ func (l *SlidingWindowLimiter) initDefaults() {
 }
 
 func (l *SlidingWindowLimiter) acquireEntry(key string) (*swEntry, clock.Clock, int, time.Duration) {
-	l.mu.RLock()
-	if l.windows != nil && l.maxKeys <= 0 {
-		if e, ok := l.windows[key]; ok {
-			clk, lim, win := l.clock, l.limit, l.window
-			l.mu.RUnlock()
-			return e, clk, lim, win
-		}
-	}
-	l.mu.RUnlock()
-
 	if l.preLockHook != nil {
 		l.preLockHook()
 	}
@@ -124,17 +120,20 @@ func (l *SlidingWindowLimiter) acquireEntry(key string) (*swEntry, clock.Clock, 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	l.initDefaults()
-	l.maybeGC()
+	if l.windows == nil {
+		l.initDefaults()
+	}
 
 	if e, ok := l.windows[key]; ok {
-		if e.elem != nil {
+		if e.elem != nil && e.elem != l.order.Back() {
 			l.order.MoveToBack(e.elem)
 		}
 		return e, l.clock, l.limit, l.window
 	}
 
-	if l.maxKeys > 0 && len(l.windows) >= l.maxKeys {
+	l.maybeGC()
+
+	if len(l.windows) >= l.maxKeys {
 		l.evictOldest()
 	}
 

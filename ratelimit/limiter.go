@@ -50,9 +50,11 @@ type KeyFunc func(r *http.Request) string
 // OnLimitHandler handles rate-limited HTTP requests with the computed retry-after duration.
 type OnLimitHandler func(w http.ResponseWriter, r *http.Request, retryAfter time.Duration)
 
-// DefaultKeyFunc extracts the client IP address from the request.
+// DefaultKeyFunc extracts the client IP address from the request, masking IPv6
+// clients to their /64 prefix (DefaultIPv6PrefixBits) to match the default
+// middleware key strategy.
 func DefaultKeyFunc(r *http.Request) string {
-	return RealIP(r)
+	return realIPWithConfig(r, realIPConfig{ipv6PrefixBits: DefaultIPv6PrefixBits})
 }
 
 // NewWithLimiter creates standard net/http middleware using any Limiter implementation.
@@ -70,18 +72,34 @@ func NewWithLimiter(limiter Limiter, keyFunc ...KeyFunc) func(http.Handler) http
 // WithTrustedProxies, WithTrustedPlatformHeader, WithServerlessPlatformHeader,
 // WithIgnoreXRealIP, WithStrictXFFSuffix, WithIPv6PrefixMask).
 //
-// When WithMaxKeys is supplied and limiter implements MaxKeysSetter (including
-// *TokenBucketLimiter and *SlidingWindowLimiter), SetMaxKeys is applied to
-// bound in-memory key cardinality. External limiters that do not implement
-// MaxKeysSetter manage their own storage bounds.
+// By default IPv6 client addresses are masked to their /64 prefix
+// (DefaultIPv6PrefixBits; pass WithIPv6PrefixMask(128) for exact host keys).
+// When WithMaxKeys is supplied explicitly and limiter implements MaxKeysSetter
+// (including *TokenBucketLimiter and *SlidingWindowLimiter), SetMaxKeys is
+// applied to override the limiter's key-capacity bound; otherwise the limiter's
+// own bound is preserved (DefaultMaxKeys for NewTokenBucket/NewSlidingWindow).
+// External limiters that do not implement MaxKeysSetter manage their own
+// storage bounds.
 func NewWithLimiterOptions(limiter Limiter, opts ...Option) Middleware {
 	cfg := applyOptions(opts)
 	return buildLimiterMiddleware(limiter, cfg)
 }
 
+// DefaultMaxKeys is the default cap on per-key buckets kept by the in-memory
+// limiters; the least recently used keys are evicted beyond it.
+const DefaultMaxKeys = 100_000
+
+// DefaultIPv6PrefixBits is the default prefix length IPv6 client addresses are
+// masked to before keying, so one subscriber allocation cannot rotate host
+// bits to get a fresh bucket per address. Use WithIPv6PrefixMask(128) to key
+// on exact addresses.
+const DefaultIPv6PrefixBits = 64
+
 func applyOptions(opts []Option) options {
 	cfg := options{
 		limitHeaders: true,
+		maxKeys:      DefaultMaxKeys,
+		realIP:       realIPConfig{ipv6PrefixBits: DefaultIPv6PrefixBits},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -109,7 +127,7 @@ func buildLimiterMiddleware(limiter Limiter, cfg options) Middleware {
 		}
 	}
 
-	if cfg.maxKeys > 0 {
+	if cfg.maxKeysSet {
 		if mk, ok := limiter.(MaxKeysSetter); ok {
 			mk.SetMaxKeys(cfg.maxKeys)
 		}

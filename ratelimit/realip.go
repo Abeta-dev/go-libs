@@ -414,7 +414,7 @@ func applyIPv6PrefixMask(ip string, bits int) string {
 	if err != nil {
 		return ip
 	}
-	addr = addr.Unmap()
+	addr = addr.Unmap().WithZone("")
 	if !addr.Is6() {
 		return ip
 	}

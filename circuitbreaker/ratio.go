@@ -147,8 +147,9 @@ func (rb *RatioBreaker) transition(to State) func() {
 }
 
 // Execute runs the function if permitted by the current circuit breaker state.
-// It checks ctx.Err() prior to admission and propagates context errors during execution
-// without incrementing the failure counter on pre-admission cancellation.
+// It checks ctx.Err() prior to admission without incrementing the failure
+// counter on pre-admission cancellation, and then returns req's own result: a
+// call that succeeded is reported as a success even if ctx expired meanwhile.
 func (rb *RatioBreaker) Execute(ctx context.Context, req func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -170,10 +171,10 @@ func (rb *RatioBreaker) Execute(ctx context.Context, req func() error) error {
 		}
 	}()
 
+	// A call that succeeded is recorded and reported as a success even if ctx
+	// expired meanwhile: reporting ctx.Err() would make callers retry an
+	// operation (a payment, a POST) that has already completed.
 	err := req()
-	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
-	}
 
 	rb.mu.Lock()
 	notify := rb.recordResult(isProbe, err, rb.clock.Now())
@@ -192,9 +193,11 @@ func (rb *RatioBreaker) onPanic(isProbe bool) {
 	now := rb.clock.Now()
 	if isProbe {
 		rb.decrementHalfOpen()
-		rb.openedAt = now
-		rb.metrics.Failures.Inc()
-		notify = rb.transition(StateOpen)
+		if rb.state == StateHalfOpen {
+			rb.openedAt = now
+			rb.metrics.Failures.Inc()
+			notify = rb.transition(StateOpen)
+		}
 	} else if rb.state == StateClosed {
 		rb.records = append(rb.records, reqRecord{
 			ts:     now,
@@ -221,6 +224,9 @@ func (rb *RatioBreaker) decrementHalfOpen() {
 func (rb *RatioBreaker) recordResult(isProbe bool, err error, now time.Time) func() {
 	if isProbe {
 		rb.decrementHalfOpen()
+		if rb.state != StateHalfOpen {
+			return nil
+		}
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
