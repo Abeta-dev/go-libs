@@ -47,6 +47,9 @@ func TestSignAndVerifySignature(t *testing.T) {
 	if hmacauth.VerifySignature(secret, "POST", "/api/sync", "1700000000", "nonce-1", nil, "not-valid-hex!") {
 		t.Fatal("expected malformed hex signature to fail")
 	}
+	if hmacauth.VerifySignature(secret, "POST", "/api/sync", "1700000000", "nonce-1", nil, strings.Repeat("zz", 32)) {
+		t.Fatal("expected 64-char non-hex signature to fail")
+	}
 	if hmacauth.VerifySignature(secret, "POST", "/api/sync", "1700000000", "nonce-1", []byte(`{"tampered":true}`), sig) {
 		t.Fatal("expected tampered body to fail")
 	}
@@ -76,16 +79,23 @@ func TestNonceStore_SlidingWindowBoundedAndConcurrent(t *testing.T) {
 	if !store.CheckAndRemember("b", base.Add(time.Second)) {
 		t.Fatal("expected b accepted")
 	}
-	// Inserting c evicts oldest (a)
-	if !store.CheckAndRemember("c", base.Add(2*time.Second)) {
-		t.Fatal("expected c accepted")
+	// Regression for review finding 10: a full store refuses new nonces
+	// instead of evicting live ones (which would let a and b be replayed).
+	if store.CheckAndRemember("c", base.Add(2*time.Second)) {
+		t.Fatal("expected c refused while the store is full of live nonces")
 	}
-	if !store.CheckAndRemember("a", base.Add(3*time.Second)) {
-		t.Fatal("expected evicted a to be accepted again")
+	if err := store.Check("c", base.Add(2*time.Second)); !errors.Is(err, hmacauth.ErrNonceStoreFull) {
+		t.Fatalf("expected ErrNonceStoreFull, got %v", err)
 	}
-	// Advance past TTL: c expires while a remains unexpired
-	if !store.CheckAndRemember("c", base.Add(12*time.Second)) {
-		t.Fatal("expected expired c to be accepted again")
+	if err := store.Check("a", base.Add(3*time.Second)); !errors.Is(err, hmacauth.ErrNonceReplay) {
+		t.Fatalf("expected live nonce a to stay a replay, got %v", err)
+	}
+	// Advance past a's TTL: a expires, freeing room for c
+	if !store.CheckAndRemember("c", base.Add(10*time.Second)) {
+		t.Fatal("expected c accepted once a expired")
+	}
+	if !store.CheckAndRemember("a", base.Add(11*time.Second+time.Millisecond)) {
+		t.Fatal("expected expired a to be accepted again once b expired")
 	}
 
 	// Concurrent stress for race detector
