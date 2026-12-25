@@ -611,3 +611,101 @@ func TestIdempotency_KeysAreScopedPerCaller(t *testing.T) {
 		t.Fatalf("expected 413 + nosniff, got code=%d nosniff=%q", recBig.Code, recBig.Header().Get("X-Content-Type-Options"))
 	}
 }
+
+// Regression: with no membership verifier, a client-supplied tenant header or
+// query parameter must not be bound as verified (review finding 7).
+func TestRequireTenant_NoVerifier_RejectsClientSuppliedTenant(t *testing.T) {
+	called := false
+	h := httpmw.RequireTenant()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	reqHdr := httptest.NewRequest(http.MethodGet, "/t", nil)
+	reqHdr.Header.Set(httpmw.DefaultTenantHeader, "victim")
+	for _, req := range []*http.Request{reqHdr, httptest.NewRequest(http.MethodGet, "/t?tenant_id=victim", nil)} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 without verifier, got %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if called {
+		t.Fatal("handler must not run for an unverified client-supplied tenant")
+	}
+
+	// A tenant already bound by a trusted upstream layer is still admitted.
+	reqCtx := httptest.NewRequest(http.MethodGet, "/t", nil)
+	reqCtx = reqCtx.WithContext(httpmw.WithTenantContext(reqCtx.Context(), "bound"))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqCtx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for bound tenant, got %d", rec.Code)
+	}
+}
+
+// With a verifier configured but no tenant anywhere, RequireTenant rejects.
+func TestRequireTenant_VerifierNoTenant_Rejects(t *testing.T) {
+	h := httpmw.RequireTenant(httpmw.WithMembershipChecker(func(context.Context, string, string) (bool, error) {
+		return true, nil
+	}))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/t", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options: nosniff, got %q", rec.Header().Get("X-Content-Type-Options"))
+	}
+}
+
+func TestRequireTenant_HardeningValidationBypassAndQuerySmuggling(t *testing.T) {
+	t.Parallel()
+
+	// 1. Nil request safety & percent-encoded duplicate query param detection.
+	if msg := httpmw.CheckDuplicateTenantSources(nil, "x-tenant-id", "tenant_id"); msg != "" {
+		t.Fatalf("expected empty message for nil request, got %q", msg)
+	}
+	reqPct := httptest.NewRequest(http.MethodGet, "/t?tenant%5Fid=t1&tenant%5Fid=t2", nil)
+	if msg := httpmw.CheckDuplicateTenantSources(reqPct, "x-tenant-id", "tenant_id"); msg == "" {
+		t.Fatal("expected duplicate detection for percent-encoded query param key")
+	}
+
+	// 2. IsValidTenantID rejects invalid UTF-8, BiDi override, zero-width, and BOM.
+	for _, bad := range []string{"\xff\xfe", "t\u202eid", "t\u200bid", "\ufefft1", "\nt1", "t1\r"} {
+		if httpmw.IsValidTenantID(bad) {
+			t.Fatalf("IsValidTenantID accepted invalid tenant %q", bad)
+		}
+	}
+
+	// 3. Leading/trailing CR/LF in query param is rejected (not silently trimmed away).
+	hUnver := httpmw.RequireTenant(httpmw.WithUnverifiedTenantHeader())(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+	)
+	recCRLF := httptest.NewRecorder()
+	hUnver.ServeHTTP(recCRLF, httptest.NewRequest(http.MethodGet, "/t?tenant_id=%0at1%0d", nil))
+	if recCRLF.Code != http.StatusBadRequest || recCRLF.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected 400 + nosniff for CRLF tenant, got %d hdr=%q", recCRLF.Code, recCRLF.Header().Get("X-Content-Type-Options"))
+	}
+
+	// 4. Bypass role switches to requested header even without a verifier when context carries a home tenant.
+	var sawTenant string
+	hBypass := httpmw.RequireTenant(
+		httpmw.WithBypassRoles("PLATFORM_ADMIN"),
+		httpmw.WithPrincipalExtractor(func(r *http.Request) tenantguard.Principal {
+			return tenantguard.Principal{Roles: []string{r.Header.Get("X-Role")}}
+		}),
+	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawTenant = httpmw.TenantIDFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+	reqBypass := httptest.NewRequest(http.MethodGet, "/t?other=1", nil)
+	reqBypass = reqBypass.WithContext(httpmw.WithTenantContext(reqBypass.Context(), "home-tenant"))
+	reqBypass.Header.Set("X-Role", "platform_admin")
+	reqBypass.Header.Set(httpmw.DefaultTenantHeader, "target-tenant")
+	recBypass := httptest.NewRecorder()
+	hBypass.ServeHTTP(recBypass, reqBypass)
+	if recBypass.Code != http.StatusOK || sawTenant != "target-tenant" {
+		t.Fatalf("bypass role without verifier should switch to requested tenant, got %d %q", recBypass.Code, sawTenant)
+	}
+}
