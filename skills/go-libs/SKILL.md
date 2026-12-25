@@ -1,11 +1,11 @@
 ---
 name: go-libs
-description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.22.0, 70 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with full httpmw parity, strict real-preflight CORS, bounded JSON decoding, global/per-user cacheepoch invalidation headers, stateless admintoken bearer auth, reverse-proxy forwardauth __Host- SSO, deep upload fileguard, OAuth2 oauthstate, in-process diagnostics obsring, fail-closed revocation, CAS tokenmgr, async batcher, UTC daily spend budgetguard, clamped runtimesettings, prefixed idgen, VCS buildinfo, AEAD/HKDF field encryption & signed tokens, request timeouts, feature-flag gates, RFC 8693 impersonation safety guards, SLI metrics & quantiles, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, featureflag, impersonation, markdownutil, phoneutil, geoutil, csvimport, spacedrep, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
+description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.23.0, 70 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with full httpmw parity, strict real-preflight CORS, bounded JSON decoding, global/per-user cacheepoch invalidation headers, stateless admintoken bearer auth, reverse-proxy forwardauth __Host- SSO, deep upload fileguard, OAuth2 oauthstate, in-process diagnostics obsring, fail-closed revocation, CAS tokenmgr, async batcher, UTC daily spend budgetguard, clamped runtimesettings, prefixed idgen, VCS buildinfo, AEAD/HKDF field encryption & signed tokens, request timeouts, feature-flag gates, RFC 8693 impersonation safety guards, SLI metrics & quantiles, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, featureflag, impersonation, markdownutil, phoneutil, geoutil, csvimport, spacedrep, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
 ---
 
-# `go-libs` Umbrella Skill (`v0.22.0`)
+# `go-libs` Umbrella Skill (`v0.23.0`)
 
-Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.22.0`, `Go 1.26.0`, **100.0% statement coverage**)
+Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.23.0`, `Go 1.26.0`, **100.0% statement coverage**)
 
 ## When to Use
 
@@ -98,7 +98,7 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.22.0`, `Go 1
 ## Truth Gates & Verification (`./scripts/check_*.sh`)
 
 - **`./scripts/check_secrets.sh`**: Scans git commit history and the working tree with TruffleHog (`--results=verified,unknown --fail`) to ensure zero leaked credentials or keys.
-- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=70`, `@v0.22.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
+- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=70`, `@v0.23.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
 - **`./scripts/check_deprecation.sh`**: Enforces strict `N + 2` minor-release deprecation windows on any `// Deprecated:` annotations.
 - **`./scripts/check_coverage.sh`**: Verifies **100.0% statement coverage** across all 70 packages and zero drift against `README.md`, `docs/VERSIONING.md`, and `.github/badges/coverage.json`.
 - **`./scripts/check_leaf_imports.sh`**: Verifies that all **57 Depth-0 pure internal leaves** have 0 internal imports and all **64 minimal-footprint leaf packages** never pull heavy frameworks (`gin`, `pgx`, `opentelemetry`).

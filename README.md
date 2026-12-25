@@ -1,4 +1,4 @@
-# go-libs · latest published v0.22.0
+# go-libs · latest published v0.23.0
 
 Production Go microservices frequently reimplement identical operational plumbing—circuit breakers, rate limiters, singleflight caching, worker pools, structured error hierarchies, and graceful shutdown—leading to inconsistent behavior and dependency sprawl across services. `go-libs` provides a unified suite of 70 packages and HTTP/Gin middleware with verified statement coverage under a single module BOM. Each package is independently importable with zero business domain logic, delivering hardened operational primitives without framework lock-in.
 
@@ -16,7 +16,7 @@ Shared, zero-business-logic Go libraries and middleware for cloud-native microse
 > 📖 **Engineering Documentation & Architecture Blueprint**  
 > Complete subsystem guides, module selection flowcharts, architectural rationales, and execution topologies:  
 > - 🏛️ **[System Architecture & Blueprint](docs/ARCHITECTURE.md)** (Topology, Layering Boundaries, Middleware Order)  
-> - 📜 **[Changelog & Release Record](CHANGELOG.md)** (latest published v0.22.0 release ledger, API errata, and evolution)
+> - 📜 **[Changelog & Release Record](CHANGELOG.md)** (latest published v0.23.0 release ledger, API errata, and evolution)
 > - 🏷️ **[Versioning & Stability Matrix](docs/VERSIONING.md)** (Semantic versioning contracts and package tiers)  
 > - ⚡ **[Performance Benchmarks](BENCHMARKS.md)**  
 > - 📝 **[Decisions & Architecture Records](docs/adr/0001-domain-decoupling-and-audit-sink.md)**  
@@ -25,10 +25,10 @@ Each package is independently importable, fully tested with verified statement c
 
 ### Multi-Package Root "BOM" + Opt-In Standalone Submodules
 
-This repository uses a **Single-Module Root BOM** (`go.mod` at the root of `go-libs`) covering all 70 core packages, paired with opt-in standalone submodules (currently [`telemetry/otlp`](telemetry/otlp/README.md) with its own `telemetry/otlp/go.mod` and synchronized `telemetry/otlp/v0.22.0` release tag) for heavy SDK integrations.
+This repository uses a **Single-Module Root BOM** (`go.mod` at the root of `go-libs`) covering all 70 core packages, paired with opt-in standalone submodules (currently [`telemetry/otlp`](telemetry/otlp/README.md) with its own `telemetry/otlp/go.mod` and synchronized `telemetry/otlp/v0.23.0` release tag) for heavy SDK integrations.
 
 **Why is this the best "BOM" (Bill of Materials) way?**
-By keeping all 70 core packages under `github.com/abeta-dev/go-libs@v0.22.0` while isolating heavy optional SDK exporters in standalone submodules (`github.com/abeta-dev/go-libs/telemetry/otlp@v0.22.0`), you guarantee version lock-step across interconnected middleware packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) without forcing OpenTelemetry SDK/exporter dependencies into root consumers.
+By keeping all 70 core packages under `github.com/abeta-dev/go-libs@v0.23.0` while isolating heavy optional SDK exporters in standalone submodules (`github.com/abeta-dev/go-libs/telemetry/otlp@v0.23.0`), you guarantee version lock-step across interconnected middleware packages (`db`, `recovery`, `ratelimit`, `cache`, `workerpool`, `metrics`, `retry`, `telemetry`) without forcing OpenTelemetry SDK/exporter dependencies into root consumers.
 
 ### Minimal-Footprint Imports
 
@@ -58,7 +58,7 @@ func main() {
 EOF
 
 # 3. Resolve dependencies
-go get github.com/abeta-dev/go-libs@v0.22.0
+go get github.com/abeta-dev/go-libs@v0.23.0
 go mod tidy
 
 # 4. Prove no heavy frameworks exist in go.sum (exits 0 with zero output if clean)
@@ -72,7 +72,7 @@ grep -E 'gin-gonic|jackc/pgx|opentelemetry' go.sum || echo "VERIFIED: Zero heavy
 ## Installation
 
 ```bash
-go get github.com/abeta-dev/go-libs@v0.22.0
+go get github.com/abeta-dev/go-libs@v0.23.0
 ```
 
 Requirements:
@@ -521,7 +521,7 @@ Machine-readable LLM context is also published at **[`llms.txt`](llms.txt)** (an
 
 | Repository | Architectural Role | Live Documentation Portal | API Reference (`pkg.go.dev`) |
 | :--- | :--- | :--- | :--- |
-| **[`github.com/abeta-dev/go-libs`](https://github.com/abeta-dev/go-libs)** (`v0.22.0`) | Foundational zero-business-logic Go primitives: HTTP/Gin & stdlib `httpmw` middleware (full parity: SLI `MetricsTracker`, `RequireTenant`, `LoopbackOnly`, `EdgeCache`, zero-`pgx` `Idempotency`, feature gates & RFC 8693 impersonation guard), strict real-preflight CORS/URL/RFC 6266 helpers & bounded JSON decoding, SSRF `urlguard`, SSE streaming/relay/`Hub`, ETag, `cacheepoch` HTTP cache-invalidation epochs, loopback CSRF guard, allowlisted `reverseproxy`, deep upload `fileguard`, OAuth2 `oauthstate`, fail-closed `revocation`, CAS `tokenmgr`, async `batcher`, UTC daily spend `budgetguard`, `obsring`, stateless `admintoken` & `forwardauth`, clamped `runtimesettings`, prefixed `idgen`, VCS `buildinfo`, AEAD/HKDF field crypto + signed tokens (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `featureflag`, `impersonation`, `markdownutil`, `phoneutil`, `geoutil`, `csvimport`, `spacedrep`, resilience, concurrency, PostgreSQL (`db`, `idempotency/pgstore`) & embedded SQLite WAL, RBAC, and OpenTelemetry | [`abeta-dev.github.io/go-libs`](https://abeta-dev.github.io/go-libs/) | [`pkg.go.dev/github.com/abeta-dev/go-libs`](https://pkg.go.dev/github.com/abeta-dev/go-libs) |
+| **[`github.com/abeta-dev/go-libs`](https://github.com/abeta-dev/go-libs)** (`v0.23.0`) | Foundational zero-business-logic Go primitives: HTTP/Gin & stdlib `httpmw` middleware (full parity: SLI `MetricsTracker`, `RequireTenant`, `LoopbackOnly`, `EdgeCache`, zero-`pgx` `Idempotency`, feature gates & RFC 8693 impersonation guard), strict real-preflight CORS/URL/RFC 6266 helpers & bounded JSON decoding, SSRF `urlguard`, SSE streaming/relay/`Hub`, ETag, `cacheepoch` HTTP cache-invalidation epochs, loopback CSRF guard, allowlisted `reverseproxy`, deep upload `fileguard`, OAuth2 `oauthstate`, fail-closed `revocation`, CAS `tokenmgr`, async `batcher`, UTC daily spend `budgetguard`, `obsring`, stateless `admintoken` & `forwardauth`, clamped `runtimesettings`, prefixed `idgen`, VCS `buildinfo`, AEAD/HKDF field crypto + signed tokens (`cryptoutil`, `fieldcrypto`), `hmacauth`, `deltasync`, `configlayer`, `featureflag`, `impersonation`, `markdownutil`, `phoneutil`, `geoutil`, `csvimport`, `spacedrep`, resilience, concurrency, PostgreSQL (`db`, `idempotency/pgstore`) & embedded SQLite WAL, RBAC, and OpenTelemetry | [`abeta-dev.github.io/go-libs`](https://abeta-dev.github.io/go-libs/) | [`pkg.go.dev/github.com/abeta-dev/go-libs`](https://pkg.go.dev/github.com/abeta-dev/go-libs) |
 | **[`github.com/abeta-dev/go-fintech-india`](https://github.com/abeta-dev/go-fintech-india)** (`v0.7.1`) | Zero-dependency Indian FinTech & statutory compliance engine (`21` domain files: exact `int64` paise `Money` math, GST `CGST+SGST`/`IGST`, TDS + Section 206AA, EPF/EPS & ESIC payroll calculators + ECR/CSV, Form 24Q TDS, Tally Prime XML vouchers, `GSTIN`, `PAN`, `Aadhaar` Verhoeff D5, offline `IFSC`/`MICR`, `UPI`, PII scanner/redactor, webhooks, Indian `FY`/Advance Tax, MCA Schedule III aging) | [`abeta-dev.github.io/go-fintech-india`](https://abeta-dev.github.io/go-fintech-india/) | [`pkg.go.dev/github.com/abeta-dev/go-fintech-india`](https://pkg.go.dev/github.com/abeta-dev/go-fintech-india) |
 | **[`github.com/abeta-dev/go-app-kit`](https://github.com/abeta-dev/go-app-kit)** (`v0.9.3`) | **9** enterprise application workflow engines (`outbox`, `pdf` with Chromium CDP + wkhtmltopdf, `notifications` with 24h cascade router, `audit`, `export`, atomic local & S3/GCS `storage`, flock & Postgres `scheduler`, `expirywatch`, and DPDP/GDPR `consent` ledger) | [`abeta-dev.github.io/go-app-kit`](https://abeta-dev.github.io/go-app-kit/) | [`pkg.go.dev/github.com/abeta-dev/go-app-kit`](https://pkg.go.dev/github.com/abeta-dev/go-app-kit) |
 | **[`github.com/abeta-dev/cloud-native-observability`](https://github.com/abeta-dev/cloud-native-observability)** (`v0.5.1`) | Production LGTM observability stack (Loki, Grafana, Tempo, Prometheus, OTel), Frontend RUM error telemetry, Transactional Outbox/CDC observability, Terraform IaC, ArgoCD GitOps, and Google SRE SLO alerting | [`abeta-dev.github.io/cloud-native-observability`](https://abeta-dev.github.io/cloud-native-observability/) | [`github.com/abeta-dev/cloud-native-observability`](https://github.com/abeta-dev/cloud-native-observability) |
@@ -560,7 +560,7 @@ Please see [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines, [SECU
 
 ### 📦 Repository Provenance & Release Record
 
-`go-libs` is available from the Go module proxy at the latest verified published version, `v0.22.0`. The current `origin/main` checkout is a separate baseline history; see [Release Baseline](docs/RELEASE_BASELINE.md) before selecting a release or publishing a reconciliation. For the complete version-by-version delivery record and historical commit errata, see **[CHANGELOG.md](CHANGELOG.md)**. Full semantic versioning contracts and package stability tiers are detailed in **[docs/VERSIONING.md](docs/VERSIONING.md)**.
+`go-libs` is available from the Go module proxy at the latest verified published version, `v0.23.0`. The current `origin/main` checkout is a separate baseline history; see [Release Baseline](docs/RELEASE_BASELINE.md) before selecting a release or publishing a reconciliation. For the complete version-by-version delivery record and historical commit errata, see **[CHANGELOG.md](CHANGELOG.md)**. Full semantic versioning contracts and package stability tiers are detailed in **[docs/VERSIONING.md](docs/VERSIONING.md)**.
 
 ---
 

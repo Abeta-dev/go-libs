@@ -1,9 +1,9 @@
 ---
 name: go-libs-http-gin
-description: HTTP server/client, SSRF urlguard, stdlib httpmw full parity, bounded JSON decoding, strict real-preflight CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, RFC 8693 impersonation safety guards, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, global/per-user cacheepoch invalidation headers, loopback CSRF guard, tenant-scoped idempotency & pgstore adapter, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.22.0 (ginmw & httpmw sharing canonical MetricsTracker, EdgeCache, RequireTenant, Logger, RequireFeature, ImpersonationGuard & ErrorWriter, plus httpmw.LoopbackOnly & pure-stdlib httpmw.Idempotency, cacheepoch, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, idempotency/pgstore, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
+description: HTTP server/client, SSRF urlguard, stdlib httpmw full parity, bounded JSON decoding, strict real-preflight CORS/URL/RFC 6266 helpers, request deadlines, feature-flag gates, RFC 8693 impersonation safety guards, canonical SLI metrics & quantiles, switched-tenant membership guards, allowlisted reverseproxy, SSE streaming/relay/Hub, ETag, global/per-user cacheepoch invalidation headers, loopback CSRF guard, tenant-scoped idempotency & pgstore adapter, and Gin middleware patterns using github.com/abeta-dev/go-libs@v0.23.0 (ginmw & httpmw sharing canonical MetricsTracker, EdgeCache, RequireTenant, Logger, RequireFeature, ImpersonationGuard & ErrorWriter, plus httpmw.LoopbackOnly & pure-stdlib httpmw.Idempotency, cacheepoch, compress, etag, loopbackguard, reverseproxy, sse, tenantguard, urlguard, httpclient, httputil, pagination, idempotency, idempotency/pgstore, health, requestid, recovery, securityheaders, bodylimit, validation — 100.0% statement coverage). Use when building REST APIs, local-first desktop BFFs, SSE streams, or SSRF-safe resilient HTTP clients.
 ---
 
-# `go-libs-http-gin` Subskill (`@v0.22.0` · `100.0%` coverage)
+# `go-libs-http-gin` Subskill (`@v0.23.0` · `100.0%` coverage)
 
 Packages covered:
 - `github.com/abeta-dev/go-libs/ginmw`
@@ -49,9 +49,9 @@ r.Use(
 	ginmw.Telemetry("order-service"),                 // 6. Root OpenTelemetry span & W3C propagation
 	ginmw.REDMetrics(ginmw.NewMetricsTracker(ginmw.WithServiceName("order-service"), ginmw.WithRuntimeMetrics())), // 6b. Canonical SLI RED metrics + runtime gauges (Snapshot/Quantile + MetricsEndpoint)
 	ginmw.GlobalRateLimit(),                          // 7. TokenBucket IP rate limit keyed by canonical direct peer; behind a proxy use ginmw.GlobalRateLimitWithOptions(ratelimit.WithTrustedProxies(...), ratelimit.WithStrictXFFSuffix(), ratelimit.WithIgnoreXRealIP(), ratelimit.WithIPv6PrefixMask(64), ratelimit.WithMaxKeys(100_000)) (or RateLimitWithLimiterOptions for custom limiters)
-	ginmw.AuthMiddleware(),                           // 8. Validate Bearer JWT claims (via SetJWTSecret)
-	ginmw.RBAC(permissionProvider),                   // 9. Resolve permissions into rbaccontext
-	ginmw.Idempotency(idemStore),                     // 10. Two-phase lock on mutating endpoints
+	ginmw.AuthMiddleware(),                           // 8. Validate Bearer JWT claims (exp/iat, >=32B secret via SetJWTSecret or WithJWTSecret)
+	ginmw.RBAC(permissionProvider),                   // 9. Resolve permissions for RequireTenant-bound tenant into rbaccontext
+	ginmw.Idempotency(idemStore),                     // 10. Caller+route-scoped idempotency with fingerprint mismatch & Set-Cookie stripping
 )
 ```
 

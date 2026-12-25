@@ -30,7 +30,7 @@ Read `SECURITY.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/FLOWS.md`, and `s
 3. **PII, Secrets & Vulnerability Hygiene**:
    - Check `piimask` and `logger` redaction (`MaskPersonName`, `MaskIdentifier`, `HashClientIP`, `ScrubOTPsAndSecrets`, recursive `ScrubMap`, `WithValueScrubber`) so credentials, OTPs, bearer tokens, and raw IPs never leak into logs or error messages.
    - Flag any credential patterns, private keys, non-local DSNs, or local workstation paths (`./scripts/check_secrets.sh`, `./scripts/check_docs_guardrails.sh`).
-   - Check `go.mod` / `go.sum` dependencies and `SECURITY.md` active minor-series coverage (`0.22.x`, currently `v0.22.0`).
+   - Check `go.mod` / `go.sum` dependencies and `SECURITY.md` active minor-series coverage (`0.23.x`, currently `v0.23.0`).
 4. **GitHub Actions & Fork-Safety (CVE-2026-54316 / OpenSSF Scorecard / CodeQL)**:
    - Every `uses:` MUST be pinned to a 40-char commit SHA.
    - Every workflow MUST declare `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true` and least-privilege `permissions:`.
