@@ -300,3 +300,90 @@ func TestMemoryStore_SaveAtCapacityAndNilCopy(t *testing.T) {
 
 	assert.Nil(t, deepCopyResponse(nil))
 }
+
+// Regression for review finding 18: MemoryStore is bounded by default.
+func TestNewMemoryStore_SafeDefaults(t *testing.T) {
+	s := NewMemoryStore(nil)
+	if s.lockTTL != DefaultLockTTL || s.responseTTL != DefaultResponseTTL || s.maxEntries != DefaultMemoryMaxEntries {
+		t.Fatalf("unexpected defaults: lock=%v resp=%v max=%d", s.lockTTL, s.responseTTL, s.maxEntries)
+	}
+	u := NewMemoryStore(WithLockTTL(0), WithResponseTTL(0), WithMaxEntries(0))
+	if u.lockTTL != 0 || u.responseTTL != 0 || u.maxEntries != 0 {
+		t.Fatal("explicit zero options must remove the bounds")
+	}
+}
+
+func TestMemoryStore_NeverEvictsActiveInProgressLocks(t *testing.T) {
+	ctx := context.Background()
+
+	// Active in-progress lock k1 is older than completed k2; inserting k3 must
+	// evict completed k2 and preserve active lock k1.
+	store := NewMemoryStore(WithMaxEntries(2))
+	exists, _, err := store.Lock(ctx, "k1")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+
+	time.Sleep(2 * time.Millisecond)
+	_, _, err = store.Lock(ctx, "k2")
+	assert.NoError(t, err)
+	assert.NoError(t, store.Save(ctx, "k2", Response{StatusCode: 201}))
+	// Overwriting an existing completed entry moves it to the back cleanly.
+	assert.NoError(t, store.Save(ctx, "k2", Response{StatusCode: 202}))
+
+	time.Sleep(2 * time.Millisecond)
+	exists, _, err = store.Lock(ctx, "k3")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+	assert.Equal(t, 2, store.Len())
+
+	// k1 must still be locked IN_PROGRESS!
+	exists, rec, err := store.Lock(ctx, "k1")
+	assert.NoError(t, err)
+	assert.True(t, exists)
+	assert.Equal(t, StatusInProgress, rec.Status)
+
+	// Both slots are now active IN_PROGRESS locks (k1 and k3); Lock and Save on a
+	// new key must fail closed with ErrStoreFull rather than evicting active locks.
+	_, _, err = store.Lock(ctx, "k4")
+	assert.ErrorIs(t, err, ErrStoreFull)
+	err = store.Save(ctx, "k4", Response{StatusCode: 200})
+	assert.ErrorIs(t, err, ErrStoreFull)
+
+	// Deleting an in-progress key frees its slot cleanly.
+	assert.NoError(t, store.Delete(ctx, "k1"))
+	assert.NoError(t, store.Delete(ctx, "nonexistent"))
+	assert.Equal(t, 1, store.Len())
+	exists, _, err = store.Lock(ctx, "k4")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+}
+
+func TestMemoryStore_EvictExpiredStopsAtUnexpiredEntries(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore(
+		WithLockTTL(25*time.Millisecond),
+		WithResponseTTL(25*time.Millisecond),
+		WithMaxEntries(2),
+	)
+
+	_, _, err := store.Lock(ctx, "old-lock")
+	assert.NoError(t, err)
+	_, _, err = store.Lock(ctx, "old-done")
+	assert.NoError(t, err)
+	assert.NoError(t, store.Save(ctx, "old-done", Response{StatusCode: 200}))
+
+	time.Sleep(35 * time.Millisecond)
+
+	// Inserting at capacity evicts expired entries first and succeeds.
+	exists, _, err := store.Lock(ctx, "fresh-lock")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+	assert.Equal(t, 1, store.Len())
+
+	// Save at capacity with expired completed entry evicts expired first.
+	store2 := NewMemoryStore(WithResponseTTL(20*time.Millisecond), WithMaxEntries(1))
+	assert.NoError(t, store2.Save(ctx, "exp1", Response{StatusCode: 200}))
+	time.Sleep(30 * time.Millisecond)
+	assert.NoError(t, store2.Save(ctx, "exp2", Response{StatusCode: 201}))
+	assert.Equal(t, 1, store2.Len())
+}

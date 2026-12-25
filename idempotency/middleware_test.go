@@ -492,7 +492,8 @@ func TestMiddleware_DetachedCleanupContext_SaveFailureUnlock_And_LongScopedKeyHa
 		})).ServeHTTP(rec, req)
 
 		assert.Equal(t, http.StatusCreated, rec.Code)
-		assert.Equal(t, "save-fail-key", unlockedKey)
+		assert.Equal(t, idempotency.BuildStorageKey(nil, req, "save-fail-key"), unlockedKey)
+		assert.True(t, strings.HasSuffix(unlockedKey, "save-fail-key"))
 	})
 
 	t.Run("oversized_scoped_key_deterministically_hashes_within_255_bytes", func(t *testing.T) {
@@ -590,8 +591,8 @@ func TestMiddleware_DetachedCleanupContext_SaveFailureUnlock_And_LongScopedKeyHa
 		assert.Equal(t, "unscoped-ok", rec2.Body.String())
 		assert.Equal(t, 1, calls)
 
-		// Scoped empty-scope key with same raw value hashes under "s:" vs "u:" (disjoint domains)
-		hScoped := idempotency.Middleware(spyScoped, idempotency.WithKeyScope(func(*http.Request) string { return "" }))(
+		// A non-empty principal scope with the same raw value hashes to a different key
+		hScoped := idempotency.Middleware(spyScoped, idempotency.WithKeyScope(func(*http.Request) string { return "user-1" }))(
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		)
 		hScoped.ServeHTTP(httptest.NewRecorder(), req1)
@@ -681,7 +682,7 @@ func TestMiddleware_DetachedCleanupContext_SaveFailureUnlock_And_LongScopedKeyHa
 		assert.Equal(t, []string{"req-id-2"}, rec2.Header().Values("X-Request-Id"), "must preserve Request #2's X-Request-Id")
 		assert.Equal(t, []string{"nosniff"}, rec2.Header().Values("X-Content-Type-Options"), "must not duplicate outer headers")
 		assert.Equal(t, "created", rec2.Header().Get("X-App"))
-		assert.Equal(t, []string{"a=1", "b=2"}, rec2.Header().Values("Set-Cookie"))
+		assert.Empty(t, rec2.Header().Values("Set-Cookie"), "session cookies must never be replayed")
 		for _, forbidden := range []string{
 			"Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade",
 			"Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "X-Custom-Hop",
