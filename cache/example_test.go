@@ -11,7 +11,7 @@ import (
 )
 
 func ExampleTypedCache() {
-	c := cache.NewTypedCache[string]()
+	c := cache.NewTypedCache[string](cache.WithEvictionPolicy[string](cache.EvictionSampledLRU))
 	ctx := context.Background()
 
 	// First fetch: executes fetchFn
