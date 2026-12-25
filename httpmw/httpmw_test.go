@@ -300,6 +300,7 @@ func TestPermissionsTenantSSEAndStaticHelpers(t *testing.T) {
 		nil,
 		httpmw.WithTenantHeader("X-Org-ID"),
 		httpmw.WithTenantQuery("org_id"),
+		httpmw.WithUnverifiedTenantHeader(),
 	)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotTenant = httpmw.TenantIDFromContext(r.Context())
 		w.WriteHeader(http.StatusOK)
