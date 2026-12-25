@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/abeta-dev/go-libs/httpmw"
+	"github.com/abeta-dev/go-libs/idempotency"
 	"github.com/abeta-dev/go-libs/impersonation"
 	"github.com/abeta-dev/go-libs/rbaccontext"
 	"github.com/abeta-dev/go-libs/tenantguard"
@@ -695,10 +696,12 @@ func TestIdempotency_StdlibZeroPGXFullLifecycle(t *testing.T) {
 	}
 
 	// In-progress lock conflict -> 409.
-	_, _, _ = mem.Lock(context.Background(), "s:3:t-a:inprog")
 	reqConflict := httptest.NewRequest(http.MethodPost, "/orders", nil)
 	reqConflict.Header.Set("X-Idem-Key", "inprog")
 	reqConflict.Header.Set("X-Tenant", "t-a")
+	_, _, _ = mem.Lock(context.Background(), idempotency.BuildStorageKey(func(r *http.Request) string {
+		return r.Header.Get("X-Tenant")
+	}, reqConflict, "inprog"))
 	recConflict := httptest.NewRecorder()
 	h.ServeHTTP(recConflict, reqConflict)
 	if recConflict.Code != http.StatusConflict || recConflict.Body.String() != "err:IDEMPOTENCY_IN_PROGRESS" {
