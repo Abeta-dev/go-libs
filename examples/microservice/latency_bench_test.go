@@ -177,7 +177,7 @@ func Benchmark_09_RBAC_Authorization(b *testing.B) {
 }
 
 func Benchmark_10_JWT_Authentication(b *testing.B) {
-	secret := "test-secret-key-32-chars-long!"
+	secret := "test-secret-key-at-least-32-bytes-long"
 	ginmw.SetJWTSecret(secret)
 	tokenStr, _ := ginmw.GenerateToken(&ginmw.Claims{
 		UserID: uuid.New(),
@@ -246,7 +246,7 @@ func Benchmark_13_WorkerPool_Submit(b *testing.B) {
 
 func Benchmark_14_Composed_Full_Pipeline(b *testing.B) {
 	provider := &staticPermissionProvider{perms: []string{"order:read"}}
-	secret := "test-secret-key-32-chars-long!"
+	secret := "test-secret-key-at-least-32-bytes-long"
 	ginmw.SetJWTSecret(secret)
 	tokenStr, _ := ginmw.GenerateToken(&ginmw.Claims{
 		UserID: uuid.New(),

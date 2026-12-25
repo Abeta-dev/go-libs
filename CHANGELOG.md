@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `ginmw`: `RBAC` now loads permissions for the tenant bound by `RequireTenant` (via `tenantguard.WithTenantID`) instead of the token's home tenant, so a user who switches tenant is authorised with that tenant's roles. If a different tenant is bound (or the bound tenant is cleared) after `RBAC` has run, the loaded permissions are discarded and `RequirePermission`/`RequireAnyPermission` fail closed; a nil provider fails closed with 500 `RBAC_ERROR`, and a bound tenant that is not a non-nil UUID is rejected with 403 `RBAC_TENANT_INVALID`.
+- `ginmw`, `httpmw`: `RequireTenant` now fails closed (403 `TENANT_FORBIDDEN`) when no membership checker or resolver is configured and the only tenant source is the client-supplied header or query parameter, rejects invalid UTF-8 / BiDi / leading-trailing CR/LF tenant IDs, stamps `X-Content-Type-Options: nosniff` on JSON error envelopes, and honors `WithBypassRoles` tenant switches consistently. Added `WithUnverifiedTenantHeader` to opt back in behind a trusted gateway. **Breaking** for services that relied on header-only tenants without a verifier.
+- `ginmw`: `AuthMiddleware` now requires an `exp` claim, verifies `iat` (when present) with strict base64url decoding, enforces bounded clock skew (<= 1h) and 8 KiB token size limits, rejects duplicate `Authorization` headers / `?token=` query params and whitespace-embedded bearer tokens, fails closed on empty/all-zero/short instance secrets or empty `WithJWTIssuer`/`WithJWTAudience` without falling back to the global secret, stamps `X-Content-Type-Options: nosniff` with opaque error messages, pre-builds the JWT parser, and reads the global secret lock-free. `SetJWTSecret` rejects empty, all-zero, or shorter than `MinJWTSecretBytes` (32) secrets, and `WithJWTIssuer`, `WithJWTAudience`, `WithJWTLeeway`, `WithJWTSecret`, and `GenerateTokenWithSecret` were added. **Breaking** for tokens without `exp` and for secrets under 32 bytes.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added
