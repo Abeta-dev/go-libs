@@ -265,12 +265,12 @@ func Open(ctx context.Context, path string, opts ...Option) (*DB, error) {
 		}
 	}
 
-	rawDB, err := sql.Open(driverName, trimmed)
+	rawDB, err := openPool(driverName, trimmed, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: open %q: %w", driverName, err)
+		return nil, err
 	}
 
-	wrapped, err := Wrap(ctx, rawDB, opts...)
+	wrapped, err := wrapConfigured(ctx, rawDB, cfg, false)
 	if err != nil {
 		_ = rawDB.Close()
 		return nil, err
@@ -278,8 +278,31 @@ func Open(ctx context.Context, path string, opts ...Option) (*DB, error) {
 	return wrapped, nil
 }
 
+// openPool opens a *sql.DB whose connector runs the configured PRAGMAs on every
+// new connection.
+func openPool(driverName, dsn string, cfg Config) (*sql.DB, error) {
+	probe, err := sql.Open(driverName, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: open %q: %w", driverName, err)
+	}
+	drv := probe.Driver()
+	_ = probe.Close()
+
+	connector, err := newPragmaConnector(drv, dsn, buildPragmas(cfg))
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
+}
+
 // Wrap applies SQLite connection pooling and WAL/PRAGMA initialization to an
 // existing *sql.DB.
+//
+// Wrap cannot hook connection creation on a pool it did not open, so the
+// per-connection PRAGMAs (busy_timeout, foreign_keys, temp_store, cache_size,
+// synchronous) reach only the connection used during Wrap. With
+// WithMaxOpenConns > 1, or if that connection is ever recycled, prefer Open
+// (which applies them on every new connection) or set them in the driver's DSN.
 func Wrap(ctx context.Context, sqlDB *sql.DB, opts ...Option) (*DB, error) {
 	if sqlDB == nil {
 		return nil, fmt.Errorf("%w: sql.DB is nil", ErrInvalidConfig)
@@ -293,7 +316,10 @@ func Wrap(ctx context.Context, sqlDB *sql.DB, opts ...Option) (*DB, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err
 	}
+	return wrapConfigured(ctx, sqlDB, cfg, true)
+}
 
+func wrapConfigured(ctx context.Context, sqlDB *sql.DB, cfg Config, applyPragmas bool) (*DB, error) {
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
 	sqlDB.SetMaxIdleConns(cfg.MaxOpenConns)
 
@@ -302,8 +328,10 @@ func Wrap(ctx context.Context, sqlDB *sql.DB, opts ...Option) (*DB, error) {
 	}
 
 	d := &DB{sqlDB: sqlDB}
-	if err := d.applyPragmas(ctx, cfg); err != nil {
-		return nil, err
+	if applyPragmas {
+		if err := d.applyPragmas(ctx, cfg); err != nil {
+			return nil, err
+		}
 	}
 	return d, nil
 }
@@ -350,19 +378,34 @@ func (d *DB) Close() error { return d.sqlDB.Close() }
 // Ping verifies database connectivity.
 func (d *DB) Ping(ctx context.Context) error { return d.sqlDB.PingContext(ctx) }
 
-// ExecContext implements Querier.
+// target returns the transaction or connection bound to ctx by WithTx,
+// WithImmediateTx or WithQuerier, falling back to the pool. Routing through
+// the bound querier keeps a d.ExecContext(txCtx, ...) call inside the open
+// transaction instead of waiting forever for a second pooled connection
+// (the default pool has one).
+func (d *DB) target(ctx context.Context) Querier {
+	if q := GetQuerier(ctx, nil); q != nil && q != Querier(d) {
+		return q
+	}
+	return d.sqlDB
+}
+
+// ExecContext implements Querier. Inside WithTx or WithImmediateTx it runs on
+// the transaction bound to ctx.
 func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return d.sqlDB.ExecContext(ctx, query, args...)
+	return d.target(ctx).ExecContext(ctx, query, args...)
 }
 
-// QueryContext implements Querier.
+// QueryContext implements Querier. Inside WithTx or WithImmediateTx it runs on
+// the transaction bound to ctx.
 func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return d.sqlDB.QueryContext(ctx, query, args...)
+	return d.target(ctx).QueryContext(ctx, query, args...)
 }
 
-// QueryRowContext implements Querier.
+// QueryRowContext implements Querier. Inside WithTx or WithImmediateTx it runs
+// on the transaction bound to ctx.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return d.sqlDB.QueryRowContext(ctx, query, args...)
+	return d.target(ctx).QueryRowContext(ctx, query, args...)
 }
 
 // WithImmediateTx executes fn inside a SQLite BEGIN IMMEDIATE transaction on a

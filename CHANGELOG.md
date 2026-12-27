@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `sqlite`: `Open` now applies `busy_timeout`, `foreign_keys`, `temp_store`, `cache_size`, `journal_mode` and `synchronous` on every new pooled connection through a `driver.Connector` hook, instead of once through the pool, so with `WithMaxOpenConns` > 1 (or after a connection is recycled) extra connections no longer silently run without foreign-key enforcement or a busy timeout. `DB.ExecContext`, `DB.QueryContext` and `DB.QueryRowContext` now run on the transaction bound to the context by `WithTx`, `WithImmediateTx` or `WithQuerier`, so calling `db.ExecContext(txCtx, ...)` inside `WithImmediateTx` no longer waits forever for a second connection under the default one-connection pool. `Wrap` cannot hook connection creation on a pool it did not open, and its doc now says so.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
