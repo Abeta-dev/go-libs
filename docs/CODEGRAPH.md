@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1924` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1933` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -53,7 +53,7 @@ This deterministic AST index maps every production package, internal/external de
 | `idempotency/pgstore` | 1 | 0 | `idempotency` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn` | 16 |
 | `idgen` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 29 |
 | `impersonation` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
-| `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
+| `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `logger` | 1 | 2 | `clock` | _stdlib only_ | 45 |
 | `loopbackguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 27 |
 | `maputil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 2 |
@@ -292,11 +292,11 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithSession` (`impersonation/impersonation.go:89`), `SessionFromContext` (`impersonation/impersonation.go:97`), `DefaultPolicy` (`impersonation/impersonation.go:108`), `ResolvePolicy` (`impersonation/impersonation.go:124`), `ModeHeader` (`impersonation/impersonation.go:147`), `RequestRawPath` (`impersonation/impersonation.go:157`), `EffectiveMode` (`impersonation/impersonation.go:170`), `NormalizePath` (`impersonation/impersonation.go:188`), `EvaluateRequest` (`impersonation/impersonation.go:220`)
 - **Constants / Vars**: `ModeReadOnly` (`impersonation/impersonation.go:21`), `ModeFull` (`impersonation/impersonation.go:24`), `HeaderActive` (`impersonation/impersonation.go:27`), `HeaderMode` (`impersonation/impersonation.go:29`), `ErrorCodeBlocked` (`impersonation/impersonation.go:31`), `ErrorCodeExpired` (`impersonation/impersonation.go:33`), `ErrMutationBlocked` (`impersonation/impersonation.go:39`), `ErrPathBlocked` (`impersonation/impersonation.go:42`), `ErrSessionExpired` (`impersonation/impersonation.go:45`), `ErrInvalidMode` (`impersonation/impersonation.go:48`), `ErrPathTraversal` (`impersonation/impersonation.go:51`)
 
-### `jwks` (7 symbols)
+### `jwks` (16 symbols)
 
-- **Types / Interfaces / Structs**: `Key` (`jwks/jwks.go:22`), `Set` (`jwks/jwks.go:33`), `Resolver` (`jwks/jwks.go:63`)
-- **Functions / Methods**: `NewResolver` (`jwks/jwks.go:84`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:101`), `GetECPublicKey` (`jwks/jwks.go:287`)
-- **Constants / Vars**: `DefaultResolver` (`jwks/jwks.go:74`)
+- **Types / Interfaces / Structs**: `Key` (`jwks/jwks.go:38`), `Set` (`jwks/jwks.go:51`), `Resolver` (`jwks/jwks.go:79`), `Option` (`jwks/jwks.go:92`)
+- **Functions / Methods**: `WithMaxStaleAge` (`jwks/jwks.go:99`), `WithAllowInsecureHTTP` (`jwks/jwks.go:105`), `NewResolver` (`jwks/jwks.go:123`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:147`), `*Resolver.GetRSAPublicKey` (`jwks/jwks.go:161`), `*Resolver.GetPublicKey` (`jwks/jwks.go:176`), `GetECPublicKey` (`jwks/jwks.go:439`), `GetRSAPublicKey` (`jwks/jwks.go:444`)
+- **Constants / Vars**: `DefaultMaxStaleAge` (`jwks/jwks.go:28`), `MinRSAKeyBits` (`jwks/jwks.go:31`), `ErrInsecureJWKSURL` (`jwks/jwks.go:35`), `DefaultResolver` (`jwks/jwks.go:110`)
 
 ### `logger` (45 symbols)
 

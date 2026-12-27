@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `jwks`: JWKS URLs must now be `https` (plain `http` is accepted only for loopback hosts such as `localhost`/`127.0.0.1`, or anywhere with the new `WithAllowInsecureHTTP()`), returning `ErrInsecureJWKSURL` otherwise, because keys fetched over plain HTTP can be swapped by anyone on the network path. When a refresh fails, a cached key is now served for at most `DefaultMaxStaleAge` (24h) after its last successful fetch (`WithMaxStaleAge`; non-positive disables the fallback), so a key the issuer rotated out is not trusted forever while its endpoint is unreachable. **Breaking** for non-loopback `http://` JWKS URLs.
+
+### Added
+- `jwks`: RS256 support for identity providers that publish RSA keys: `Resolver.GetRSAPublicKey`, `Resolver.GetPublicKey` (returns `*ecdsa.PublicKey` or `*rsa.PublicKey`), the package-level `GetRSAPublicKey`, `MinRSAKeyBits` (2048; smaller moduli and even/short exponents are rejected), `Key.N` / `Key.E`, and `NewResolver(opts ...Option)`.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
