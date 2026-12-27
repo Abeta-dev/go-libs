@@ -61,6 +61,7 @@ func TestMemoryStateStore_LifecycleExpiryPruneAndCapacity(t *testing.T) {
 		oauthstate.WithMaxEntries(0),
 		oauthstate.WithMaxEntries(-1),
 		oauthstate.WithMaxEntries(3),
+		oauthstate.WithRejectWhenFull(),
 	)
 
 	// Defensive copy on Save and single-use Consume (also verifies nil ctx safety).
@@ -341,7 +342,7 @@ func TestSealedStore_ErrorsAndNilSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
 	}
-	mem := oauthstate.NewMemoryStateStore(oauthstate.WithMaxEntries(1))
+	mem := oauthstate.NewMemoryStateStore(oauthstate.WithMaxEntries(1), oauthstate.WithRejectWhenFull())
 
 	if _, err := oauthstate.NewSealedStore(nil, mem); !errors.Is(err, oauthstate.ErrNilSealer) {
 		t.Fatalf("NewSealedStore(nil sealer) err = %v, want ErrNilSealer", err)

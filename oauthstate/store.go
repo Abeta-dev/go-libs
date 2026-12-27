@@ -4,6 +4,7 @@ package oauthstate
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,7 +24,8 @@ const sealedStoreAADDomain = "oauthstate:sealed-store:v1:"
 var (
 	// ErrStateNotFound is returned when a state token does not exist, has expired, or was already consumed.
 	ErrStateNotFound = errors.New("oauthstate: state not found or expired")
-	// ErrStoreFull is returned when MemoryStateStore has reached its configured capacity after pruning expired entries.
+	// ErrStoreFull is returned by a MemoryStateStore created with WithRejectWhenFull
+	// when it has reached its configured capacity after pruning expired entries.
 	ErrStoreFull = errors.New("oauthstate: state store capacity exceeded")
 	// ErrEmptyState is returned when an empty or whitespace-only state token is supplied to Save.
 	ErrEmptyState = errors.New("oauthstate: state token must not be empty")
@@ -64,8 +66,9 @@ func bindStateAAD(stateHash string, aad []byte) []byte {
 }
 
 type storeConfig struct {
-	nowFn      func() time.Time
-	maxEntries int
+	nowFn          func() time.Time
+	maxEntries     int
+	rejectWhenFull bool
 }
 
 // StoreOption configures a MemoryStateStore created by NewMemoryStateStore.
@@ -91,19 +94,38 @@ func WithMaxEntries(n int) StoreOption {
 	}
 }
 
+// WithRejectWhenFull makes Save return ErrStoreFull at capacity instead of
+// evicting the oldest pending state. This was the behavior before eviction
+// became the default; it lets anyone who can call the login-start endpoint
+// block all new logins by filling the store.
+func WithRejectWhenFull() StoreOption {
+	return func(c *storeConfig) {
+		c.rejectWhenFull = true
+	}
+}
+
 type stateEntry struct {
 	payload   []byte
 	expiresAt time.Time
+	elem      *list.Element // position in insertion order; Value is the key
 }
 
 // MemoryStateStore is a concurrency-safe, bounded, TTL-enforced in-memory
 // StateStore keyed by HashState(rawState) with atomic single-use deletion on Consume.
+//
+// When it is full, Save evicts the oldest pending state (by issue order) so
+// that a flood of unauthenticated login starts cannot lock everyone out; an
+// attacker must then outpace real users' round trips to the identity provider
+// to drop their states. Rate-limit the login-start endpoint per client as
+// well. WithRejectWhenFull restores the old refuse-when-full behavior.
 type MemoryStateStore struct {
-	nowFn      func() time.Time
-	maxEntries int
+	nowFn          func() time.Time
+	maxEntries     int
+	rejectWhenFull bool
 
 	mu          sync.Mutex
 	entries     map[string]stateEntry
+	order       *list.List
 	earliestExp time.Time
 }
 
@@ -121,14 +143,23 @@ func NewMemoryStateStore(opts ...StoreOption) *MemoryStateStore {
 		}
 	}
 	return &MemoryStateStore{
-		nowFn:      cfg.nowFn,
-		maxEntries: cfg.maxEntries,
-		entries:    make(map[string]stateEntry),
+		nowFn:          cfg.nowFn,
+		maxEntries:     cfg.maxEntries,
+		rejectWhenFull: cfg.rejectWhenFull,
+		entries:        make(map[string]stateEntry),
+		order:          list.New(),
 	}
 }
 
 func (m *MemoryStateStore) isInitialized() bool {
-	return m != nil && m.nowFn != nil && m.entries != nil && m.maxEntries > 0
+	return m != nil && m.nowFn != nil && m.entries != nil && m.order != nil && m.maxEntries > 0
+}
+
+// removeLocked deletes key and wipes its payload.
+func (m *MemoryStateStore) removeLocked(key string, entry stateEntry) {
+	clear(entry.payload)
+	m.order.Remove(entry.elem)
+	delete(m.entries, key)
 }
 
 func checkContext(ctx context.Context) error {
@@ -166,16 +197,21 @@ func (m *MemoryStateStore) Save(ctx context.Context, rawState string, payload []
 		m.pruneExpiredLocked(now)
 	}
 	if old, exists := m.entries[key]; exists {
-		clear(old.payload)
+		m.removeLocked(key, old)
 	} else if len(m.entries) >= m.maxEntries {
-		clear(copied)
-		return ErrStoreFull
+		if m.rejectWhenFull {
+			clear(copied)
+			return ErrStoreFull
+		}
+		oldestKey := m.order.Front().Value.(string)
+		m.removeLocked(oldestKey, m.entries[oldestKey])
 	}
 
 	exp := now.Add(ttl)
 	m.entries[key] = stateEntry{
 		payload:   copied,
 		expiresAt: exp,
+		elem:      m.order.PushBack(key),
 	}
 	if m.earliestExp.IsZero() || exp.Before(m.earliestExp) {
 		m.earliestExp = exp
@@ -206,6 +242,7 @@ func (m *MemoryStateStore) Consume(ctx context.Context, rawState string) ([]byte
 	if !ok {
 		return nil, ErrStateNotFound
 	}
+	m.order.Remove(entry.elem)
 	delete(m.entries, key)
 	if len(m.entries) == 0 {
 		m.earliestExp = time.Time{}
@@ -239,8 +276,7 @@ func (m *MemoryStateStore) pruneExpiredLocked(now time.Time) {
 	var earliest time.Time
 	for k, entry := range m.entries {
 		if !entry.expiresAt.After(now) {
-			clear(entry.payload)
-			delete(m.entries, k)
+			m.removeLocked(k, entry)
 			continue
 		}
 		if earliest.IsZero() || entry.expiresAt.Before(earliest) {
