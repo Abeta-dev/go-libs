@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `fileguard`: `Verify` now rejects PDFs containing active-content name objects (`/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/EmbeddedFiles`, `/GoToE`, `/RichMedia`, `/XFA`, `/SubmitForm`, `/ImportData`, including `#xx` hex-escaped spellings) with `ErrUnsafeContent`. Previously a PDF with an `/OpenAction` JavaScript or `/Launch` action passed although the package documents that it blocks active content. Names inside compressed object streams are still not inspected.
+
+### Added
+- `fileguard`: `WithAllowPDFActiveContent` opts back in to accepting PDFs with active content.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security

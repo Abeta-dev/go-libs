@@ -1909,3 +1909,16 @@ func ExampleVerify() {
 	// Output:
 	// mime=application/pdf err=<nil>
 }
+
+func ExampleWithAllowPDFActiveContent() {
+	pdf := []byte("%PDF-1.7\n1 0 obj << /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj")
+
+	_, err := fileguard.Verify(pdf, "application/pdf")
+	fmt.Println("default:", errors.Is(err, fileguard.ErrUnsafeContent))
+
+	res, err := fileguard.Verify(pdf, "application/pdf", fileguard.WithAllowPDFActiveContent(true))
+	fmt.Println("opted in:", res.DetectedMIME, err)
+	// Output:
+	// default: true
+	// opted in: application/pdf <nil>
+}
