@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `reverseproxy`: Upstream response headers such as `Set-Cookie`, `Location`, `Cache-Control` and `ETag` are now forwarded (hop-by-hop headers, headers named in `Connection`, and `Content-Length` are dropped); previously only `Content-Type` was copied, which broke logins, redirects and caching behind the proxy.
 - `reverseproxy`: For `text/event-stream` responses the route timeout now bounds only the wait for the response headers, so SSE streams are no longer cut off mid-stream when they outlive the route timeout. Ordinary responses keep the whole-exchange timeout, and a timeout before headers still returns `504 UPSTREAM_TIMEOUT`.
+- `async`: `ParallelLimit` no longer returns on context cancellation while started tasks are still running; it stops dispatching and waits for them, so callers never race with leftover goroutines.
+- `async`: `Parallel` and `ParallelLimit` now use errgroup semantics: the first error or recovered panic cancels the context passed to the other tasks (and `ParallelLimit` starts no further tasks), and that first error is what is returned. Previously `Parallel` let siblings run to completion after a failure.
 
 ## [0.23.0] - 2026-12-25
 
