@@ -66,19 +66,29 @@ func TestScrubMap_HTTPHeaderAndURLValues(t *testing.T) {
 func TestScrubOTPsAndSecrets_BasicAuth(t *testing.T) {
 	t.Parallel()
 
-	cred := base64.StdEncoding.EncodeToString([]byte("alice:s3cret!"))
-	in := "Authorization: Basic " + cred + " sent"
-	out, n := piimask.ScrubOTPsAndSecrets(in)
-	if n != 1 || strings.Contains(out, cred) || !strings.Contains(out, "Basic [REDACTED_TOKEN]") {
-		t.Fatalf("Basic credential not redacted: %q (n=%d)", out, n)
+	for _, credPair := range []string{"alice:s3cret!", "a:123", ":api_secret"} {
+		cred := base64.StdEncoding.EncodeToString([]byte(credPair))
+		in := "Authorization: Basic " + cred + " sent"
+		out, n := piimask.ScrubOTPsAndSecrets(in)
+		if n != 1 || strings.Contains(out, cred) || !strings.Contains(out, "Basic [REDACTED_TOKEN]") {
+			t.Fatalf("Basic credential %q not redacted: %q (n=%d)", credPair, out, n)
+		}
 	}
 
-	for _, keep := range []string{"Basic membership plan", "Basic plan: Rs. 199", "Basic !!notbase64!!"} {
+	ctrlCred := base64.StdEncoding.EncodeToString([]byte("user:\x00pass"))
+	for _, keep := range []string{
+		"Basic membership plan",
+		"Basic Optional settings",
+		"Basic plan: Rs. 199",
+		"Basic !!notbase64!!",
+		"Basic " + ctrlCred,
+	} {
 		if got, n := piimask.ScrubOTPsAndSecrets(keep); got != keep || n != 0 {
 			t.Fatalf("ordinary text changed: %q -> %q", keep, got)
 		}
 	}
 
+	cred := base64.StdEncoding.EncodeToString([]byte("alice:s3cret!"))
 	custom, _ := piimask.ScrubTextWithOptions("Basic "+cred, piimask.WithCategoryPlaceholder(piimask.CategoryOTPOrSecret, "<secret>"))
 	if custom != "<secret>" {
 		t.Fatalf("custom placeholder = %q", custom)

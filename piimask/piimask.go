@@ -5,6 +5,7 @@
 package piimask
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -49,7 +51,7 @@ var stringSlicesMapType = reflect.TypeFor[map[string][]string]()
 
 var (
 	reBearerToken = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]{20,}`)
-	reBasicAuth   = regexp.MustCompile(`(?i)\bBasic[ \t]+[A-Za-z0-9+/]{8,}={0,2}`)
+	reBasicAuth   = regexp.MustCompile(`(?i)\bBasic[ \t]+[A-Za-z0-9+/]{4,}={0,2}`)
 	reAPIKey      = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,})`)
 	reGoogleOTP   = regexp.MustCompile(`\bG-\d{6}\b`)
 
@@ -175,19 +177,32 @@ func scrubOTPsAndSecretsWithPlaceholders(text, otpRepl, tokenRepl, keyRepl strin
 }
 
 // replaceBasicAuth redacts "Basic <base64>" only when the base64 decodes to a
-// "user:password" pair, so ordinary phrases like "Basic membership" survive.
+// printable UTF-8 "user:password" pair, catching short credentials (e.g. "a:123")
+// while leaving ordinary words such as "Basic Optional" or "Basic membership" untouched.
 func replaceBasicAuth(text, repl string) (out string, count int) {
 	out = reBasicAuth.ReplaceAllStringFunc(text, func(m string) string {
 		fields := strings.Fields(m)
 		raw := strings.TrimRight(fields[len(fields)-1], "=")
 		decoded, err := base64.RawStdEncoding.DecodeString(raw)
-		if err != nil || !strings.Contains(string(decoded), ":") {
+		if err != nil || !isBasicAuthPayload(decoded) {
 			return m
 		}
 		count++
 		return repl
 	})
 	return out, count
+}
+
+func isBasicAuthPayload(decoded []byte) bool {
+	if bytes.IndexByte(decoded, ':') < 0 || !utf8.Valid(decoded) {
+		return false
+	}
+	for _, r := range string(decoded) {
+		if r < 0x20 || r == 0x7f || !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func replaceWhole(text string, re *regexp.Regexp, repl string) (out string, count int) {
