@@ -29,10 +29,11 @@ func TestDefault_SetsAllHeaders(t *testing.T) {
 	hdr := w.Header()
 	assert.Equal(t, "DENY", hdr.Get("X-Frame-Options"))
 	assert.Equal(t, "nosniff", hdr.Get("X-Content-Type-Options"))
-	assert.Equal(t, "1; mode=block", hdr.Get("X-XSS-Protection"))
+	assert.Equal(t, "0", hdr.Get("X-XSS-Protection"), "legacy XSS auditor must be turned off, not enabled")
 	assert.Equal(t, "strict-origin-when-cross-origin", hdr.Get("Referrer-Policy"))
 	assert.Contains(t, hdr.Get("Strict-Transport-Security"), "max-age=63072000")
 	assert.Contains(t, hdr.Get("Strict-Transport-Security"), "includeSubDomains")
+	assert.NotContains(t, hdr.Get("Strict-Transport-Security"), "preload", "preload must be opt-in")
 	assert.NotEmpty(t, hdr.Get("Permissions-Policy"))
 	assert.NotEmpty(t, hdr.Get("Content-Security-Policy"))
 	assert.Equal(t, "no-store", hdr.Get("Cache-Control"))
@@ -225,4 +226,11 @@ func TestNew_FrameOptionsCOOPHSTSOnlyOverHTTPSAndDisableXSS(t *testing.T) {
 		assert.Empty(t, recNeg.Header().Get("Cache-Control"))
 		assert.Empty(t, recNeg.Header().Get("Pragma"))
 	})
+}
+
+func TestWithHSTSPreload(t *testing.T) {
+	handler := securityheaders.New(securityheaders.WithHSTSPreload())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	assert.Equal(t, "max-age=63072000; includeSubDomains; preload", rec.Header().Get("Strict-Transport-Security"))
 }

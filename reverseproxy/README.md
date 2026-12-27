@@ -8,7 +8,7 @@ Minimal-footprint allowlisted HTTP reverse proxy importing only the Go standard 
 - **Per-Route Body Limits**: Enforces per-route `MaxBodyBytes` (`413 Request Entity Too Large` when exceeded).
 - **Per-Route Circuit Breakers (`CircuitStates`)**: Wraps each `(Method, Path)` route in its own `circuitbreaker.Breaker`, returning `503 Service Unavailable` when open, tripping on transport errors or upstream `5xx` responses, and exposing live `"METHOD /path" -> state` snapshots via `proxy.CircuitStates()` for `/health` diagnostics.
 - **Strict Header Allowlisting**: Forwards only explicitly configured `AllowedHeaders` and `StaticHeaders` without leaking arbitrary `Cookie` or hop-by-hop headers.
-- **Streaming & SSE Support**: Preserves upstream status codes and `Content-Type`, flushing `text/event-stream` chunks immediately via `http.ResponseController`.
+- **Streaming & SSE Support**: Preserves upstream status codes and response headers (`Set-Cookie`, `Location`, `Cache-Control`, `ETag`, ...; hop-by-hop headers and `Content-Length` are dropped), flushing `text/event-stream` chunks immediately via `http.ResponseController`. For event streams the route timeout bounds only the wait for response headers, so long-lived streams are not cut off.
 
 ## Usage
 

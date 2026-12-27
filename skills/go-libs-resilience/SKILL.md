@@ -70,7 +70,7 @@ memCache.DeletePrefix("screen:people:")
 ## 4. Deterministic Time & Graceful Shutdown (`clock` & `shutdown`)
 
 - Inject `clock.Clock` (`clock.NewReal()` in production, `clock.NewFake(t0)` in unit tests) into caches, circuit breakers, and rate limiters for deterministic testing without `time.Sleep`.
-- Trap `SIGINT`/`SIGTERM` with `shutdown.New(shutdown.WithTimeout(15 * time.Second))` and `Register` cleanup hooks (`srv.Shutdown`, `poolWorker.Stop`, `dbPool.Close`, `memCache.Stop`) followed by `mgr.Wait()`.
+- Trap `SIGINT`/`SIGTERM` with `shutdown.New(15 * time.Second)` and register cleanup hooks in phases: `RegisterPhase(shutdown.PhaseIngress, "http", srv.Shutdown)`, `Register("workers", ...)` for `poolWorker.Stop`, and `RegisterPhase(shutdown.PhaseResources, ...)` for `dbPool.Close` / `memCache.Stop`, followed by `mgr.Wait()`. Hook errors come back wrapped with the hook name.
 
 ## 5. Bounded Multi-Consumer Rate Limiting (`ratelimit`)
 
@@ -82,4 +82,4 @@ memCache.DeletePrefix("screen:people:")
 
 - Buffer high-frequency events or writes using `batcher.New[T](flushFn, batcher.WithFlushSize(100), batcher.WithFlushInterval(time.Second), batcher.WithMaxBuffer(1000), batcher.WithOverflowPolicy(batcher.DropOldest), batcher.WithOnError(errFn))` and register `b.Close(ctx)` with `shutdown.Manager` for guaranteed zero-leak drain.
 - Cap daily UTC paid external API or LLM spend with exact `int64` micro-unit accounting using `budgetguard.New(dailyLimitMicros, budgetguard.WithClock(fn))` (`Allow`, `TrySpend`, `ReserveUSD`, `Refund`, `Snapshot`, `USDToMicros`) with automatic UTC midnight rollover and zero floating-point drift.
-- Deduplicate OAuth/service-token refreshes per key via `tokenmgr.New[K, T](refreshFn, tokenmgr.WithRefreshBefore(2*time.Minute), tokenmgr.WithMaxKeys(4096), tokenmgr.WithClock(fn))` with cold-boot `Seed(key, tok)`, atomic singleflight `ForceRefresh(ctx, key, isStale)` (single-winner `rotated` indicator for single-writer persistence), context-cancelable singleflight waits, and CAS `Invalidate` / `InvalidateIf` protection against stale cache writes.
+- Deduplicate OAuth/service-token refreshes per key via `tokenmgr.New[K, T](refreshFn, tokenmgr.WithRefreshBefore(2*time.Minute), tokenmgr.WithMaxKeys(4096), tokenmgr.WithClock(fn))` with cold-boot `Seed(key, tok)`, unexpired cached-token fallback in `Get` when a proactive refresh fails during an IdP outage, atomic singleflight `ForceRefresh(ctx, key, isStale)` (single-winner `rotated` indicator for single-writer persistence), context-cancelable singleflight waits, and CAS `Invalidate` / `InvalidateIf` protection against stale cache writes.
