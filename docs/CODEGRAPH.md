@@ -294,9 +294,9 @@ This deterministic AST index maps every production package, internal/external de
 
 ### `jwks` (16 symbols)
 
-- **Types / Interfaces / Structs**: `Key` (`jwks/jwks.go:38`), `Set` (`jwks/jwks.go:51`), `Resolver` (`jwks/jwks.go:79`), `Option` (`jwks/jwks.go:92`)
-- **Functions / Methods**: `WithMaxStaleAge` (`jwks/jwks.go:99`), `WithAllowInsecureHTTP` (`jwks/jwks.go:105`), `NewResolver` (`jwks/jwks.go:123`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:147`), `*Resolver.GetRSAPublicKey` (`jwks/jwks.go:161`), `*Resolver.GetPublicKey` (`jwks/jwks.go:176`), `GetECPublicKey` (`jwks/jwks.go:439`), `GetRSAPublicKey` (`jwks/jwks.go:444`)
-- **Constants / Vars**: `DefaultMaxStaleAge` (`jwks/jwks.go:28`), `MinRSAKeyBits` (`jwks/jwks.go:31`), `ErrInsecureJWKSURL` (`jwks/jwks.go:35`), `DefaultResolver` (`jwks/jwks.go:110`)
+- **Types / Interfaces / Structs**: `Key` (`jwks/jwks.go:42`), `Set` (`jwks/jwks.go:55`), `Resolver` (`jwks/jwks.go:83`), `Option` (`jwks/jwks.go:96`)
+- **Functions / Methods**: `WithMaxStaleAge` (`jwks/jwks.go:103`), `WithAllowInsecureHTTP` (`jwks/jwks.go:109`), `NewResolver` (`jwks/jwks.go:127`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:151`), `*Resolver.GetRSAPublicKey` (`jwks/jwks.go:165`), `*Resolver.GetPublicKey` (`jwks/jwks.go:180`), `GetECPublicKey` (`jwks/jwks.go:447`), `GetRSAPublicKey` (`jwks/jwks.go:452`)
+- **Constants / Vars**: `DefaultMaxStaleAge` (`jwks/jwks.go:29`), `MinRSAKeyBits` (`jwks/jwks.go:32`), `ErrInsecureJWKSURL` (`jwks/jwks.go:39`), `DefaultResolver` (`jwks/jwks.go:114`)
 
 ### `logger` (45 symbols)
 

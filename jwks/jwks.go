@@ -13,9 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -29,6 +30,9 @@ const DefaultMaxStaleAge = 24 * time.Hour
 
 // MinRSAKeyBits is the smallest RSA modulus accepted from a JWKS.
 const MinRSAKeyBits = 2048
+
+// maxRSAKeyBits caps accepted RSA moduli to prevent CPU DoS during verification.
+const maxRSAKeyBits = 16384
 
 // ErrInsecureJWKSURL is returned for a JWKS URL that is not https (plain http is
 // accepted only for loopback hosts, or anywhere with WithAllowInsecureHTTP).
@@ -250,10 +254,14 @@ func (r *Resolver) checkURL(targetURL string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create JWKS request: %w", err)
 	}
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("%w: %q", ErrInsecureJWKSURL, targetURL)
+	}
 	switch {
 	case strings.EqualFold(u.Scheme, "https"):
 		return nil
-	case strings.EqualFold(u.Scheme, "http") && (r.allowHTTP || isLoopbackHost(u.Hostname())):
+	case strings.EqualFold(u.Scheme, "http") && (r.allowHTTP || isLoopbackHost(host)):
 		return nil
 	default:
 		return fmt.Errorf("%w: %q", ErrInsecureJWKSURL, targetURL)
@@ -264,8 +272,8 @@ func isLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Zone() == "" && addr.Unmap().IsLoopback()
 }
 
 func (r *Resolver) refreshURL(targetURL, kid string) error {
@@ -404,17 +412,17 @@ func parseRSAKey(k *Key) *rsa.PublicKey {
 		return nil
 	}
 	n := new(big.Int).SetBytes(nBytes)
-	if n.BitLen() < MinRSAKeyBits {
+	if n.BitLen() < MinRSAKeyBits || n.BitLen() > maxRSAKeyBits || n.Bit(0) == 0 {
 		return nil
 	}
-	e := 0
+	var e uint64
 	for _, b := range eBytes {
-		e = e<<8 | int(b)
+		e = e<<8 | uint64(b)
 	}
-	if e < 3 || e%2 == 0 {
+	if e < 3 || e > math.MaxInt32 || e%2 == 0 {
 		return nil
 	}
-	return &rsa.PublicKey{N: n, E: e}
+	return &rsa.PublicKey{N: n, E: int(e)}
 }
 
 func parseECP256Key(k Key) *ecdsa.PublicKey {

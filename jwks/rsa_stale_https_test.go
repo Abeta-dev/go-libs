@@ -62,6 +62,17 @@ func TestResolver_RS256Keys(t *testing.T) {
 	longE := good
 	longE.KID = "rsa-long-e"
 	longE.E = base64.RawURLEncoding.EncodeToString([]byte{1, 0, 0, 0, 1})
+	hugeE := good
+	hugeE.KID = "rsa-huge-e"
+	hugeE.E = base64.RawURLEncoding.EncodeToString([]byte{0x80, 0x00, 0x00, 0x01})
+	evenNVal := new(big.Int).Lsh(big.NewInt(1), 2048)
+	evenN := good
+	evenN.KID = "rsa-even-n"
+	evenN.N = base64.RawURLEncoding.EncodeToString(evenNVal.Bytes())
+	giantNVal := new(big.Int).Or(new(big.Int).Lsh(big.NewInt(1), maxRSAKeyBits), big.NewInt(1))
+	giantN := good
+	giantN.KID = "rsa-giant-n"
+	giantN.N = base64.RawURLEncoding.EncodeToString(giantNVal.Bytes())
 	ps := good
 	ps.KID = "ps256"
 	ps.Alg = "PS256"
@@ -69,7 +80,7 @@ func TestResolver_RS256Keys(t *testing.T) {
 	badEC.X = "!!!"
 	ec := ecJWK(t, "ec-1")
 
-	srv := serveSet(Set{Keys: []Key{good, small, evenE, badN, longE, ps, badEC, ec}})
+	srv := serveSet(Set{Keys: []Key{good, small, evenE, badN, longE, hugeE, evenN, giantN, ps, badEC, ec}})
 	defer srv.Close()
 	r := NewResolver()
 
@@ -83,7 +94,7 @@ func TestResolver_RS256Keys(t *testing.T) {
 	if _, err := r.GetRSAPublicKey("ec-1", srv.URL); err == nil || !strings.Contains(err.Error(), "not an RSA key") {
 		t.Fatalf("RSA lookup of EC key err = %v", err)
 	}
-	for _, kid := range []string{"rsa-small", "rsa-even-e", "rsa-bad-n", "rsa-long-e", "ps256", "ec-bad"} {
+	for _, kid := range []string{"rsa-small", "rsa-even-e", "rsa-bad-n", "rsa-long-e", "rsa-huge-e", "rsa-even-n", "rsa-giant-n", "ps256", "ec-bad"} {
 		r.refreshCooldown = 0
 		if _, err := r.GetPublicKey(kid, srv.URL); err == nil {
 			t.Fatalf("weak or unsupported key %q must be rejected", kid)
@@ -156,7 +167,7 @@ func TestResolver_StaleKeyCappedByMaxStaleAge(t *testing.T) {
 
 func TestResolver_RequiresHTTPS(t *testing.T) {
 	r := NewResolver()
-	for _, u := range []string{"http://idp.example.com/.well-known/jwks.json", "ftp://idp.example.com/jwks"} {
+	for _, u := range []string{"http://idp.example.com/.well-known/jwks.json", "ftp://idp.example.com/jwks", "https:///jwks", "http://[::1%25eth0]:8080/jwks"} {
 		if _, err := r.GetECPublicKey("k", u); !errors.Is(err, ErrInsecureJWKSURL) {
 			t.Fatalf("%s: err = %v, want ErrInsecureJWKSURL", u, err)
 		}
