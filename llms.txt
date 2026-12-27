@@ -67,8 +67,8 @@ npx skills add abeta-dev/go-libs
   - Exports: `cache.TypedCache[T]`, `cache.NewTypedCache[T]`, `cache.NewMemoryCache`, `Get`, `Set`, `Delete`, `GetOrFetch`, `GetOrFetchWithStatus`, `GetOrFetchWithTags`, `GetOrFetchSWR`, `DeletePrefix`, `SetWithTags`, `InvalidateTag`, `InvalidateTags`, `FetchStatus`, `FetchStatusHit`, `FetchStatusMiss`, `FetchStatusCoalesced`, `FetchStatusStale`, `InvalidatingCache`, `WithEvictionPolicy`, `WithMetrics`, `WithEvictionInterval`, `WithMaxSWRConcurrency`, `WithSWRRefreshTimeout`.
 - `github.com/abeta-dev/go-libs/async` (`@v0.23.0`): Panic-safe goroutines and bounded concurrency orchestration.
   - Exports: `async.Go`, `async.GoCtx`, `async.Parallel`, `async.ParallelLimit`.
-- `github.com/abeta-dev/go-libs/shutdown` (`@v0.23.0`): Coordinated concurrent graceful teardown manager for OS signals (`SIGINT`, `SIGTERM`).
-  - Exports: `shutdown.Manager`, `shutdown.New`, `Register`, `Execute`, `Wait`.
+- `github.com/abeta-dev/go-libs/shutdown` (`@v0.23.0`): Phased graceful teardown manager for OS signals (`SIGINT`, `SIGTERM`): phases run in ascending order, hooks in one phase run concurrently, errors are wrapped with the hook name.
+  - Exports: `shutdown.Manager`, `shutdown.New`, `Register`, `RegisterPhase`, `PhaseIngress`, `PhaseDefault`, `PhaseResources`, `Execute`, `Wait`.
 - `github.com/abeta-dev/go-libs/fsm` (`@v0.23.0`): Declarative in-memory finite state machine with O(1) transitions.
   - Exports: `fsm.Machine`, `fsm.NewMachine`, `Transition`, `CanTransition`, `ValidateTransition`.
 - `github.com/abeta-dev/go-libs/clock` (`@v0.23.0`): Deterministic mockable time abstraction for sleep-free unit tests.

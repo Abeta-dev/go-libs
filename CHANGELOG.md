@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `shutdown`: Hooks now run in ordered phases instead of all at once, so an HTTP server can finish draining requests before the worker pool, cache or database it depends on is closed. Added `Manager.RegisterPhase` and the `PhaseIngress`, `PhaseDefault` and `PhaseResources` constants (plus a `Hook.Phase` field); `Register` keeps using `PhaseDefault`, and hooks that share a phase still run concurrently. Hook errors are now wrapped with the hook's name (`shutdown hook "db": ...`, still matchable with `errors.Is`), and when the deadline ends a phase early the returned error names the hooks in later phases that were skipped. The microservice example and `docs/ARCHITECTURE.md`, `docs/FLOWS.md` and the resilience skill now register the HTTP server in `PhaseIngress`, and no longer show a `shutdown.WithTimeout` option that does not exist.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
