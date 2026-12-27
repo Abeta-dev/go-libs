@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `deltasync`: `MergeLWW` now clamps incoming `UpdatedAtMs` values more than `DefaultMaxClockSkew` (5 minutes) ahead of the server clock to server time plus that skew and counts them in `MergeStats.Clamped`, so a client with a wrong or malicious far-future clock can no longer win every later conflict or push `NextCursorMs` past what other devices request. Added variadic `MergeOption`s: `WithMaxClockSkew` (a non-positive value restores the old fully client-trusted behavior), `WithClock`, and opt-in `WithStampOrigin`, which sets each accepted record's `OriginDeviceID` from the authenticated `deviceID` instead of trusting the client's value.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security

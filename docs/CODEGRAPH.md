@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1924` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1929` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -34,7 +34,7 @@ This deterministic AST index maps every production package, internal/external de
 | `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 51 |
 | `csvimport` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `db` | 2 | 0 | `ratelimit` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn`, `github.com/jackc/pgx/v5/pgxpool` | 24 |
-| `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
+| `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 10 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `etag` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `featureflag` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 38 |
@@ -182,10 +182,11 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithQuerier` (`db/context.go:41`), `GetQuerier` (`db/context.go:47`), `WithTx` (`db/context.go:61`), `WithMaxConns` (`db/db.go:17`), `WithMinConns` (`db/db.go:24`), `Connect` (`db/db.go:38`), `WithPGRateLimiterTableName` (`db/ratelimit.go:50`), `WithPGRateLimiterTimeout` (`db/ratelimit.go:57`), `NewPGRateLimiter` (`db/ratelimit.go:66`), `*PGRateLimiter.Allow` (`db/ratelimit.go:98`), `*PGRateLimiter.AllowWithContext` (`db/ratelimit.go:103`), `*PGRateLimiter.AllowN` (`db/ratelimit.go:108`), `*PGRateLimiter.AllowNWithContext` (`db/ratelimit.go:113`), `*PGRateLimiter.Remaining` (`db/ratelimit.go:163`), `*PGRateLimiter.Reset` (`db/ratelimit.go:199`)
 - **Constants / Vars**: `ConnKey` (`db/context.go:38`), `DefaultRateLimitTableName` (`db/ratelimit.go:18`), `RateLimitSchemaDDL` (`db/ratelimit.go:21`)
 
-### `deltasync` (5 symbols)
+### `deltasync` (10 symbols)
 
-- **Types / Interfaces / Structs**: `Record` (`deltasync/deltasync.go:13`), `MergeStats` (`deltasync/deltasync.go:23`), `MergeResult` (`deltasync/deltasync.go:32`)
-- **Functions / Methods**: `MergeLWW` (`deltasync/deltasync.go:57`), `PruneTombstones` (`deltasync/deltasync.go:155`)
+- **Types / Interfaces / Structs**: `MergeOption` (`deltasync/deltasync.go:24`), `Record` (`deltasync/deltasync.go:51`), `MergeStats` (`deltasync/deltasync.go:61`), `MergeResult` (`deltasync/deltasync.go:73`)
+- **Functions / Methods**: `WithMaxClockSkew` (`deltasync/deltasync.go:29`), `WithClock` (`deltasync/deltasync.go:35`), `WithStampOrigin` (`deltasync/deltasync.go:46`), `MergeLWW` (`deltasync/deltasync.go:104`), `PruneTombstones` (`deltasync/deltasync.go:243`)
+- **Constants / Vars**: `DefaultMaxClockSkew` (`deltasync/deltasync.go:15`)
 
 ### `env` (14 symbols)
 
