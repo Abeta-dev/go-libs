@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `oauthstate`: A full `MemoryStateStore` now evicts the oldest pending state instead of refusing new ones with `ErrStoreFull`, so anyone able to call an unauthenticated login-start endpoint can no longer block every new login by filling the store (10,000 entries by default); they would have to outpace real users' round trips to the identity provider instead. `WithRejectWhenFull()` restores the old behavior. Rate-limiting the login-start endpoint per client is still recommended.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
