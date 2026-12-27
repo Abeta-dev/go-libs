@@ -33,17 +33,19 @@ func TestRoundTrip_DefaultRetriesOnlyIdempotentRequests(t *testing.T) {
 	cfg := retry.Config{Attempts: 3, Strategy: retry.Constant, InitialWait: 0}
 
 	cases := []struct {
-		name   string
-		method string
-		header string
-		opts   []httpclient.Option
-		want   int32
+		name      string
+		method    string
+		header    string
+		headerVal string
+		opts      []httpclient.Option
+		want      int32
 	}{
 		{name: "post_default_single_attempt", method: http.MethodPost, want: 1},
 		{name: "patch_default_single_attempt", method: http.MethodPatch, want: 1},
 		{name: "get_default_retried", method: http.MethodGet, want: 3},
-		{name: "post_with_idempotency_key_retried", method: http.MethodPost, header: "Idempotency-Key", want: 3},
-		{name: "post_with_x_idempotency_key_retried", method: http.MethodPost, header: "X-Idempotency-Key", want: 3},
+		{name: "post_with_blank_idempotency_key_single_attempt", method: http.MethodPost, header: "Idempotency-Key", headerVal: "   ", want: 1},
+		{name: "post_with_idempotency_key_retried", method: http.MethodPost, header: "Idempotency-Key", headerVal: "key-1", want: 3},
+		{name: "post_with_x_idempotency_key_retried", method: http.MethodPost, header: "X-Idempotency-Key", headerVal: "key-1", want: 3},
 		{name: "post_opt_out_retried", method: http.MethodPost, opts: []httpclient.Option{httpclient.WithIdempotentRetryOnly(false)}, want: 3},
 	}
 	for _, tc := range cases {
@@ -58,7 +60,7 @@ func TestRoundTrip_DefaultRetriesOnlyIdempotentRequests(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.header != "" {
-				req.Header.Set(tc.header, "key-1")
+				req.Header.Set(tc.header, tc.headerVal)
 			}
 			resp, err := rt.RoundTrip(req)
 			if err != nil {

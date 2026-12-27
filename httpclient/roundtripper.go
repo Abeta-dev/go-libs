@@ -80,13 +80,15 @@ func (c *onceCloser) Close() error {
 
 func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	workReq := *req
+	var origBody *onceCloser
 	if req.Body != nil && req.Body != http.NoBody {
-		workReq.Body = &onceCloser{Reader: req.Body, closer: req.Body}
+		origBody = &onceCloser{Reader: req.Body, closer: req.Body}
+		workReq.Body = origBody
 	}
 
 	resp, err := rt.roundTrip(&workReq)
-	if err != nil && workReq.Body != nil {
-		_ = workReq.Body.Close()
+	if err != nil && origBody != nil {
+		_ = origBody.Close()
 	}
 	return resp, err
 }
@@ -143,9 +145,8 @@ func isIdempotentRequest(req *http.Request) bool {
 	if isIdempotentMethod(req.Method) {
 		return true
 	}
-	_, hasKey := req.Header["Idempotency-Key"]
-	_, hasXKey := req.Header["X-Idempotency-Key"]
-	return hasKey || hasXKey
+	return strings.TrimSpace(req.Header.Get("Idempotency-Key")) != "" ||
+		strings.TrimSpace(req.Header.Get("X-Idempotency-Key")) != ""
 }
 
 func isIdempotentMethod(method string) bool {
