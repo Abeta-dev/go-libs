@@ -5,6 +5,7 @@ package shutdown_test
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -129,5 +130,26 @@ func TestManager_DeadlineInLastPhaseNamesNoSkips(t *testing.T) {
 	err := mgr.Execute(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "skipped") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestManager_ExtremePhaseValuesDoNotOverflow(t *testing.T) {
+	t.Parallel()
+
+	mgr := shutdown.New(time.Second)
+	var order []string
+	mgr.RegisterPhase(math.MaxInt, "last", func(context.Context) error {
+		order = append(order, "last")
+		return nil
+	})
+	mgr.RegisterPhase(math.MinInt, "first", func(context.Context) error {
+		order = append(order, "first")
+		return nil
+	})
+	if err := mgr.Execute(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(order, ",") != "first,last" {
+		t.Fatalf("order = %v, want [first last]", order)
 	}
 }

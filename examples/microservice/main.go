@@ -732,9 +732,7 @@ func main() {
 		ReadHeaderTimeout: app.Config.ReadHeaderTimeout,
 	}
 	app.HTTPServer = srv
-
-	// PhaseIngress: the server stops taking requests and drains in-flight ones
-	// before the worker pool (PhaseDefault) and cache (PhaseResources) shut down.
+	// PhaseIngress drains HTTP before worker pool (PhaseDefault) and cache (PhaseResources).
 	app.Shutdown.RegisterPhase(shutdown.PhaseIngress, "http_server", func(ctx context.Context) error {
 		return srv.Shutdown(ctx)
 	})

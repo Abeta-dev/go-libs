@@ -4,6 +4,7 @@
 package shutdown
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -77,7 +78,7 @@ func (m *Manager) Execute(ctx context.Context) error {
 	if len(hooks) == 0 {
 		return ctx.Err()
 	}
-	slices.SortStableFunc(hooks, func(a, b Hook) int { return a.Phase - b.Phase })
+	slices.SortStableFunc(hooks, func(a, b Hook) int { return cmp.Compare(a.Phase, b.Phase) })
 
 	var finalErr error
 	for start := 0; start < len(hooks); {

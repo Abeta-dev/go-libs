@@ -410,9 +410,9 @@ This deterministic AST index maps every production package, internal/external de
 
 ### `shutdown` (10 symbols)
 
-- **Types / Interfaces / Structs**: `Hook` (`shutdown/shutdown.go:34`), `Manager` (`shutdown/shutdown.go:41`)
-- **Functions / Methods**: `New` (`shutdown/shutdown.go:48`), `*Manager.Register` (`shutdown/shutdown.go:53`), `*Manager.RegisterPhase` (`shutdown/shutdown.go:61`), `*Manager.Execute` (`shutdown/shutdown.go:72`), `*Manager.Wait` (`shutdown/shutdown.go:158`)
-- **Constants / Vars**: `PhaseIngress` (`shutdown/shutdown.go:24`), `PhaseDefault` (`shutdown/shutdown.go:27`), `PhaseResources` (`shutdown/shutdown.go:30`)
+- **Types / Interfaces / Structs**: `Hook` (`shutdown/shutdown.go:35`), `Manager` (`shutdown/shutdown.go:42`)
+- **Functions / Methods**: `New` (`shutdown/shutdown.go:49`), `*Manager.Register` (`shutdown/shutdown.go:54`), `*Manager.RegisterPhase` (`shutdown/shutdown.go:62`), `*Manager.Execute` (`shutdown/shutdown.go:73`), `*Manager.Wait` (`shutdown/shutdown.go:159`)
+- **Constants / Vars**: `PhaseIngress` (`shutdown/shutdown.go:25`), `PhaseDefault` (`shutdown/shutdown.go:28`), `PhaseResources` (`shutdown/shutdown.go:31`)
 
 ### `sliceutil` (6 symbols)
 
