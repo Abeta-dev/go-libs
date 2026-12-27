@@ -104,6 +104,11 @@ dispatch:
 			continue
 		}
 
+		if err := ctx.Err(); err != nil {
+			g.fail(err)
+			break dispatch
+		}
+
 		select {
 		case <-ctx.Done():
 			g.fail(ctx.Err())

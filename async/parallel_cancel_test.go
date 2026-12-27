@@ -111,3 +111,20 @@ func TestParallel_PanicCancelsSiblings(t *testing.T) {
 		t.Fatalf("expected panic error and cancelled sibling, got err=%v cancelled=%v", err, sawCancel.Load())
 	}
 }
+
+func TestParallelLimit_PreCanceledContextStartsZeroTasks(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var ran atomic.Int32
+	task := func(context.Context) error { ran.Add(1); return nil }
+
+	err := async.ParallelLimit(ctx, 8, task, task, task, task)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if ran.Load() != 0 {
+		t.Fatalf("expected 0 tasks to start on pre-canceled ctx, got %d", ran.Load())
+	}
+}

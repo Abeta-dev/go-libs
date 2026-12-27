@@ -106,7 +106,7 @@ This deterministic AST index maps every production package, internal/external de
 ### `async` (5 symbols)
 
 - **Types / Interfaces / Structs**: `Task` (`async/parallel.go:14`)
-- **Functions / Methods**: `Go` (`async/async.go:13`), `GoCtx` (`async/async.go:29`), `Parallel` (`async/parallel.go:20`), `ParallelLimit` (`async/parallel.go:70`)
+- **Functions / Methods**: `Go` (`async/async.go:13`), `GoCtx` (`async/async.go:29`), `Parallel` (`async/parallel.go:56`), `ParallelLimit` (`async/parallel.go:86`)
 
 ### `batcher` (29 symbols)
 
