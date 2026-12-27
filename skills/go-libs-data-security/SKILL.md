@@ -41,7 +41,7 @@ err = db.WithTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
 
 ## 1b. Embedded SQLite WAL Helper (`sqlite`)
 
-For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.org/sqlite`, `mattn/go-sqlite3`, `ncruces/go-sqlite3`), open with `sqlite.Open(ctx, path, sqlite.WithBusyTimeout(5*time.Second))`, run schema migrations via `db.Migrate(ctx, migrations)` (`PRAGMA user_version`), serialize writes via `db.WithImmediateTx(ctx, fn)` (`BEGIN IMMEDIATE`), and take atomic online backups via `db.Backup(ctx, destPath)` (`VACUUM INTO` + atomic rename).
+For desktop/edge Go services using any `database/sql` SQLite driver (`modernc.org/sqlite`, `mattn/go-sqlite3`, `ncruces/go-sqlite3`), open with `sqlite.Open(ctx, path, sqlite.WithBusyTimeout(5*time.Second))` (which applies `busy_timeout`, `foreign_keys`, and configured PRAGMAs on every pooled connection via `driver.Connector`), run schema migrations via `db.Migrate(ctx, migrations)` (`PRAGMA user_version`), serialize writes via `db.WithImmediateTx(ctx, fn)` (`BEGIN IMMEDIATE`; `db.ExecContext`/`QueryContext`/`QueryRowContext` automatically route through the tx-bound `ctx`), and take atomic online backups via `db.Backup(ctx, destPath)` (`VACUUM INTO` + atomic rename).
 
 ## 2. HMAC Request Signing, JWKS Verification & Dynamic RBAC (`hmacauth`, `jwks`, `rbac`, `rbaccontext`)
 
