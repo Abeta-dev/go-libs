@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1930` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1931` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -73,7 +73,7 @@ This deterministic AST index maps every production package, internal/external de
 | `reverseproxy` | 2 | 0 | `circuitbreaker` | _stdlib only_ | 13 |
 | `revocation` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 39 |
 | `runtimesettings` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 66 |
-| `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 17 |
+| `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 18 |
 | `shutdown` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `sliceutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `spacedrep` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 17 |
@@ -403,11 +403,11 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithActorFunc` (`runtimesettings/http.go:29`), `WithMaxBodyBytes` (`runtimesettings/http.go:37`), `NewHTTPHandler` (`runtimesettings/http.go:78`), `*httpHandler.ServeHTTP` (`runtimesettings/http.go:94`), `Kind.Valid` (`runtimesettings/registry.go:46`), `NewWritableMapSource` (`runtimesettings/registry.go:115`), `*WritableMapSource.Load` (`runtimesettings/registry.go:125`), `*WritableMapSource.Set` (`runtimesettings/registry.go:141`), `*WritableMapSource.Delete` (`runtimesettings/registry.go:163`), `*WritableMapSource.UpdatedBy` (`runtimesettings/registry.go:179`), `NewRegistry` (`runtimesettings/registry.go:201`), `*Registry.Validate` (`runtimesettings/registry.go:239`), `*Registry.Set` (`runtimesettings/registry.go:254`), `*Registry.Reset` (`runtimesettings/registry.go:273`), `*Registry.Get` (`runtimesettings/registry.go:309`), `*Registry.List` (`runtimesettings/registry.go:326`), `FuncSource.Load` (`runtimesettings/runtimesettings.go:43`), `NewMapSource` (`runtimesettings/runtimesettings.go:54`), `*MapSource.Load` (`runtimesettings/runtimesettings.go:61`), `*MapSource.Set` (`runtimesettings/runtimesettings.go:72`), `*MapSource.Delete` (`runtimesettings/runtimesettings.go:79`), `*MapSource.Replace` (`runtimesettings/runtimesettings.go:86`), `WithTTL` (`runtimesettings/runtimesettings.go:109`), `WithLoadTimeout` (`runtimesettings/runtimesettings.go:119`), `WithErrorBackoff` (`runtimesettings/runtimesettings.go:130`), `WithClock` (`runtimesettings/runtimesettings.go:140`), `WithOnError` (`runtimesettings/runtimesettings.go:150`), `WithInitial` (`runtimesettings/runtimesettings.go:158`), `New` (`runtimesettings/runtimesettings.go:198`), `*Store.Refresh` (`runtimesettings/runtimesettings.go:231`), `*Store.Invalidate` (`runtimesettings/runtimesettings.go:337`), `*Store.Snapshot` (`runtimesettings/runtimesettings.go:350`), `*Store.Int` (`runtimesettings/runtimesettings.go:360`), `*Store.Float64` (`runtimesettings/runtimesettings.go:374`), `*Store.Duration` (`runtimesettings/runtimesettings.go:388`), `*Store.Bool` (`runtimesettings/runtimesettings.go:401`), `*Store.String` (`runtimesettings/runtimesettings.go:414`)
 - **Constants / Vars**: `DefaultMaxHTTPBodyBytes` (`runtimesettings/http.go:17`), `KindInt` (`runtimesettings/registry.go:26`), `KindFloat` (`runtimesettings/registry.go:28`), `KindBool` (`runtimesettings/registry.go:30`), `KindString` (`runtimesettings/registry.go:32`), `KindDuration` (`runtimesettings/registry.go:34`), `KindEnum` (`runtimesettings/registry.go:36`), `RedactedValue` (`runtimesettings/registry.go:39`), `ErrNilStore` (`runtimesettings/registry.go:57`), `ErrUnknownKey` (`runtimesettings/registry.go:59`), `ErrInvalidDefinition` (`runtimesettings/registry.go:61`), `ErrInvalidValue` (`runtimesettings/registry.go:63`), `ErrReadOnlySource` (`runtimesettings/registry.go:65`), `DefaultTTL` (`runtimesettings/runtimesettings.go:24`), `DefaultLoadTimeout` (`runtimesettings/runtimesettings.go:26`), `DefaultErrorBackoff` (`runtimesettings/runtimesettings.go:28`), `ErrNilSource` (`runtimesettings/runtimesettings.go:32`)
 
-### `securityheaders` (17 symbols)
+### `securityheaders` (18 symbols)
 
-- **Types / Interfaces / Structs**: `Config` (`securityheaders/securityheaders.go:40`), `Option` (`securityheaders/securityheaders.go:78`)
-- **Functions / Methods**: `WithServerName` (`securityheaders/securityheaders.go:81`), `WithHSTSMaxAge` (`securityheaders/securityheaders.go:88`), `WithDisableHSTS` (`securityheaders/securityheaders.go:96`), `WithHSTSOnlyOverHTTPS` (`securityheaders/securityheaders.go:104`), `WithDisableFrameOptions` (`securityheaders/securityheaders.go:111`), `WithFrameOptionsResolver` (`securityheaders/securityheaders.go:120`), `WithDisableXSSProtection` (`securityheaders/securityheaders.go:127`), `WithCOOP` (`securityheaders/securityheaders.go:135`), `WithCSP` (`securityheaders/securityheaders.go:142`), `WithCSPResolver` (`securityheaders/securityheaders.go:151`), `WithPermissionsPolicy` (`securityheaders/securityheaders.go:158`), `WithCacheControl` (`securityheaders/securityheaders.go:167`), `New` (`securityheaders/securityheaders.go:189`)
-- **Constants / Vars**: `DefaultConfig` (`securityheaders/securityheaders.go:175`), `Default` (`securityheaders/securityheaders.go:185`)
+- **Types / Interfaces / Structs**: `Config` (`securityheaders/securityheaders.go:40`), `Option` (`securityheaders/securityheaders.go:84`)
+- **Functions / Methods**: `WithServerName` (`securityheaders/securityheaders.go:87`), `WithHSTSMaxAge` (`securityheaders/securityheaders.go:94`), `WithDisableHSTS` (`securityheaders/securityheaders.go:102`), `WithHSTSOnlyOverHTTPS` (`securityheaders/securityheaders.go:110`), `WithHSTSPreload` (`securityheaders/securityheaders.go:119`), `WithDisableFrameOptions` (`securityheaders/securityheaders.go:126`), `WithFrameOptionsResolver` (`securityheaders/securityheaders.go:135`), `WithDisableXSSProtection` (`securityheaders/securityheaders.go:142`), `WithCOOP` (`securityheaders/securityheaders.go:150`), `WithCSP` (`securityheaders/securityheaders.go:157`), `WithCSPResolver` (`securityheaders/securityheaders.go:166`), `WithPermissionsPolicy` (`securityheaders/securityheaders.go:173`), `WithCacheControl` (`securityheaders/securityheaders.go:182`), `New` (`securityheaders/securityheaders.go:204`)
+- **Constants / Vars**: `DefaultConfig` (`securityheaders/securityheaders.go:190`), `Default` (`securityheaders/securityheaders.go:200`)
 
 ### `shutdown` (6 symbols)
 
@@ -489,7 +489,7 @@ This deterministic AST index maps every production package, internal/external de
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1930` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1931` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
