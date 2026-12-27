@@ -43,19 +43,19 @@ var (
 	errUpstreamTimeout = fmt.Errorf("reverseproxy: upstream timeout: %w", context.DeadlineExceeded)
 )
 
-// hopByHopHeaders are connection-scoped (RFC 9110 section 7.6.1) and never forwarded
+// hopByHopHeaderSet are connection-scoped (RFC 9110 section 7.6.1) and never forwarded
 // from the upstream response. Content-Length is recomputed by net/http.
-var hopByHopHeaders = []string{
-	"Connection",
-	"Keep-Alive",
-	"Proxy-Authenticate",
-	"Proxy-Authorization",
-	"Proxy-Connection",
-	"Te",
-	"Trailer",
-	"Transfer-Encoding",
-	"Upgrade",
-	"Content-Length",
+var hopByHopHeaderSet = map[string]struct{}{
+	"Connection":          {},
+	"Keep-Alive":          {},
+	"Proxy-Authenticate":  {},
+	"Proxy-Authorization": {},
+	"Proxy-Connection":    {},
+	"Te":                  {},
+	"Trailer":             {},
+	"Transfer-Encoding":   {},
+	"Upgrade":             {},
+	"Content-Length":      {},
 }
 
 // Route defines a single allowlisted (Method, Path) proxy target with optional
@@ -367,26 +367,31 @@ func readBoundedBody(body io.ReadCloser, maxBytes int64) (data []byte, status in
 }
 
 func isEventStream(contentType string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "text/event-stream")
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
 }
 
 // copyResponseHeaders forwards upstream response headers (Set-Cookie, Location,
 // Cache-Control, ETag, ...) except hop-by-hop headers and any header named in the
 // upstream Connection header.
 func copyResponseHeaders(dst, src http.Header) {
-	skip := make(map[string]struct{}, len(hopByHopHeaders))
-	for _, h := range hopByHopHeaders {
-		skip[h] = struct{}{}
-	}
+	var connSkip map[string]struct{}
 	for _, v := range src.Values("Connection") {
-		for _, name := range strings.Split(v, ",") {
+		for name := range strings.SplitSeq(v, ",") {
 			if name = strings.TrimSpace(name); name != "" {
-				skip[http.CanonicalHeaderKey(name)] = struct{}{}
+				if connSkip == nil {
+					connSkip = make(map[string]struct{}, 4)
+				}
+				connSkip[http.CanonicalHeaderKey(name)] = struct{}{}
 			}
 		}
 	}
 	for k, vv := range src {
-		if _, drop := skip[http.CanonicalHeaderKey(k)]; drop {
+		canon := http.CanonicalHeaderKey(k)
+		if _, drop := hopByHopHeaderSet[canon]; drop {
+			continue
+		}
+		if _, drop := connSkip[canon]; drop {
 			continue
 		}
 		for _, v := range vv {

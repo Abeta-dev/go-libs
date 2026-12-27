@@ -68,7 +68,7 @@ func TestProxy_SSEOutlivesRouteTimeout(t *testing.T) {
 
 	const events = 6
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		flusher := w.(http.Flusher)
 		flusher.Flush()
@@ -130,5 +130,39 @@ func TestProxy_RouteTimeoutStillAppliesBeforeHeaders(t *testing.T) {
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/events", nil))
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Fatalf("expected 504 when headers never arrive, got %d", rec.Code)
+	}
+}
+
+func TestProxy_LookalikeEventStreamMediaTypeStillEnforcesTimeout(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream-custom")
+		w.WriteHeader(http.StatusOK)
+		flusher := w.(http.Flusher)
+		_, _ = w.Write([]byte("chunk1"))
+		flusher.Flush()
+		select {
+		case <-time.After(300 * time.Millisecond):
+			_, _ = w.Write([]byte("chunk2"))
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	p, err := reverseproxy.New(reverseproxy.Config{
+		BaseURL: upstream.URL,
+		Routes:  []reverseproxy.Route{{Method: http.MethodGet, Path: "/custom", Timeout: 40 * time.Millisecond}},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/custom", nil))
+	if strings.Contains(rec.Body.String(), "chunk2") {
+		t.Fatalf("expected lookalike media type to remain bounded by route timeout, got %q", rec.Body.String())
+	}
+	if rec.Header().Get("X-Accel-Buffering") != "" {
+		t.Fatalf("lookalike media type must not get SSE headers, got %q", rec.Header().Get("X-Accel-Buffering"))
 	}
 }

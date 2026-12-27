@@ -386,9 +386,9 @@ This deterministic AST index maps every production package, internal/external de
 
 ### `reverseproxy` (13 symbols)
 
-- **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:44`), `Config` (`reverseproxy/reverseproxy.go:52`), `Proxy` (`reverseproxy/reverseproxy.go:78`)
-- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:88`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:225`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:258`)
-- **Constants / Vars**: `DefaultTimeout` (`reverseproxy/reverseproxy.go:22`), `DefaultMaxBodyBytes` (`reverseproxy/reverseproxy.go:24`), `DefaultBreakerMaxFailures` (`reverseproxy/reverseproxy.go:26`), `DefaultBreakerResetTimeout` (`reverseproxy/reverseproxy.go:28`), `ErrInvalidBaseURL` (`reverseproxy/reverseproxy.go:33`), `ErrNoRoutes` (`reverseproxy/reverseproxy.go:35`), `ErrInvalidRoute` (`reverseproxy/reverseproxy.go:37`)
+- **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:65`), `Config` (`reverseproxy/reverseproxy.go:73`), `Proxy` (`reverseproxy/reverseproxy.go:99`)
+- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:109`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:246`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:279`)
+- **Constants / Vars**: `DefaultTimeout` (`reverseproxy/reverseproxy.go:23`), `DefaultMaxBodyBytes` (`reverseproxy/reverseproxy.go:25`), `DefaultBreakerMaxFailures` (`reverseproxy/reverseproxy.go:27`), `DefaultBreakerResetTimeout` (`reverseproxy/reverseproxy.go:29`), `ErrInvalidBaseURL` (`reverseproxy/reverseproxy.go:34`), `ErrNoRoutes` (`reverseproxy/reverseproxy.go:36`), `ErrInvalidRoute` (`reverseproxy/reverseproxy.go:38`)
 
 ### `revocation` (39 symbols)
 
