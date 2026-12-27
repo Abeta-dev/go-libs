@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1933` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1937` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -74,7 +74,7 @@ This deterministic AST index maps every production package, internal/external de
 | `revocation` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 39 |
 | `runtimesettings` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 66 |
 | `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 18 |
-| `shutdown` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
+| `shutdown` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 10 |
 | `sliceutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `spacedrep` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 17 |
 | `sqlite` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 46 |
@@ -409,10 +409,11 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithServerName` (`securityheaders/securityheaders.go:87`), `WithHSTSMaxAge` (`securityheaders/securityheaders.go:94`), `WithDisableHSTS` (`securityheaders/securityheaders.go:102`), `WithHSTSOnlyOverHTTPS` (`securityheaders/securityheaders.go:110`), `WithHSTSPreload` (`securityheaders/securityheaders.go:119`), `WithDisableFrameOptions` (`securityheaders/securityheaders.go:126`), `WithFrameOptionsResolver` (`securityheaders/securityheaders.go:135`), `WithDisableXSSProtection` (`securityheaders/securityheaders.go:142`), `WithCOOP` (`securityheaders/securityheaders.go:150`), `WithCSP` (`securityheaders/securityheaders.go:157`), `WithCSPResolver` (`securityheaders/securityheaders.go:166`), `WithPermissionsPolicy` (`securityheaders/securityheaders.go:173`), `WithCacheControl` (`securityheaders/securityheaders.go:182`), `New` (`securityheaders/securityheaders.go:204`)
 - **Constants / Vars**: `DefaultConfig` (`securityheaders/securityheaders.go:190`), `Default` (`securityheaders/securityheaders.go:200`)
 
-### `shutdown` (6 symbols)
+### `shutdown` (10 symbols)
 
-- **Types / Interfaces / Structs**: `Hook` (`shutdown/shutdown.go:18`), `Manager` (`shutdown/shutdown.go:24`)
-- **Functions / Methods**: `New` (`shutdown/shutdown.go:31`), `*Manager.Register` (`shutdown/shutdown.go:36`), `*Manager.Execute` (`shutdown/shutdown.go:43`), `*Manager.Wait` (`shutdown/shutdown.go:105`)
+- **Types / Interfaces / Structs**: `Hook` (`shutdown/shutdown.go:35`), `Manager` (`shutdown/shutdown.go:42`)
+- **Functions / Methods**: `New` (`shutdown/shutdown.go:49`), `*Manager.Register` (`shutdown/shutdown.go:54`), `*Manager.RegisterPhase` (`shutdown/shutdown.go:62`), `*Manager.Execute` (`shutdown/shutdown.go:73`), `*Manager.Wait` (`shutdown/shutdown.go:159`)
+- **Constants / Vars**: `PhaseIngress` (`shutdown/shutdown.go:25`), `PhaseDefault` (`shutdown/shutdown.go:28`), `PhaseResources` (`shutdown/shutdown.go:31`)
 
 ### `sliceutil` (6 symbols)
 
@@ -489,7 +490,7 @@ This deterministic AST index maps every production package, internal/external de
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1933` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1937` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
