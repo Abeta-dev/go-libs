@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -37,10 +38,30 @@ var (
 	ErrInvalidRoute = errors.New("reverseproxy: route requires non-empty method and leading-slash path")
 
 	errUpstream5xx = errors.New("reverseproxy: upstream 5xx response")
+	// errUpstreamTimeout is the cancel cause when a route timeout fires; it wraps
+	// context.DeadlineExceeded so handleExecError maps it to 504.
+	errUpstreamTimeout = fmt.Errorf("reverseproxy: upstream timeout: %w", context.DeadlineExceeded)
 )
 
+// hopByHopHeaderSet are connection-scoped (RFC 9110 section 7.6.1) and never forwarded
+// from the upstream response. Content-Length is recomputed by net/http.
+var hopByHopHeaderSet = map[string]struct{}{
+	"Connection":          {},
+	"Keep-Alive":          {},
+	"Proxy-Authenticate":  {},
+	"Proxy-Authorization": {},
+	"Proxy-Connection":    {},
+	"Te":                  {},
+	"Trailer":             {},
+	"Transfer-Encoding":   {},
+	"Upgrade":             {},
+	"Content-Length":      {},
+}
+
 // Route defines a single allowlisted (Method, Path) proxy target with optional
-// per-route timeout and body-size bounds.
+// per-route timeout and body-size bounds. Timeout bounds the whole exchange for
+// ordinary responses; for text/event-stream responses it bounds only the wait for
+// the response headers, so long-lived SSE streams are not cut off.
 type Route struct {
 	Method       string
 	Path         string
@@ -272,8 +293,10 @@ func (p *Proxy) forward(
 	targetURL string,
 	body []byte,
 ) error {
-	upCtx, cancel := context.WithTimeout(r.Context(), rt.timeout)
-	defer cancel()
+	upCtx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
+	timer := time.AfterFunc(rt.timeout, func() { cancel(errUpstreamTimeout) })
+	defer timer.Stop()
 
 	upReq, err := http.NewRequestWithContext(upCtx, r.Method, targetURL, bytes.NewReader(body)) //nolint:gosec // G704: BaseURL and routes are operator-configured allowlists
 	if err != nil {
@@ -283,10 +306,18 @@ func (p *Proxy) forward(
 
 	resp, err := p.client.Do(upReq) //nolint:gosec // G704: BaseURL and routes are operator-configured allowlists
 	if err != nil {
+		if cause := context.Cause(upCtx); errors.Is(cause, errUpstreamTimeout) {
+			return cause
+		}
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	// An event stream may legitimately stay open far longer than the route timeout:
+	// once its headers have arrived, only client disconnect ends it.
+	if isEventStream(resp.Header.Get("Content-Type")) {
+		timer.Stop()
+	}
 	writeUpstreamResponse(w, resp)
 	if resp.StatusCode >= http.StatusInternalServerError {
 		return errUpstream5xx
@@ -335,12 +366,43 @@ func readBoundedBody(body io.ReadCloser, maxBytes int64) (data []byte, status in
 	return data, 0, "", ""
 }
 
-func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response) {
-	ct := resp.Header.Get("Content-Type")
-	if ct != "" {
-		w.Header().Set("Content-Type", ct)
+func isEventStream(contentType string) bool {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
+}
+
+// copyResponseHeaders forwards upstream response headers (Set-Cookie, Location,
+// Cache-Control, ETag, ...) except hop-by-hop headers and any header named in the
+// upstream Connection header.
+func copyResponseHeaders(dst, src http.Header) {
+	var connSkip map[string]struct{}
+	for _, v := range src.Values("Connection") {
+		for name := range strings.SplitSeq(v, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				if connSkip == nil {
+					connSkip = make(map[string]struct{}, 4)
+				}
+				connSkip[http.CanonicalHeaderKey(name)] = struct{}{}
+			}
+		}
 	}
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "text/event-stream") {
+	for k, vv := range src {
+		canon := http.CanonicalHeaderKey(k)
+		if _, drop := hopByHopHeaderSet[canon]; drop {
+			continue
+		}
+		if _, drop := connSkip[canon]; drop {
+			continue
+		}
+		for _, v := range vv {
+			dst.Add(k, v)
+		}
+	}
+}
+
+func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response) {
+	copyResponseHeaders(w.Header(), resp.Header)
+	if isEventStream(resp.Header.Get("Content-Type")) {
 		w.Header().Set("Cache-Control", "no-cache, no-transform")
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(resp.StatusCode)
