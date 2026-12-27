@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `tokenmgr`: When a proactive refresh inside the `WithRefreshBefore` window fails, `Get` now returns the cached token while it is still unexpired (and was not invalidated during the refresh) instead of the refresh error, so a short identity-provider outage no longer fails requests minutes before the token actually expires. The refresh is still attempted on every such `Get`; after real expiry, or when the caller's own context ends, the error is returned as before.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
