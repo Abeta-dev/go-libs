@@ -459,7 +459,7 @@ This deterministic AST index maps every production package, internal/external de
 ### `tokenmgr` (18 symbols)
 
 - **Types / Interfaces / Structs**: `Token` (`tokenmgr/tokenmgr.go:31`), `RefreshFunc` (`tokenmgr/tokenmgr.go:37`), `Option` (`tokenmgr/tokenmgr.go:46`), `Manager` (`tokenmgr/tokenmgr.go:98`)
-- **Functions / Methods**: `WithRefreshBefore` (`tokenmgr/tokenmgr.go:50`), `WithMaxKeys` (`tokenmgr/tokenmgr.go:60`), `WithClock` (`tokenmgr/tokenmgr.go:70`), `New` (`tokenmgr/tokenmgr.go:112`), `*Manager.Get` (`tokenmgr/tokenmgr.go:155`), `*Manager.Seed` (`tokenmgr/tokenmgr.go:222`), `*Manager.ForceRefresh` (`tokenmgr/tokenmgr.go:267`), `*Manager.Invalidate` (`tokenmgr/tokenmgr.go:463`), `*Manager.InvalidateIf` (`tokenmgr/tokenmgr.go:478`), `*Manager.Len` (`tokenmgr/tokenmgr.go:524`), `*Manager.Clear` (`tokenmgr/tokenmgr.go:535`)
+- **Functions / Methods**: `WithRefreshBefore` (`tokenmgr/tokenmgr.go:50`), `WithMaxKeys` (`tokenmgr/tokenmgr.go:60`), `WithClock` (`tokenmgr/tokenmgr.go:70`), `New` (`tokenmgr/tokenmgr.go:112`), `*Manager.Get` (`tokenmgr/tokenmgr.go:155`), `*Manager.Seed` (`tokenmgr/tokenmgr.go:223`), `*Manager.ForceRefresh` (`tokenmgr/tokenmgr.go:268`), `*Manager.Invalidate` (`tokenmgr/tokenmgr.go:464`), `*Manager.InvalidateIf` (`tokenmgr/tokenmgr.go:479`), `*Manager.Len` (`tokenmgr/tokenmgr.go:525`), `*Manager.Clear` (`tokenmgr/tokenmgr.go:536`)
 - **Constants / Vars**: `DefaultMaxKeys` (`tokenmgr/tokenmgr.go:21`), `ErrNilRefreshFunc` (`tokenmgr/tokenmgr.go:25`), `ErrInvalidExpiry` (`tokenmgr/tokenmgr.go:27`)
 
 ### `urlguard` (29 symbols)

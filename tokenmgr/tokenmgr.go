@@ -205,6 +205,7 @@ func (m *Manager[K, T]) cachedIfStillValid(key K, version uint64) (T, bool) {
 	if elem, ok := m.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry[K, T])
 		if entry.version == version && m.nowFn().Before(entry.token.ExpiresAt) {
+			m.lru.MoveToFront(elem)
 			return entry.token.Value, true
 		}
 	}
