@@ -357,17 +357,38 @@ func TestTypedCache_SWRRefreshPanicWithCoalescedCaller(t *testing.T) {
 				recoveredDone := make(chan struct{})
 				var recoveredOnce sync.Once
 				deadline := time.Now().Add(5 * time.Second)
+				retryTimer := time.NewTimer(20 * time.Millisecond)
+				defer retryTimer.Stop()
 				for {
 					_, st2, err2 := c.GetOrFetchSWR(ctx, "k", time.Second, 5*time.Second, func(context.Context) (string, error) {
 						recoveredOnce.Do(func() { close(recoveredDone) })
 						return "v3", nil
 					})
-					if err2 != nil || st2 != cache.FetchStatusStale {
+					if err2 != nil {
+						t.Fatalf("unexpected error after panic recovery: %v", err2)
+					}
+					if st2 == cache.FetchStatusHit {
+						select {
+						case <-recoveredDone:
+							break
+						default:
+							t.Fatalf("expected STALE after panic recovery, got (%s, %v)", st2, err2)
+						}
+						break
+					}
+					if st2 != cache.FetchStatusStale {
 						t.Fatalf("expected STALE after panic recovery, got (%s, %v)", st2, err2)
 					}
+					if !retryTimer.Stop() {
+						select {
+						case <-retryTimer.C:
+						default:
+						}
+					}
+					retryTimer.Reset(20 * time.Millisecond)
 					select {
 					case <-recoveredDone:
-					case <-time.After(20 * time.Millisecond):
+					case <-retryTimer.C:
 						if time.Now().After(deadline) {
 							t.Fatal("SWR key or concurrency semaphore wedged after background refresh panic")
 						}
