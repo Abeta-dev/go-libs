@@ -63,9 +63,9 @@ r.Use(ginmw.SecurityHeaders("api-service"))
 |---|---|---|
 | `X-Frame-Options` | `DENY` | Clickjacking attacks |
 | `X-Content-Type-Options` | `nosniff` | MIME type sniffing attacks |
-| `X-XSS-Protection` | `1; mode=block` | Legacy browser reflected XSS |
+| `X-XSS-Protection` | `0` | Turns off the legacy browser XSS auditor (OWASP guidance; the auditor itself enabled cross-site leaks) |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Sensitive URL path leakage |
-| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains; preload` | Man-in-the-Middle HTTPS downgrade |
+| `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` (`; preload` only with `WithHSTSPreload()`) | Man-in-the-Middle HTTPS downgrade |
 | `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none';` | Script injection & iframe embedding |
 | `Permissions-Policy` | `geolocation=(), microphone=(), camera=()` | Unauthorized hardware feature access |
 | `Cache-Control` | `no-store` | Caching of sensitive API payloads |

@@ -119,6 +119,7 @@ type config struct {
 	allowExternalOOXMLHyperlinks bool
 	allowLegacySingleByteCSV     bool
 	allowLegacyOLE2              bool
+	allowPDFActiveContent        bool
 }
 
 func defaultConfig() config {
@@ -295,6 +296,19 @@ func WithAllowLegacyOLE2(allow bool) Option {
 	}
 }
 
+// WithAllowPDFActiveContent controls whether PDFs containing active-content name
+// objects are accepted: JavaScript (/JavaScript, /JS), launch actions (/Launch),
+// embedded files (/EmbeddedFile, /EmbeddedFiles, /GoToE), rich media (/RichMedia),
+// XFA forms (/XFA), and form submission or import actions (/SubmitForm, /ImportData).
+// Names written with #xx hex escapes are decoded before matching. Names inside
+// compressed object streams are not inspected, so this is a best-effort screen,
+// not a PDF sanitizer. Defaults to false (fail-closed).
+func WithAllowPDFActiveContent(allow bool) Option {
+	return func(c *config) {
+		c.allowPDFActiveContent = allow
+	}
+}
+
 // Verifier performs deep content verification on untrusted upload payloads.
 type Verifier struct {
 	cfg config
@@ -346,6 +360,12 @@ func (v *Verifier) Verify(data []byte, declaredMIME string) (Result, error) {
 		DetectedMIME: detected,
 		DeclaredMIME: declared,
 		Size:         size,
+	}
+
+	if detected == mimePDF {
+		if err := checkPDFActiveContent(data, cfg); err != nil {
+			return Result{}, err
+		}
 	}
 
 	if detected == mimeZIP {
