@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // pragmaConnector wraps a driver.Connector so every new pooled connection runs
@@ -56,6 +57,15 @@ func (c *pragmaConnector) Connect(ctx context.Context) (driver.Conn, error) {
 
 func (c *pragmaConnector) Driver() driver.Driver { return c.base.Driver() }
 
+// Close forwards io.Closer cleanup to the underlying driver.Connector when supported,
+// matching database/sql.DB.Close semantics.
+func (c *pragmaConnector) Close() error {
+	if cl, ok := c.base.(io.Closer); ok {
+		return cl.Close()
+	}
+	return nil
+}
+
 func execOnConn(ctx context.Context, conn driver.Conn, query string) error {
 	if ex, ok := conn.(driver.ExecerContext); ok {
 		_, err := ex.ExecContext(ctx, query, nil)
@@ -63,7 +73,15 @@ func execOnConn(ctx context.Context, conn driver.Conn, query string) error {
 			return err
 		}
 	}
-	stmt, err := conn.Prepare(query)
+	var (
+		stmt driver.Stmt
+		err  error
+	)
+	if pc, ok := conn.(driver.ConnPrepareContext); ok {
+		stmt, err = pc.PrepareContext(ctx, query)
+	} else {
+		stmt, err = conn.Prepare(query)
+	}
 	if err != nil {
 		return err
 	}

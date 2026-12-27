@@ -163,25 +163,45 @@ func (d *ctxDriver) OpenConnector(dsn string) (driver.Connector, error) {
 }
 
 type ctxConnector struct {
-	d   *ctxDriver
-	dsn string
+	d      *ctxDriver
+	dsn    string
+	closed *bool
 }
 
 func (c ctxConnector) Connect(context.Context) (driver.Conn, error) { return c.d.Open(c.dsn) }
 func (c ctxConnector) Driver() driver.Driver                        { return c.d }
+func (c ctxConnector) Close() error {
+	if c.closed != nil {
+		*c.closed = true
+	}
+	return nil
+}
+
+var ctxErrDrv = &ctxDriver{connErr: errors.New("bad dsn"), failAfter: 1}
 
 func init() {
 	sql.Register("sqlite_ctx_ok", &ctxDriver{})
 	// sql.Open itself calls OpenConnector once; fail the second call made by Open.
-	sql.Register("sqlite_ctx_err", &ctxDriver{connErr: errors.New("bad dsn"), failAfter: 1})
+	sql.Register("sqlite_ctx_err", ctxErrDrv)
 }
 
 func TestOpen_UsesDriverContextConnector(t *testing.T) {
+	ctxErrDrv.mu.Lock()
+	ctxErrDrv.calls = 0
+	ctxErrDrv.mu.Unlock()
 	db, err := Open(context.Background(), filepath.Join(t.TempDir(), "e.db"), WithDriver("sqlite_ctx_ok"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = db.Close()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	closed := false
+	pc := &pragmaConnector{base: ctxConnector{closed: &closed}}
+	if err := pc.Close(); err != nil || !closed {
+		t.Fatalf("pragmaConnector.Close did not forward to io.Closer: err=%v closed=%v", err, closed)
+	}
 
 	if _, err := Open(context.Background(), filepath.Join(t.TempDir(), "f.db"), WithDriver("sqlite_ctx_err")); err == nil || !strings.Contains(err.Error(), "open connector: bad dsn") {
 		t.Fatalf("err = %v", err)
@@ -219,12 +239,27 @@ func (s ctxStmt) ExecContext(context.Context, []driver.NamedValue) (driver.Resul
 	return driver.RowsAffected(0), nil
 }
 
+type prepareCtxConn struct {
+	skipConn
+	prepCtxCalled bool
+}
+
+func (c *prepareCtxConn) PrepareContext(context.Context, string) (driver.Stmt, error) {
+	c.prepCtxCalled = true
+	return c.stmt, c.prepareErr
+}
+
 func TestExecOnConn_FallbackPaths(t *testing.T) {
 	ctx := context.Background()
 
 	ran := false
 	if err := execOnConn(ctx, &skipConn{stmt: ctxStmt{ran: &ran}}, "PRAGMA x"); err != nil || !ran {
 		t.Fatalf("ErrSkip should fall back to a prepared statement: err=%v ran=%v", err, ran)
+	}
+	ranCtx := false
+	pcc := &prepareCtxConn{skipConn: skipConn{stmt: ctxStmt{ran: &ranCtx}}}
+	if err := execOnConn(ctx, pcc, "PRAGMA x"); err != nil || !ranCtx || !pcc.prepCtxCalled {
+		t.Fatalf("ConnPrepareContext should be preferred: err=%v ran=%v prepCtx=%v", err, ranCtx, pcc.prepCtxCalled)
 	}
 	if err := execOnConn(ctx, &skipConn{prepareErr: errors.New("prep boom")}, "PRAGMA x"); err == nil || err.Error() != "prep boom" {
 		t.Fatalf("err = %v", err)
