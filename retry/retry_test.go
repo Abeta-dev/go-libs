@@ -239,3 +239,15 @@ func TestDo_CanceledBeforeNextAttemptKeepsLastError(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.ErrorIs(t, err, upstream)
 }
+
+func TestDo_ContextErrorReturnedByFnNotDuplicated(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err := retry.Do(ctx, retry.Config{Attempts: 3}, func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	})
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, context.Canceled.Error(), err.Error())
+}

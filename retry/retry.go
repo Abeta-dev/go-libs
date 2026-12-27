@@ -139,6 +139,9 @@ func joinCtxErr(ctxErr, last error) error {
 	if last == nil {
 		return ctxErr
 	}
+	if errors.Is(last, ctxErr) {
+		return last
+	}
 	return errors.Join(ctxErr, last)
 }
 
