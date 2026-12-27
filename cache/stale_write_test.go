@@ -350,18 +350,30 @@ func TestTypedCache_SWRRefreshPanicWithCoalescedCaller(t *testing.T) {
 					t.Fatal(err)
 				}
 				fc.Add(1500 * time.Millisecond)
+				// The panicking refresh hands its error to the coalesced caller before
+				// its deferred cleanup frees the in-flight marker and semaphore slot, so
+				// a stale read right now may legitimately skip the refresh. Keep asking
+				// until one starts; only a slot that is never released fails the test.
 				recoveredDone := make(chan struct{})
-				_, st2, err2 := c.GetOrFetchSWR(ctx, "k", time.Second, 5*time.Second, func(context.Context) (string, error) {
-					defer close(recoveredDone)
-					return "v3", nil
-				})
-				if err2 != nil || st2 != cache.FetchStatusStale {
-					t.Fatalf("expected STALE after panic recovery, got (%s, %v)", st2, err2)
-				}
-				select {
-				case <-recoveredDone:
-				case <-time.After(5 * time.Second):
-					t.Fatal("SWR key or concurrency semaphore wedged after background refresh panic")
+				var recoveredOnce sync.Once
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					_, st2, err2 := c.GetOrFetchSWR(ctx, "k", time.Second, 5*time.Second, func(context.Context) (string, error) {
+						recoveredOnce.Do(func() { close(recoveredDone) })
+						return "v3", nil
+					})
+					if err2 != nil || st2 != cache.FetchStatusStale {
+						t.Fatalf("expected STALE after panic recovery, got (%s, %v)", st2, err2)
+					}
+					select {
+					case <-recoveredDone:
+					case <-time.After(20 * time.Millisecond):
+						if time.Now().After(deadline) {
+							t.Fatal("SWR key or concurrency semaphore wedged after background refresh panic")
+						}
+						continue
+					}
+					break
 				}
 
 				// Close must complete promptly (WaitGroup balanced).
