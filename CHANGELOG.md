@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `reverseproxy`: Upstream response headers such as `Set-Cookie`, `Location`, `Cache-Control` and `ETag` are now forwarded (hop-by-hop headers, headers named in `Connection`, and `Content-Length` are dropped); previously only `Content-Type` was copied, which broke logins, redirects and caching behind the proxy.
+- `reverseproxy`: For `text/event-stream` responses the route timeout now bounds only the wait for the response headers, so SSE streams are no longer cut off mid-stream when they outlive the route timeout. Ordinary responses keep the whole-exchange timeout, and a timeout before headers still returns `504 UPSTREAM_TIMEOUT`.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security

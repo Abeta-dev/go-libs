@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+
+package reverseproxy_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/abeta-dev/go-libs/reverseproxy"
+)
+
+func TestProxy_ForwardsResponseHeadersExceptHopByHop(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		h := w.Header()
+		h.Add("Set-Cookie", "session=abc; HttpOnly")
+		h.Add("Set-Cookie", "theme=dark")
+		h.Set("Location", "/api/items/42")
+		h.Set("Cache-Control", "private, max-age=60")
+		h.Set("ETag", `"v1"`)
+		h.Set("Connection", "X-Internal-Hop")
+		h.Set("X-Internal-Hop", "secret")
+		h.Set("Keep-Alive", "timeout=5")
+		h.Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":42}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	p, err := reverseproxy.New(reverseproxy.Config{
+		BaseURL: upstream.URL,
+		Routes:  []reverseproxy.Route{{Method: http.MethodPost, Path: "/api/items"}},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/items", strings.NewReader("{}")))
+
+	if rec.Code != http.StatusCreated || rec.Body.String() != `{"id":42}` {
+		t.Fatalf("unexpected response %d %q", rec.Code, rec.Body.String())
+	}
+	got := rec.Header()
+	if cookies := got.Values("Set-Cookie"); len(cookies) != 2 {
+		t.Errorf("expected both Set-Cookie headers, got %q", cookies)
+	}
+	for k, want := range map[string]string{
+		"Location": "/api/items/42", "Cache-Control": "private, max-age=60", "Etag": `"v1"`, "Content-Type": "application/json",
+	} {
+		if got.Get(k) != want {
+			t.Errorf("%s = %q, want %q", k, got.Get(k), want)
+		}
+	}
+	for _, k := range []string{"Connection", "X-Internal-Hop", "Keep-Alive"} {
+		if v := got.Get(k); v != "" {
+			t.Errorf("hop-by-hop header %s leaked: %q", k, v)
+		}
+	}
+}
+
+func TestProxy_SSEOutlivesRouteTimeout(t *testing.T) {
+	t.Parallel()
+
+	const events = 6
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher := w.(http.Flusher)
+		flusher.Flush()
+		for i := 0; i < events; i++ {
+			select {
+			case <-time.After(30 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte("data: tick\n\n"))
+			flusher.Flush()
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	p, err := reverseproxy.New(reverseproxy.Config{
+		BaseURL: upstream.URL,
+		// 6 events x 30ms = 180ms, well past the 50ms route timeout.
+		Routes: []reverseproxy.Route{{Method: http.MethodGet, Path: "/events", Timeout: 50 * time.Millisecond}},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	srv := httptest.NewServer(p)
+	t.Cleanup(srv.Close)
+
+	resp, err := http.Get(srv.URL + "/events") //nolint:noctx // test server
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if n := strings.Count(string(body), "data: tick"); n != events {
+		t.Fatalf("expected %d SSE events through the proxy, got %d (%q)", events, n, body)
+	}
+}
+
+func TestProxy_RouteTimeoutStillAppliesBeforeHeaders(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(500 * time.Millisecond):
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	p, err := reverseproxy.New(reverseproxy.Config{
+		BaseURL: upstream.URL,
+		Routes:  []reverseproxy.Route{{Method: http.MethodGet, Path: "/events", Timeout: 30 * time.Millisecond}},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/events", nil))
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("expected 504 when headers never arrive, got %d", rec.Code)
+	}
+}
