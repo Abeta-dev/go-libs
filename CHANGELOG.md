@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `retry`: When the context is canceled or its deadline passes during backoff (or before the next attempt), `Do` and `DoWithResult` now return `errors.Join(ctx.Err(), lastErr)` instead of only `ctx.Err()`, so the error from the last failed attempt is no longer lost. `errors.Is(err, context.DeadlineExceeded)` and `errors.Is(err, lastErr)` both hold; code that compares with `err == ctx.Err()` should switch to `errors.Is`.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security

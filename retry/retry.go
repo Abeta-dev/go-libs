@@ -66,7 +66,8 @@ var ErrMaxAttemptsReached = errors.New("retry: max attempts reached")
 // Do calls fn up to cfg.Attempts times, sleeping between failures according
 // to the configured backoff strategy. It returns nil on first success.
 // If all attempts fail it returns an error wrapping the last fn error
-// with ErrMaxAttemptsReached in the chain.
+// with ErrMaxAttemptsReached in the chain. If ctx ends first, the returned
+// error matches ctx.Err() with errors.Is and also wraps the last fn error.
 func Do(ctx context.Context, cfg Config, fn func(context.Context) error) error {
 	_, err := doInternal(ctx, cfg, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, fn(ctx)
@@ -98,7 +99,7 @@ func doInternal[T any](ctx context.Context, cfg Config, fn func(context.Context)
 	for attempt := 0; attempt < cfg.Attempts; attempt++ {
 		// Respect context cancellation before each attempt.
 		if err := ctx.Err(); err != nil {
-			return zero, err
+			return zero, joinCtxErr(err, last)
 		}
 
 		val, err := fn(ctx)
@@ -122,13 +123,23 @@ func doInternal[T any](ctx context.Context, cfg Config, fn func(context.Context)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return zero, ctx.Err()
+				return zero, joinCtxErr(ctx.Err(), last)
 			case <-timer.C:
 			}
 		}
 	}
 
 	return zero, errors.Join(ErrMaxAttemptsReached, last)
+}
+
+// joinCtxErr keeps the last attempt's error next to the context error, so a
+// deadline that fires during backoff still reports why the attempts failed.
+// errors.Is(err, context.DeadlineExceeded) and errors.Is(err, last) both hold.
+func joinCtxErr(ctxErr, last error) error {
+	if last == nil {
+		return ctxErr
+	}
+	return errors.Join(ctxErr, last)
 }
 
 // computeWait returns the sleep duration for the given attempt index (0-based).

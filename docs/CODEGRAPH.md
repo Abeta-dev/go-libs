@@ -381,7 +381,7 @@ This deterministic AST index maps every production package, internal/external de
 ### `retry` (9 symbols)
 
 - **Types / Interfaces / Structs**: `Strategy` (`retry/retry.go:33`), `Config` (`retry/retry.go:48`)
-- **Functions / Methods**: `Do` (`retry/retry.go:70`), `DoWithResult` (`retry/retry.go:79`)
+- **Functions / Methods**: `Do` (`retry/retry.go:70`), `DoWithResult` (`retry/retry.go:80`)
 - **Constants / Vars**: `Constant` (`retry/retry.go:37`), `Linear` (`retry/retry.go:39`), `Exponential` (`retry/retry.go:41`), `ExponentialJitter` (`retry/retry.go:44`), `ErrMaxAttemptsReached` (`retry/retry.go:64`)
 
 ### `reverseproxy` (13 symbols)
