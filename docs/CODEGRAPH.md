@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1924` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1925` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -63,7 +63,7 @@ This deterministic AST index maps every production package, internal/external de
 | `obsring` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 60 |
 | `pagination` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `phoneutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
-| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 23 |
+| `piimask` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `ratelimit` | 1 | 3 | `clock`, `metrics` | _stdlib only_ | 65 |
 | `rbac` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `rbaccontext` | 1 | 2 | `rbac` | _stdlib only_ | 5 |
@@ -347,10 +347,10 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `IsValidE164` (`phoneutil/phoneutil.go:43`), `NormalizeE164` (`phoneutil/phoneutil.go:74`), `StripPlus` (`phoneutil/phoneutil.go:103`), `Mask` (`phoneutil/phoneutil.go:128`), `MaskPreserveLast` (`phoneutil/phoneutil.go:153`), `SplitCountryCode` (`phoneutil/phoneutil.go:174`)
 - **Constants / Vars**: `MinDigits` (`phoneutil/phoneutil.go:12`), `MaxDigits` (`phoneutil/phoneutil.go:14`), `MinCountryCodeDigits` (`phoneutil/phoneutil.go:16`), `MaxCountryCodeDigits` (`phoneutil/phoneutil.go:18`), `DefaultVisibleSuffix` (`phoneutil/phoneutil.go:20`), `ErrEmptyPhone` (`phoneutil/phoneutil.go:32`), `ErrInvalidPhone` (`phoneutil/phoneutil.go:34`), `ErrInvalidCountryCode` (`phoneutil/phoneutil.go:36`)
 
-### `piimask` (23 symbols)
+### `piimask` (24 symbols)
 
 - **Types / Interfaces / Structs**: `ScrubCategory` (`piimask/scrub_text.go:26`), `ScrubOption` (`piimask/scrub_text.go:118`)
-- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:55`), `MaskIdentifier` (`piimask/piimask.go:79`), `HashClientIP` (`piimask/piimask.go:93`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:110`), `ScrubMap` (`piimask/piimask.go:207`), `WithRedactEmails` (`piimask/scrub_text.go:121`), `WithRedactPhones` (`piimask/scrub_text.go:129`), `WithRedactNumericIDs` (`piimask/scrub_text.go:137`), `WithRedactTaxIDs` (`piimask/scrub_text.go:145`), `WithRedactSecrets` (`piimask/scrub_text.go:153`), `WithRedactContactLinks` (`piimask/scrub_text.go:163`), `WithPlaceholder` (`piimask/scrub_text.go:173`), `WithCategoryPlaceholder` (`piimask/scrub_text.go:185`), `ScrubTextWithOptions` (`piimask/scrub_text.go:203`), `ScrubText` (`piimask/scrub_text.go:214`)
+- **Functions / Methods**: `MaskPersonName` (`piimask/piimask.go:68`), `MaskIdentifier` (`piimask/piimask.go:92`), `HashClientIP` (`piimask/piimask.go:110`), `HMACClientIP` (`piimask/piimask.go:126`), `ScrubOTPsAndSecrets` (`piimask/piimask.go:141`), `ScrubMap` (`piimask/piimask.go:261`), `WithRedactEmails` (`piimask/scrub_text.go:121`), `WithRedactPhones` (`piimask/scrub_text.go:129`), `WithRedactNumericIDs` (`piimask/scrub_text.go:137`), `WithRedactTaxIDs` (`piimask/scrub_text.go:145`), `WithRedactSecrets` (`piimask/scrub_text.go:153`), `WithRedactContactLinks` (`piimask/scrub_text.go:163`), `WithPlaceholder` (`piimask/scrub_text.go:173`), `WithCategoryPlaceholder` (`piimask/scrub_text.go:185`), `ScrubTextWithOptions` (`piimask/scrub_text.go:203`), `ScrubText` (`piimask/scrub_text.go:214`)
 - **Constants / Vars**: `CategoryContactLink` (`piimask/scrub_text.go:32`), `CategoryEmail` (`piimask/scrub_text.go:34`), `CategoryNumericID` (`piimask/scrub_text.go:36`), `CategoryOTPOrSecret` (`piimask/scrub_text.go:38`), `CategoryPhone` (`piimask/scrub_text.go:40`), `CategoryTaxID` (`piimask/scrub_text.go:42`)
 
 ### `ratelimit` (65 symbols)

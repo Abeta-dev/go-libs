@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `piimask`: `ScrubMap` now scrubs `http.Header`, `url.Values` and other `map[string][]string` values (previously passed through untouched, so logged request headers kept `Authorization` and cookies), and the default sensitive keys now also cover `cookie` (`Cookie`, `Set-Cookie`), `api-key` (`X-Api-Key`), `session` and `credential`. `ScrubOTPsAndSecrets` and `ScrubText` redact HTTP Basic credentials (`Basic <base64 of user:password>`) while leaving ordinary phrases such as "Basic plan" alone. Added `HMACClientIP(ip, key)`; `HashClientIP` is deprecated because a salted SHA-256 of an IPv4 address can be reversed by trying every address once the salt is known.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security

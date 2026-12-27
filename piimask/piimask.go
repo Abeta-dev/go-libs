@@ -5,8 +5,11 @@
 package piimask
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"reflect"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -15,6 +18,7 @@ import (
 const (
 	redactedOTP   = "[REDACTED_OTP]"
 	redactedToken = "Bearer [REDACTED_TOKEN]" //nolint:gosec // G101: static redaction placeholder, not a credential
+	redactedBasic = "Basic [REDACTED_TOKEN]"  //nolint:gosec // G101: static redaction placeholder, not a credential
 	redactedKey   = "[REDACTED_KEY]"
 	redactedValue = "[REDACTED]"
 	maxScrubDepth = 64
@@ -33,10 +37,19 @@ var defaultSensitiveMapKeys = []string{
 	"otp",
 	"mpin",
 	"passcode",
+	"cookie",     // Cookie, Set-Cookie
+	"api-key",    // X-Api-Key and other hyphenated header names
+	"session",    // session ids and session cookies
+	"credential", // credentials, x-amz-credential
 }
+
+// stringSlicesMapType lets ScrubMap recognise http.Header, url.Values and other
+// named map[string][]string types without importing net/http.
+var stringSlicesMapType = reflect.TypeFor[map[string][]string]()
 
 var (
 	reBearerToken = regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]{20,}`)
+	reBasicAuth   = regexp.MustCompile(`(?i)\bBasic[ \t]+[A-Za-z0-9+/]{8,}={0,2}`)
 	reAPIKey      = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,})`)
 	reGoogleOTP   = regexp.MustCompile(`\bG-\d{6}\b`)
 
@@ -90,6 +103,10 @@ func MaskIdentifier(value string, keepTail int) string {
 // HashClientIP returns a deterministic lowercase SHA-256 hex digest of the
 // trimmed client IP address and salt for DPDP/GDPR consent and audit receipts.
 // Returns "" if ip is empty or whitespace-only.
+//
+// Deprecated: Since v0.24.0 (remove in >= v0.26.0). Use HMACClientIP instead.
+// There are only about four billion IPv4 addresses, so anyone who learns the
+// salt can recover every IP from these digests in minutes.
 func HashClientIP(ip, salt string) string {
 	trimmed := strings.TrimSpace(ip)
 	if trimmed == "" {
@@ -100,6 +117,20 @@ func HashClientIP(ip, salt string) string {
 	h.Write([]byte{0})
 	h.Write([]byte(trimmed))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// HMACClientIP returns the lowercase hex HMAC-SHA256 of the trimmed client IP
+// under key, for DPDP/GDPR consent and audit receipts. Keep key secret and at
+// least 32 random bytes: the IPv4 space is small enough to brute-force, so the
+// digest is only as private as the key. Returns "" if ip is blank or key is empty.
+func HMACClientIP(ip string, key []byte) string {
+	trimmed := strings.TrimSpace(ip)
+	if trimmed == "" || len(key) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(trimmed))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // ScrubOTPsAndSecrets redacts one-time verification codes (Google G-###### and
@@ -122,6 +153,13 @@ func scrubOTPsAndSecretsWithPlaceholders(text, otpRepl, tokenRepl, keyRepl strin
 	out, n = replaceWhole(out, reBearerToken, tokenRepl)
 	count += n
 
+	basicRepl := tokenRepl
+	if tokenRepl == redactedToken {
+		basicRepl = redactedBasic
+	}
+	out, n = replaceBasicAuth(out, basicRepl)
+	count += n
+
 	out, n = replaceWhole(out, reAPIKey, keyRepl)
 	count += n
 
@@ -133,6 +171,22 @@ func scrubOTPsAndSecretsWithPlaceholders(text, otpRepl, tokenRepl, keyRepl strin
 		count += n
 	}
 
+	return out, count
+}
+
+// replaceBasicAuth redacts "Basic <base64>" only when the base64 decodes to a
+// "user:password" pair, so ordinary phrases like "Basic membership" survive.
+func replaceBasicAuth(text, repl string) (out string, count int) {
+	out = reBasicAuth.ReplaceAllStringFunc(text, func(m string) string {
+		fields := strings.Fields(m)
+		raw := strings.TrimRight(fields[len(fields)-1], "=")
+		decoded, err := base64.RawStdEncoding.DecodeString(raw)
+		if err != nil || !strings.Contains(string(decoded), ":") {
+			return m
+		}
+		count++
+		return repl
+	})
 	return out, count
 }
 
@@ -202,7 +256,10 @@ func isASCIIDigit(b byte) bool {
 //
 // Matching against sensitive keys is case-insensitive and merges default
 // sensitive key substrings (password, secret, token, authorization, api_key,
-// private_key, cvv, otp, mpin, passcode) with any caller-supplied sensitiveKeys.
+// private_key, cvv, otp, mpin, passcode, cookie, api-key, session, credential)
+// with any caller-supplied sensitiveKeys. Values of type http.Header, url.Values
+// or any other map[string][]string are scrubbed the same way and returned as
+// map[string][]string.
 // Returns nil if in is nil. The input map is never mutated.
 func ScrubMap(in map[string]any, sensitiveKeys ...string) map[string]any {
 	if in == nil {
@@ -302,8 +359,32 @@ func scrubAnyValue(v any, sensitiveKeys []string, depth int) any {
 	case []string:
 		return scrubStringSlice(val)
 	default:
+		return scrubReflectedMap(v, sensitiveKeys)
+	}
+}
+
+// scrubReflectedMap handles named map[string][]string types such as
+// http.Header and url.Values, redacting sensitive keys (Authorization, Cookie,
+// X-Api-Key, ...) and scrubbing every remaining value. Other values pass
+// through unchanged.
+func scrubReflectedMap(v any, sensitiveKeys []string) any {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() || rv.Kind() != reflect.Map || !rv.Type().ConvertibleTo(stringSlicesMapType) {
 		return v
 	}
+	in := rv.Convert(stringSlicesMapType).Interface().(map[string][]string)
+	if in == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(in))
+	for k, vals := range in {
+		if isSensitiveMapKey(k, sensitiveKeys) {
+			out[k] = []string{redactedValue}
+			continue
+		}
+		out[k], _ = scrubStringSlice(vals).([]string)
+	}
+	return out
 }
 
 func isSensitiveMapKey(key string, sensitiveKeys []string) bool {
