@@ -51,6 +51,7 @@ func TestRoundTrip_DrainedBodyRewoundOnRetry(t *testing.T) {
 			Strategy:    retry.Constant,
 			InitialWait: 5 * time.Millisecond,
 		}),
+		httpclient.WithIdempotentRetryOnly(false),
 	)
 
 	// Create request with body and explicitly ensure GetBody is nil (simulating streaming/non-rewindable body)
@@ -81,6 +82,7 @@ func (errorReader) Close() error {
 func TestRoundTrip_BodyReadError(t *testing.T) {
 	rt := httpclient.NewRoundTripper(
 		httpclient.WithRetry(retry.Config{Attempts: 2}),
+		httpclient.WithIdempotentRetryOnly(false),
 	)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://localhost", errorReader{})
 	require.NoError(t, err)
@@ -158,7 +160,8 @@ func TestRoundTrip_BodyExceedingMaxRetrySizeNotRewound(t *testing.T) {
 		}),
 	)
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL, io.NopCloser(bytes.NewReader(largePayload)))
+	// PUT is idempotent, so only the body size (not the method) limits the attempts here.
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, server.URL, io.NopCloser(bytes.NewReader(largePayload)))
 	require.NoError(t, err)
 	req.GetBody = nil
 
@@ -394,6 +397,7 @@ func TestRoundTrip_IdempotentRetryOnly429RetryAfterAndOnAttempt(t *testing.T) {
 		var attempts atomic.Int32
 		rt := httpclient.NewRoundTripper(
 			httpclient.WithRetry(retry.Config{Attempts: 3, Strategy: retry.Constant, InitialWait: 0}),
+			httpclient.WithIdempotentRetryOnly(false),
 			httpclient.WithTransport(capturingRoundTripper{fn: func(_ *http.Request) (*http.Response, error) {
 				attempts.Add(1)
 				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader(""))}, nil

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `httpclient`: Retries are now limited by default to idempotent methods (GET, HEAD, OPTIONS, TRACE, PUT, DELETE) and to requests carrying an `Idempotency-Key` or `X-Idempotency-Key` header, so a POST or PATCH that timed out or got a 5xx after the server acted on it is no longer sent again (for example, a duplicate payment). `WithIdempotentRetryOnly(false)` restores retries for every method. `RoundTrip` now closes the caller's request body exactly once on every error path (batch throttle, rate limit, open circuit, canceled context, failed body buffering), as the `http.RoundTripper` contract requires. **Breaking** for callers that relied on POST/PATCH retries without an idempotency key.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security

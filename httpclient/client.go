@@ -66,7 +66,8 @@ func NewInstrumented(tracer trace.Tracer, totalTimeout time.Duration, opts ...Op
 // NewRoundTripper creates an http.RoundTripper configured with the resilient middleware stack.
 func NewRoundTripper(opts ...Option) http.RoundTripper {
 	cfg := options{
-		transport: http.DefaultTransport,
+		transport:           http.DefaultTransport,
+		idempotentRetryOnly: true,
 		metrics: Metrics{
 			Requests: metrics.NoopCounter{},
 			Failures: metrics.NoopCounter{},
