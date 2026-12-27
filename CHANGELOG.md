@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `async`: `ParallelLimit` no longer returns on context cancellation while started tasks are still running; it stops dispatching and waits for them, so callers never race with leftover goroutines.
+- `async`: `Parallel` and `ParallelLimit` now use errgroup semantics: the first error or recovered panic cancels the context passed to the other tasks (and `ParallelLimit` starts no further tasks), and that first error is what is returned. Previously `Parallel` let siblings run to completion after a failure.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
