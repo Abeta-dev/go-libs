@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `securityheaders`: The default `X-XSS-Protection` value is now `0` (turning the legacy browser XSS auditor off, per current OWASP guidance, because the auditor itself enabled cross-site information leaks) instead of `1; mode=block`. `Strict-Transport-Security` no longer includes `preload` by default, since preloading commits the domain and every subdomain to HTTPS in browsers' built-in lists and is hard to undo; added `WithHSTSPreload()` and `Config.HSTSPreload` to opt in. Applies to `ginmw.SecurityHeaders` and `httpmw`, which use this package.
+
 ## [0.23.0] - 2026-12-25
 
 ### Security
