@@ -44,7 +44,9 @@ func TestParallel_FirstErrorCancelsSiblings(t *testing.T) {
 
 	boom := errors.New("boom")
 	var sawCancel atomic.Bool
+	started := make(chan struct{})
 	sibling := func(ctx context.Context) error {
+		close(started)
 		select {
 		case <-ctx.Done():
 			sawCancel.Store(true)
@@ -54,7 +56,7 @@ func TestParallel_FirstErrorCancelsSiblings(t *testing.T) {
 		}
 	}
 	failing := func(context.Context) error {
-		time.Sleep(10 * time.Millisecond)
+		<-started
 		return boom
 	}
 
@@ -90,13 +92,20 @@ func TestParallel_PanicCancelsSiblings(t *testing.T) {
 	t.Parallel()
 
 	var sawCancel atomic.Bool
+	started := make(chan struct{})
 	err := async.Parallel(context.Background(),
 		func(ctx context.Context) error {
+			close(started)
 			<-ctx.Done()
 			sawCancel.Store(true)
 			return nil
 		},
-		func(context.Context) error { panic("kaboom") },
+		func(context.Context) error {
+			// Panic only once the sibling is running; if the panic ran first the
+			// sibling would (correctly) be skipped and never observe the cancel.
+			<-started
+			panic("kaboom")
+		},
 	)
 	if err == nil || !sawCancel.Load() {
 		t.Fatalf("expected panic error and cancelled sibling, got err=%v cancelled=%v", err, sawCancel.Load())
