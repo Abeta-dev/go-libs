@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1925` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1931` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -34,12 +34,12 @@ This deterministic AST index maps every production package, internal/external de
 | `cryptoutil` | 1 | 0 | `stringutil` | `golang.org/x/crypto/bcrypt` | 51 |
 | `csvimport` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 25 |
 | `db` | 2 | 0 | `ratelimit` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn`, `github.com/jackc/pgx/v5/pgxpool` | 24 |
-| `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 5 |
+| `deltasync` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 10 |
 | `env` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
 | `etag` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
 | `featureflag` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 38 |
 | `fieldcrypto` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 30 |
-| `fileguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 33 |
+| `fileguard` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 34 |
 | `forwardauth` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 42 |
 | `fsm` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 6 |
 | `geoutil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 14 |
@@ -182,10 +182,11 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithQuerier` (`db/context.go:41`), `GetQuerier` (`db/context.go:47`), `WithTx` (`db/context.go:61`), `WithMaxConns` (`db/db.go:17`), `WithMinConns` (`db/db.go:24`), `Connect` (`db/db.go:38`), `WithPGRateLimiterTableName` (`db/ratelimit.go:50`), `WithPGRateLimiterTimeout` (`db/ratelimit.go:57`), `NewPGRateLimiter` (`db/ratelimit.go:66`), `*PGRateLimiter.Allow` (`db/ratelimit.go:98`), `*PGRateLimiter.AllowWithContext` (`db/ratelimit.go:103`), `*PGRateLimiter.AllowN` (`db/ratelimit.go:108`), `*PGRateLimiter.AllowNWithContext` (`db/ratelimit.go:113`), `*PGRateLimiter.Remaining` (`db/ratelimit.go:163`), `*PGRateLimiter.Reset` (`db/ratelimit.go:199`)
 - **Constants / Vars**: `ConnKey` (`db/context.go:38`), `DefaultRateLimitTableName` (`db/ratelimit.go:18`), `RateLimitSchemaDDL` (`db/ratelimit.go:21`)
 
-### `deltasync` (5 symbols)
+### `deltasync` (10 symbols)
 
-- **Types / Interfaces / Structs**: `Record` (`deltasync/deltasync.go:13`), `MergeStats` (`deltasync/deltasync.go:23`), `MergeResult` (`deltasync/deltasync.go:32`)
-- **Functions / Methods**: `MergeLWW` (`deltasync/deltasync.go:57`), `PruneTombstones` (`deltasync/deltasync.go:155`)
+- **Types / Interfaces / Structs**: `MergeOption` (`deltasync/deltasync.go:24`), `Record` (`deltasync/deltasync.go:51`), `MergeStats` (`deltasync/deltasync.go:61`), `MergeResult` (`deltasync/deltasync.go:73`)
+- **Functions / Methods**: `WithMaxClockSkew` (`deltasync/deltasync.go:29`), `WithClock` (`deltasync/deltasync.go:35`), `WithStampOrigin` (`deltasync/deltasync.go:46`), `MergeLWW` (`deltasync/deltasync.go:104`), `PruneTombstones` (`deltasync/deltasync.go:243`)
+- **Constants / Vars**: `DefaultMaxClockSkew` (`deltasync/deltasync.go:15`)
 
 ### `env` (14 symbols)
 
@@ -210,10 +211,10 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithLegacyKey` (`fieldcrypto/fieldcrypto.go:83`), `WithInfo` (`fieldcrypto/fieldcrypto.go:97`), `WithEncInfo` (`fieldcrypto/fieldcrypto.go:108`), `WithMACInfo` (`fieldcrypto/fieldcrypto.go:119`), `WithMACKey` (`fieldcrypto/fieldcrypto.go:130`), `WithBlindIndexDerivator` (`fieldcrypto/fieldcrypto.go:143`), `WithBlindIndexNormalizer` (`fieldcrypto/fieldcrypto.go:157`), `WithEncoding` (`fieldcrypto/fieldcrypto.go:167`), `WithEmptyPassthrough` (`fieldcrypto/fieldcrypto.go:180`), `WithBlindIndexEmptyPassthrough` (`fieldcrypto/fieldcrypto.go:193`), `WithVersionPrefix` (`fieldcrypto/fieldcrypto.go:204`), `NewKeyring` (`fieldcrypto/fieldcrypto.go:230`), `*Keyring.Close` (`fieldcrypto/fieldcrypto.go:386`), `*Keyring.Encrypt` (`fieldcrypto/fieldcrypto.go:401`), `*Keyring.EncryptWithAAD` (`fieldcrypto/fieldcrypto.go:408`), `*Keyring.Decrypt` (`fieldcrypto/fieldcrypto.go:433`), `*Keyring.DecryptWithAAD` (`fieldcrypto/fieldcrypto.go:440`), `*Keyring.BlindIndex` (`fieldcrypto/fieldcrypto.go:471`), `*Keyring.VerifyBlindIndex` (`fieldcrypto/fieldcrypto.go:495`), `*Keyring.IsEncrypted` (`fieldcrypto/fieldcrypto.go:509`)
 - **Constants / Vars**: `DefaultVersionPrefix` (`fieldcrypto/fieldcrypto.go:23`), `DefaultInfo` (`fieldcrypto/fieldcrypto.go:25`), `MinKeyLength` (`fieldcrypto/fieldcrypto.go:27`), `ErrInvalidKey` (`fieldcrypto/fieldcrypto.go:34`), `ErrInvalidPrefix` (`fieldcrypto/fieldcrypto.go:36`), `ErrInvalidCiphertext` (`fieldcrypto/fieldcrypto.go:38`), `ErrDecryptionFailed` (`fieldcrypto/fieldcrypto.go:40`), `ErrKeyringClosed` (`fieldcrypto/fieldcrypto.go:42`)
 
-### `fileguard` (33 symbols)
+### `fileguard` (34 symbols)
 
-- **Types / Interfaces / Structs**: `Result` (`fileguard/fileguard.go:99`), `Option` (`fileguard/fileguard.go:135`), `Verifier` (`fileguard/fileguard.go:299`)
-- **Functions / Methods**: `WithMaxPayloadBytes` (`fileguard/fileguard.go:139`), `WithMaxZipEntries` (`fileguard/fileguard.go:149`), `WithMaxUncompressedBytes` (`fileguard/fileguard.go:159`), `WithMaxZipEntryBytes` (`fileguard/fileguard.go:173`), `WithImagePolyglotScanBytes` (`fileguard/fileguard.go:189`), `WithTextMarkupPrefixBytes` (`fileguard/fileguard.go:210`), `WithMaxCompressionRatio` (`fileguard/fileguard.go:220`), `WithAllowedMIMEs` (`fileguard/fileguard.go:231`), `WithRequireDeclaredMatch` (`fileguard/fileguard.go:246`), `WithAllowMacros` (`fileguard/fileguard.go:254`), `WithAllowExternalOOXMLHyperlinks` (`fileguard/fileguard.go:270`), `WithAllowLegacySingleByteCSV` (`fileguard/fileguard.go:280`), `WithAllowLegacyOLE2` (`fileguard/fileguard.go:292`), `New` (`fileguard/fileguard.go:304`), `Verify` (`fileguard/fileguard.go:316`), `*Verifier.Verify` (`fileguard/fileguard.go:322`), `StripImageMetadata` (`fileguard/metadata.go:116`)
+- **Types / Interfaces / Structs**: `Result` (`fileguard/fileguard.go:99`), `Option` (`fileguard/fileguard.go:136`), `Verifier` (`fileguard/fileguard.go:313`)
+- **Functions / Methods**: `WithMaxPayloadBytes` (`fileguard/fileguard.go:140`), `WithMaxZipEntries` (`fileguard/fileguard.go:150`), `WithMaxUncompressedBytes` (`fileguard/fileguard.go:160`), `WithMaxZipEntryBytes` (`fileguard/fileguard.go:174`), `WithImagePolyglotScanBytes` (`fileguard/fileguard.go:190`), `WithTextMarkupPrefixBytes` (`fileguard/fileguard.go:211`), `WithMaxCompressionRatio` (`fileguard/fileguard.go:221`), `WithAllowedMIMEs` (`fileguard/fileguard.go:232`), `WithRequireDeclaredMatch` (`fileguard/fileguard.go:247`), `WithAllowMacros` (`fileguard/fileguard.go:255`), `WithAllowExternalOOXMLHyperlinks` (`fileguard/fileguard.go:271`), `WithAllowLegacySingleByteCSV` (`fileguard/fileguard.go:281`), `WithAllowLegacyOLE2` (`fileguard/fileguard.go:293`), `WithAllowPDFActiveContent` (`fileguard/fileguard.go:306`), `New` (`fileguard/fileguard.go:318`), `Verify` (`fileguard/fileguard.go:330`), `*Verifier.Verify` (`fileguard/fileguard.go:336`), `StripImageMetadata` (`fileguard/metadata.go:116`)
 - **Constants / Vars**: `DefaultMaxPayloadBytes` (`fileguard/fileguard.go:22`), `DefaultMaxZipEntries` (`fileguard/fileguard.go:24`), `DefaultMaxUncompressedBytes` (`fileguard/fileguard.go:26`), `DefaultMaxCompressionRatio` (`fileguard/fileguard.go:28`), `ErrEmptyPayload` (`fileguard/fileguard.go:50`), `ErrPayloadTooLarge` (`fileguard/fileguard.go:52`), `ErrUnsafeContent` (`fileguard/fileguard.go:54`), `ErrZipBomb` (`fileguard/fileguard.go:56`), `ErrMacroDetected` (`fileguard/fileguard.go:58`), `ErrPathTraversal` (`fileguard/fileguard.go:60`), `ErrMIMEMismatch` (`fileguard/fileguard.go:62`), `ErrUnsupportedType` (`fileguard/fileguard.go:64`), `ErrMalformedImage` (`fileguard/metadata.go:18`)
 
 ### `forwardauth` (42 symbols)
@@ -488,7 +489,7 @@ This deterministic AST index maps every production package, internal/external de
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1924` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1931` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)

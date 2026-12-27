@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- `fileguard`: `Verify` now rejects PDFs containing active-content name objects (`/JavaScript`, `/JS`, `/Launch`, `/EmbeddedFile`, `/EmbeddedFiles`, `/GoToE`, `/RichMedia`, `/XFA`, `/SubmitForm`, `/ImportData`, including `#xx` hex-escaped spellings) with `ErrUnsafeContent`. Previously a PDF with an `/OpenAction` JavaScript or `/Launch` action passed although the package documents that it blocks active content. Names inside compressed object streams are still not inspected.
+- `deltasync`: `MergeLWW` now clamps incoming `UpdatedAtMs` values more than `DefaultMaxClockSkew` (5 minutes) ahead of the server clock to server time plus that skew and counts them in `MergeStats.Clamped`, so a client with a wrong or malicious far-future clock can no longer win every later conflict or push `NextCursorMs` past what other devices request. Added variadic `MergeOption`s: `WithMaxClockSkew` (a non-positive value restores the old fully client-trusted behavior), `WithClock`, and opt-in `WithStampOrigin`, which sets each accepted record's `OriginDeviceID` from the authenticated `deviceID` instead of trusting the client's value.
 - `securityheaders`: The default `X-XSS-Protection` value is now `0` (turning the legacy browser XSS auditor off, per current OWASP guidance, because the auditor itself enabled cross-site information leaks) instead of `1; mode=block`. `Strict-Transport-Security` no longer includes `preload` by default, since preloading commits the domain and every subdomain to HTTPS in browsers' built-in lists and is hard to undo; added `WithHSTSPreload()` and `Config.HSTSPreload` to opt in. Applies to `ginmw.SecurityHeaders` and `httpmw`, which use this package.
+
+### Added
+- `fileguard`: `WithAllowPDFActiveContent` opts back in to accepting PDFs with active content.
 
 ## [0.23.0] - 2026-12-25
 
