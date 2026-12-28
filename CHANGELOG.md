@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `reverseproxy`: The route circuit breaker now covers only the upstream round trip up to the response headers, and the body is copied after the breaker call returns. Previously, once SSE streams outlived the route timeout (v0.25.0), an event-stream request that became the half-open probe held the only probe slot for as long as the stream stayed open, so every other request to that route got `503 CIRCUIT_OPEN` until the stream closed. Breaker outcomes are unchanged: a 5xx status still counts as a failure, and a timeout or transport error before headers still trips it.
+
 ## [0.25.0] - 2026-12-28
 
 ### Security
