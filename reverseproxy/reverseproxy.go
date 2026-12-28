@@ -71,16 +71,23 @@ type Route struct {
 
 // Config configures a Proxy instance.
 type Config struct {
-	BaseURL             string
-	Routes              []Route
-	AllowedHeaders      []string
-	StaticHeaders       map[string]string
+	BaseURL        string
+	Routes         []Route
+	AllowedHeaders []string
+	StaticHeaders  map[string]string
+	// DefaultHeaders sets forwarded request headers only when not already present
+	// on the outbound request (case-insensitive canonical header check).
+	// StaticHeaders always take precedence over DefaultHeaders and client headers.
+	DefaultHeaders      map[string]string
 	DefaultTimeout      time.Duration
 	DefaultMaxBodyBytes int64
 	BreakerMaxFailures  int
 	BreakerResetTimeout time.Duration
 	HTTPClient          *http.Client
 	OnError             func(w http.ResponseWriter, status int, code, msg string)
+	// OnErrorWithRequest is an optional request-aware error hook invoked instead
+	// of OnError and the default JSON error writer when non-nil.
+	OnErrorWithRequest func(w http.ResponseWriter, r *http.Request, status int, code, msg string)
 }
 
 type compiledRoute struct {
@@ -101,8 +108,9 @@ type Proxy struct {
 	routesByPath   map[string]*pathRoutes
 	allowedHeaders []string
 	staticHeaders  map[string]string
+	defaultHeaders map[string]string
 	client         *http.Client
-	onError        func(w http.ResponseWriter, status int, code, msg string)
+	onError        func(w http.ResponseWriter, r *http.Request, status int, code, msg string)
 }
 
 // New validates cfg and constructs a Proxy ready to serve HTTP requests.
@@ -141,19 +149,31 @@ func New(cfg Config) (*Proxy, error) {
 	if client == nil {
 		client = &http.Client{}
 	}
-	onError := cfg.OnError
-	if onError == nil {
-		onError = defaultErrorHandler
-	}
 
 	return &Proxy{
 		baseURL:        baseURL,
 		routesByPath:   routesByPath,
 		allowedHeaders: normalizeAllowedHeaders(cfg.AllowedHeaders),
-		staticHeaders:  copyStaticHeaders(cfg.StaticHeaders),
+		staticHeaders:  copyHeaders(cfg.StaticHeaders),
+		defaultHeaders: copyHeaders(cfg.DefaultHeaders),
 		client:         client,
-		onError:        onError,
+		onError:        resolveErrorHandler(cfg.OnErrorWithRequest, cfg.OnError),
 	}, nil
+}
+
+func resolveErrorHandler(
+	withReq func(w http.ResponseWriter, r *http.Request, status int, code, msg string),
+	legacy func(w http.ResponseWriter, status int, code, msg string),
+) func(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	if withReq != nil {
+		return withReq
+	}
+	if legacy != nil {
+		return func(w http.ResponseWriter, _ *http.Request, status int, code, msg string) {
+			legacy(w, status, code, msg)
+		}
+	}
+	return defaultErrorHandler
 }
 
 func parseBaseURL(raw string) (string, error) {
@@ -230,7 +250,10 @@ func normalizeAllowedHeaders(headers []string) []string {
 	return out
 }
 
-func copyStaticHeaders(in map[string]string) map[string]string {
+func copyHeaders(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
 	out := make(map[string]string, len(in))
 	for k, v := range in {
 		if trimmed := strings.TrimSpace(k); trimmed != "" {
@@ -246,19 +269,19 @@ func copyStaticHeaders(in map[string]string) map[string]string {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	entry, ok := p.routesByPath[r.URL.Path]
 	if !ok {
-		p.onError(w, http.StatusNotFound, "ROUTE_NOT_FOUND", "route is not allowlisted")
+		p.onError(w, r, http.StatusNotFound, "ROUTE_NOT_FOUND", "route is not allowlisted")
 		return
 	}
 	rt, ok := entry.methods[r.Method]
 	if !ok {
 		w.Header().Set("Allow", entry.allowHeader)
-		p.onError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed for route")
+		p.onError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed for route")
 		return
 	}
 
 	body, status, code, msg := readBoundedBody(r.Body, rt.maxBodyBytes)
 	if status != 0 {
-		p.onError(w, status, code, msg)
+		p.onError(w, r, status, code, msg)
 		return
 	}
 
@@ -270,7 +293,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	execErr := rt.breaker.Execute(r.Context(), func() error {
 		return p.forward(r, w, rt, targetURL, body)
 	})
-	p.handleExecError(w, execErr)
+	p.handleExecError(w, r, execErr)
 }
 
 // CircuitStates returns a snapshot map keyed by "METHOD /path" to the current
@@ -284,6 +307,25 @@ func (p *Proxy) CircuitStates() map[string]string {
 		}
 	}
 	return states
+}
+
+// RouteCircuitState returns the current circuit breaker state string ("CLOSED",
+// "OPEN", or "HALF_OPEN") for a single configured (method, path) route without
+// allocating a snapshot map. It returns ("", false) when p is nil or the route
+// is not configured.
+func (p *Proxy) RouteCircuitState(method, path string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	entry, ok := p.routesByPath[strings.TrimSpace(path)]
+	if !ok {
+		return "", false
+	}
+	rt, ok := entry.methods[strings.ToUpper(strings.TrimSpace(method))]
+	if !ok || rt == nil || rt.breaker == nil {
+		return "", false
+	}
+	return rt.breaker.State().String(), true
 }
 
 func (p *Proxy) forward(
@@ -331,24 +373,29 @@ func (p *Proxy) applyHeaders(dst, src http.Header) {
 			dst.Add(key, val)
 		}
 	}
+	for k, v := range p.defaultHeaders {
+		if dst.Get(k) == "" {
+			dst.Set(k, v)
+		}
+	}
 	for k, v := range p.staticHeaders {
 		dst.Set(k, v)
 	}
 }
 
-func (p *Proxy) handleExecError(w http.ResponseWriter, err error) {
+func (p *Proxy) handleExecError(w http.ResponseWriter, r *http.Request, err error) {
 	if err == nil || errors.Is(err, errUpstream5xx) {
 		return
 	}
 	if errors.Is(err, circuitbreaker.ErrCircuitOpen) {
-		p.onError(w, http.StatusServiceUnavailable, "CIRCUIT_OPEN", "upstream circuit breaker is open")
+		p.onError(w, r, http.StatusServiceUnavailable, "CIRCUIT_OPEN", "upstream circuit breaker is open")
 		return
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		p.onError(w, http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT", "upstream request timed out")
+		p.onError(w, r, http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT", "upstream request timed out")
 		return
 	}
-	p.onError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "upstream request failed")
+	p.onError(w, r, http.StatusBadGateway, "UPSTREAM_ERROR", "upstream request failed")
 }
 
 func readBoundedBody(body io.ReadCloser, maxBytes int64) (data []byte, status int, code, msg string) {
@@ -431,7 +478,7 @@ func streamWithFlush(w http.ResponseWriter, src io.Reader) {
 	}
 }
 
-func defaultErrorHandler(w http.ResponseWriter, status int, code, msg string) {
+func defaultErrorHandler(w http.ResponseWriter, _ *http.Request, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{

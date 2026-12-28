@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `fileguard`: `WithAllowPDFActiveContent` opts back in to accepting PDFs with active content.
 - `jwks`: RS256 support for identity providers that publish RSA keys: `Resolver.GetRSAPublicKey`, `Resolver.GetPublicKey` (returns `*ecdsa.PublicKey` or `*rsa.PublicKey`), the package-level `GetRSAPublicKey`, `MinRSAKeyBits` (2048; smaller moduli and even/short exponents are rejected), `Key.N` / `Key.E`, and `NewResolver(opts ...Option)`.
+- `reverseproxy`: Added `Config.DefaultHeaders` (sets forwarded request headers only when not already present on the outbound request using a case-insensitive canonical header check, while `StaticHeaders` continues to overwrite), `Config.OnErrorWithRequest` (optional request-aware error hook invoked instead of `OnError` and the default error writer when non-nil), and `Proxy.RouteCircuitState` (allocation-free, nil-safe single-route circuit breaker state lookup).
 
 ### Fixed
 - `reverseproxy`: Upstream response headers such as `Set-Cookie`, `Location`, `Cache-Control` and `ETag` are now forwarded (hop-by-hop headers, headers named in `Connection`, and `Content-Length` are dropped); previously only `Content-Type` was copied, which broke logins, redirects and caching behind the proxy.

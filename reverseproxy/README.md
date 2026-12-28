@@ -6,20 +6,31 @@ Minimal-footprint allowlisted HTTP reverse proxy importing only the Go standard 
 
 - **Exact `(Method, Path)` Allowlist (`New`, `Config`, `Route`, `Proxy`)**: Rejects unlisted paths with `404 Not Found` and disallowed methods with `405 Method Not Allowed` plus a deterministic `Allow` header.
 - **Per-Route Body Limits**: Enforces per-route `MaxBodyBytes` (`413 Request Entity Too Large` when exceeded).
-- **Per-Route Circuit Breakers (`CircuitStates`)**: Wraps each `(Method, Path)` route in its own `circuitbreaker.Breaker`, returning `503 Service Unavailable` when open, tripping on transport errors or upstream `5xx` responses, and exposing live `"METHOD /path" -> state` snapshots via `proxy.CircuitStates()` for `/health` diagnostics.
-- **Strict Header Allowlisting**: Forwards only explicitly configured `AllowedHeaders` and `StaticHeaders` without leaking arbitrary `Cookie` or hop-by-hop headers.
+- **Per-Route Circuit Breakers (`CircuitStates`, `RouteCircuitState`)**: Wraps each `(Method, Path)` route in its own `circuitbreaker.Breaker`, returning `503 Service Unavailable` when open, tripping on transport errors or upstream `5xx` responses, exposing live `"METHOD /path" -> state` snapshots via `proxy.CircuitStates()`, and offering allocation-free single-route state lookups via `proxy.RouteCircuitState(method, path)`.
+- **Strict Header Allowlisting (`AllowedHeaders`, `DefaultHeaders`, `StaticHeaders`)**: Forwards only explicitly configured `AllowedHeaders`, fills in missing outbound headers from `DefaultHeaders` without overwriting client-supplied values (case-insensitive canonical header check), and unconditionally applies `StaticHeaders` without leaking arbitrary `Cookie` or hop-by-hop headers.
+- **Request-Aware Error Hooks (`OnErrorWithRequest`, `OnError`)**: Invoke `OnErrorWithRequest(w, r, status, code, msg)` when non-nil (taking precedence over `OnError` and the default JSON error writer) to emit structured telemetry or request-correlated error responses across `400`/`404`/`405`/`413`/`502`/`503`/`504` outcomes.
 - **Streaming & SSE Support**: Preserves upstream status codes and response headers (`Set-Cookie`, `Location`, `Cache-Control`, `ETag`, ...; hop-by-hop headers and `Content-Length` are dropped), flushing `text/event-stream` chunks immediately via `http.ResponseController`. For event streams the route timeout bounds only the wait for response headers, so long-lived streams are not cut off.
 
 ## Usage
 
 ```go
-proxy, err := reverseproxy.New(reverseproxy.Config{
+var (
+	proxy *reverseproxy.Proxy
+	err   error
+)
+proxy, err = reverseproxy.New(reverseproxy.Config{
 	BaseURL:             "http://127.0.0.1:9000",
 	Routes:              []reverseproxy.Route{{Method: http.MethodPost, Path: "/api/v1/chat"}},
 	AllowedHeaders:      []string{"Content-Type", "X-Request-ID"},
+	DefaultHeaders:      map[string]string{"Accept": "application/json"},
 	StaticHeaders:       map[string]string{"X-Internal-Gateway": "bff"},
 	BreakerMaxFailures:  5,
 	BreakerResetTimeout: 30 * time.Second,
+	OnErrorWithRequest: func(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+		state, _ := proxy.RouteCircuitState(r.Method, r.URL.Path)
+		log.Printf("proxy error path=%s status=%d code=%s circuit=%s", r.URL.Path, status, code, state)
+		http.Error(w, msg, status)
+	},
 })
 if err != nil {
 	log.Fatal(err)

@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1946` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1947` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -70,7 +70,7 @@ This deterministic AST index maps every production package, internal/external de
 | `recovery` | 0 | 0 | _none (pure leaf)_ | `go.opentelemetry.io/otel/attribute`, `go.opentelemetry.io/otel/codes`, `go.opentelemetry.io/otel/trace` | 11 |
 | `requestid` | 0 | 2 | _none (pure leaf)_ | `github.com/google/uuid` | 3 |
 | `retry` | 0 | 1 | _none (pure leaf)_ | _stdlib only_ | 9 |
-| `reverseproxy` | 2 | 0 | `circuitbreaker` | _stdlib only_ | 13 |
+| `reverseproxy` | 2 | 0 | `circuitbreaker` | _stdlib only_ | 14 |
 | `revocation` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 39 |
 | `runtimesettings` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 66 |
 | `securityheaders` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 18 |
@@ -385,10 +385,10 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `Do` (`retry/retry.go:70`), `DoWithResult` (`retry/retry.go:80`)
 - **Constants / Vars**: `Constant` (`retry/retry.go:37`), `Linear` (`retry/retry.go:39`), `Exponential` (`retry/retry.go:41`), `ExponentialJitter` (`retry/retry.go:44`), `ErrMaxAttemptsReached` (`retry/retry.go:64`)
 
-### `reverseproxy` (13 symbols)
+### `reverseproxy` (14 symbols)
 
-- **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:65`), `Config` (`reverseproxy/reverseproxy.go:73`), `Proxy` (`reverseproxy/reverseproxy.go:99`)
-- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:109`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:246`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:279`)
+- **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:65`), `Config` (`reverseproxy/reverseproxy.go:73`), `Proxy` (`reverseproxy/reverseproxy.go:106`)
+- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:117`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:269`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:302`), `*Proxy.RouteCircuitState` (`reverseproxy/reverseproxy.go:316`)
 - **Constants / Vars**: `DefaultTimeout` (`reverseproxy/reverseproxy.go:23`), `DefaultMaxBodyBytes` (`reverseproxy/reverseproxy.go:25`), `DefaultBreakerMaxFailures` (`reverseproxy/reverseproxy.go:27`), `DefaultBreakerResetTimeout` (`reverseproxy/reverseproxy.go:29`), `ErrInvalidBaseURL` (`reverseproxy/reverseproxy.go:34`), `ErrNoRoutes` (`reverseproxy/reverseproxy.go:36`), `ErrInvalidRoute` (`reverseproxy/reverseproxy.go:38`)
 
 ### `revocation` (39 symbols)
@@ -490,7 +490,7 @@ This deterministic AST index maps every production package, internal/external de
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1946` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1947` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)
