@@ -194,7 +194,7 @@ Outbound network interactions should be wrapped with `circuitbreaker.Consecutive
 Persistence operations must utilize thread-pooled instances via `db.Connect` (backed by `pgxpool`). Standard library `database/sql` globals are prohibited to prevent connection leakage. Repositories should accept `db.DBTX` to operate transparently across standalone connections and transactions.
 
 ### Graceful Teardown
-Microservice `main.go` processes must trap OS signals (`SIGINT`, `SIGTERM`) through `shutdown.New(timeout)`, executing cleanups (HTTP server shutdown, workerpool draining, database pool closing) concurrently within a bounded timeout budget.
+Microservice `main.go` processes must trap OS signals (`SIGINT`, `SIGTERM`) through `shutdown.New(timeout)`, executing cleanups in ordered phases within a bounded timeout budget: HTTP server shutdown in `shutdown.PhaseIngress`, workerpool draining in `shutdown.PhaseDefault` (`Register`), and database pool / cache closing in `shutdown.PhaseResources`. Hooks in the same phase run concurrently.
 
 ---
 
@@ -295,11 +295,11 @@ func main() {
 		}
 	}()
 
-	mgr := shutdown.New(shutdown.WithTimeout(15 * time.Second))
-	mgr.Register(func(c context.Context) error { return srv.Shutdown(c) })
-	mgr.Register(func(c context.Context) error { poolWorker.Stop(); return nil })
-	mgr.Register(func(c context.Context) error { pool.Close(); return nil })
-	mgr.Register(func(c context.Context) error { memCache.Stop(); return nil })
+	mgr := shutdown.New(15 * time.Second)
+	mgr.RegisterPhase(shutdown.PhaseIngress, "http", func(c context.Context) error { return srv.Shutdown(c) })
+	mgr.Register("workers", func(c context.Context) error { poolWorker.Stop(); return nil })
+	mgr.RegisterPhase(shutdown.PhaseResources, "postgres", func(c context.Context) error { pool.Close(); return nil })
+	mgr.RegisterPhase(shutdown.PhaseResources, "cache", func(c context.Context) error { memCache.Stop(); return nil })
 
 	mgr.Wait()
 }

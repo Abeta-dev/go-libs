@@ -212,3 +212,42 @@ func TestRetry_Adversarial_ConcurrentContextCancel(t *testing.T) {
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&calls))
 }
+
+func TestDo_DeadlineDuringBackoffKeepsLastError(t *testing.T) {
+	t.Parallel()
+
+	upstream := errors.New("upstream 503")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	err := retry.Do(ctx, retry.Config{Attempts: 5, Strategy: retry.Constant, InitialWait: time.Hour}, func(context.Context) error {
+		return upstream
+	})
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorIs(t, err, upstream, "the last real error must not be lost")
+}
+
+func TestDo_CanceledBeforeNextAttemptKeepsLastError(t *testing.T) {
+	t.Parallel()
+
+	upstream := errors.New("connection reset")
+	ctx, cancel := context.WithCancel(context.Background())
+	err := retry.Do(ctx, retry.Config{Attempts: 3}, func(context.Context) error {
+		cancel()
+		return upstream
+	})
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, err, upstream)
+}
+
+func TestDo_ContextErrorReturnedByFnNotDuplicated(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err := retry.Do(ctx, retry.Config{Attempts: 3}, func(ctx context.Context) error {
+		cancel()
+		return ctx.Err()
+	})
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, context.Canceled.Error(), err.Error())
+}
