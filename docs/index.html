@@ -1947,8 +1947,8 @@ func main() {
         name: "hmacauth",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency canonical HMAC-SHA256 request signing, bounded anti-replay NonceStore, and private/Tailscale peer guard.",
-        exports: ["SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "IsPrivateOrTailscaleIP", "NewMiddleware"]
+        desc: "Zero-dependency canonical HMAC-SHA256 request signing covering host, path, canonical query, and injective count-prefixed signed headers, bounded anti-replay NonceStore, and private/Tailscale peer guard.",
+        exports: ["SignHTTPRequest", "SignCanonicalRequest", "VerifyCanonicalRequest", "CanonicalRequest", "CanonicalHost", "ErrInvalidSignedHeader", "SignRequestWithQuery", "VerifySignatureWithQuery", "CanonicalQuery", "SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "ReplayGuard", "IsPrivateOrTailscaleIP", "NewMiddleware"]
       },
       {
         name: "httpclient",

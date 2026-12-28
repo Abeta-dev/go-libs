@@ -10,13 +10,16 @@ import (
 	"io"
 	"net/http"
 	"net/textproto"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 )
 
 // canonicalRequestVersion prefixes the host-covering signing payload so its
 // digests can never collide with the older path-only or path-and-query forms.
 const canonicalRequestVersion = "HMACAUTH-SHA256-HOST-V1"
+
+var colonByte = []byte{':'}
 
 // ErrInvalidSignedHeader is returned by NewMiddleware when Config.SignedHeaders
 // names an empty or malformed header, Host, or one of the timestamp, nonce or
@@ -32,18 +35,22 @@ var ErrInvalidSignedHeader = errors.New("hmacauth: invalid signed header name")
 //	PATH
 //	CANONICAL_QUERY
 //	SIGNED_HEADER_NAMES
-//	name1:value1
+//	name1:count1
+//	value1_1
 //	...
 //	TIMESTAMP
 //	NONCE
 //	SHA256_HEX(body)
 //
-// HOST is CanonicalHost(Host). PATH should be the URL-escaped path
-// (r.URL.EscapedPath()). SIGNED_HEADER_NAMES is the lowercase, sorted,
-// de-duplicated SignedHeaders joined with ";", followed by one "name:value"
-// line per signed header, where value is the header's values from Headers,
-// each trimmed, joined with ",". A signed header that is absent is signed as
-// an empty value, so it cannot be added later without breaking the signature.
+// HOST is CanonicalHost(Host) and must be non-empty and free of path, query,
+// fragment, userinfo, whitespace, or control characters. PATH should be the
+// URL-escaped path (r.URL.EscapedPath()). SIGNED_HEADER_NAMES is the lowercase,
+// sorted, de-duplicated SignedHeaders joined with ";". Each signed header is
+// then framed as "name:count" followed by count lines, each containing one HTTP
+// OWS-trimmed (" \t") value from Headers in order. An absent header is framed
+// as "name:0" with zero value lines, distinguishing it from a present empty
+// header ("name:1" followed by one empty line) and distinguishing a single
+// comma-containing value ("name:1\na,b") from multiple values ("name:2\na\nb").
 type CanonicalRequest struct {
 	Method        string
 	Host          string
@@ -56,22 +63,42 @@ type CanonicalRequest struct {
 	Body          []byte
 }
 
-// CanonicalHost lowercases host and removes a trailing dot from its name, so
-// "API.Example.com." and "api.example.com" sign the same. A port is kept as given.
+type signedHeaderSpec struct {
+	lower string
+	canon string
+}
+
+type preparedSignedHeaders struct {
+	headers   []signedHeaderSpec
+	namesLine string
+}
+
+// CanonicalHost lowercases host, trims leading and trailing spaces/tabs,
+// drops a trailing empty port (":"), and removes a trailing dot from its name,
+// so "API.Example.com." and "api.example.com" sign the same. A non-empty port
+// is kept as given.
 func CanonicalHost(host string) string {
-	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.ToLower(strings.Trim(host, " \t"))
 	name, port := host, ""
 	if i := strings.LastIndexByte(host, ':'); i >= 0 && !strings.Contains(host[i:], "]") {
 		name, port = host[:i], host[i:]
+	}
+	if port == ":" {
+		port = ""
 	}
 	return strings.TrimSuffix(name, ".") + port
 }
 
 // SignCanonicalRequest returns the lowercase hex HMAC-SHA256 signature over
 // the host-covering canonical payload described on CanonicalRequest. It
-// returns "" when secret is empty or a field contains CR, LF or NUL.
+// returns "" when secret is empty, Host is empty or malformed, SignedHeaders
+// contains an invalid header token, or any field contains CR, LF or NUL.
 func SignCanonicalRequest(secret string, in CanonicalRequest) string {
-	sum, ok := computeCanonicalRequestMAC(secret, in)
+	signed, ok := prepareSignedHeaders(in.SignedHeaders)
+	if !ok {
+		return ""
+	}
+	sum, ok := computeCanonicalRequestMACPrepared(secret, in, signed)
 	if !ok {
 		return ""
 	}
@@ -79,20 +106,30 @@ func SignCanonicalRequest(secret string, in CanonicalRequest) string {
 }
 
 // VerifyCanonicalRequest checks providedHex against SignCanonicalRequest's
-// digest in constant time. Empty secrets, fields containing CR/LF/NUL, and
-// malformed signatures return false.
+// digest in constant time. Empty secrets, empty or malformed hosts, invalid
+// SignedHeaders, fields containing CR/LF/NUL, and malformed signatures return
+// false.
 func VerifyCanonicalRequest(secret string, in CanonicalRequest, providedHex string) bool {
+	signed, ok := prepareSignedHeaders(in.SignedHeaders)
+	if !ok {
+		return false
+	}
+	return verifyCanonicalRequestPrepared(secret, in, signed, providedHex)
+}
+
+func verifyCanonicalRequestPrepared(secret string, in CanonicalRequest, signed preparedSignedHeaders, providedHex string) bool {
 	provided, ok := decodeSignature(providedHex)
 	if !ok {
 		return false
 	}
-	expected, ok := computeCanonicalRequestMAC(secret, in)
+	expected, ok := computeCanonicalRequestMACPrepared(secret, in, signed)
 	return ok && hmac.Equal(expected[:], provided[:])
 }
 
 // SignHTTPRequest signs r for a middleware configured with the same
 // SignedHeaders. It covers r.Method, the host (r.Host, or r.URL.Host when
-// r.Host is empty, as net/http sends it), r.URL.EscapedPath(),
+// r.Host is empty or OWS-only, as net/http sends it), r.URL.EscapedPath()
+// (normalized to "/" when empty, matching net/http wire format),
 // r.URL.RawQuery, the signedHeaders values from r.Header, timestamp, nonce and
 // body. Set the timestamp, nonce and signed headers on r before sending.
 func SignHTTPRequest(secret string, r *http.Request, signedHeaders []string, timestamp, nonce string, body []byte) string {
@@ -100,13 +137,17 @@ func SignHTTPRequest(secret string, r *http.Request, signedHeaders []string, tim
 		return ""
 	}
 	host := r.Host
-	if host == "" {
+	if strings.Trim(host, " \t") == "" {
 		host = r.URL.Host
+	}
+	path := r.URL.EscapedPath()
+	if path == "" {
+		path = "/"
 	}
 	return SignCanonicalRequest(secret, CanonicalRequest{
 		Method:        r.Method,
 		Host:          host,
-		Path:          r.URL.EscapedPath(),
+		Path:          path,
 		RawQuery:      r.URL.RawQuery,
 		Headers:       r.Header,
 		SignedHeaders: signedHeaders,
@@ -126,24 +167,38 @@ func decodeSignature(providedHex string) ([sha256.Size]byte, bool) {
 	return provided, err == nil
 }
 
-// normalizeSignedHeaders returns the lowercase, sorted, de-duplicated header
-// names, or false if any name is empty or not a valid header token.
-func normalizeSignedHeaders(names []string) ([]string, bool) {
-	out := make([]string, 0, len(names))
+// prepareSignedHeaders returns the normalized lowercase, sorted, de-duplicated
+// header names, their canonical MIME lookup keys, and the ";"-joined header
+// names line, or false if any name is empty or not a valid header token.
+func prepareSignedHeaders(names []string) (preparedSignedHeaders, bool) {
+	if len(names) == 0 {
+		return preparedSignedHeaders{}, true
+	}
+	lowerNames := make([]string, 0, len(names))
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
-		lower := strings.ToLower(strings.TrimSpace(name))
+		lower := strings.ToLower(strings.Trim(name, " \t"))
 		if !validHeaderToken(lower) {
-			return nil, false
+			return preparedSignedHeaders{}, false
 		}
 		if _, dup := seen[lower]; dup {
 			continue
 		}
 		seen[lower] = struct{}{}
-		out = append(out, lower)
+		lowerNames = append(lowerNames, lower)
 	}
-	sort.Strings(out)
-	return out, true
+	slices.Sort(lowerNames)
+	headers := make([]signedHeaderSpec, len(lowerNames))
+	for i, name := range lowerNames {
+		headers[i] = signedHeaderSpec{
+			lower: name,
+			canon: textproto.CanonicalMIMEHeaderKey(name),
+		}
+	}
+	return preparedSignedHeaders{
+		headers:   headers,
+		namesLine: strings.Join(lowerNames, ";"),
+	}, true
 }
 
 func validHeaderToken(name string) bool {
@@ -162,31 +217,43 @@ func validHeaderToken(name string) bool {
 	return true
 }
 
-func headerValue(h http.Header, name string) string {
-	vals := h.Values(textproto.CanonicalMIMEHeaderKey(name))
-	parts := make([]string, len(vals))
-	for i, v := range vals {
-		parts[i] = strings.TrimSpace(v)
+func isValidCanonicalHost(host string) bool {
+	if host == "" || host[0] == ':' {
+		return false
 	}
-	return strings.Join(parts, ",")
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if c <= 0x20 || c == 0x7f || c == '/' || c == '?' || c == '#' || c == '@' {
+			return false
+		}
+	}
+	return true
 }
 
-func computeCanonicalRequestMAC(secret string, in CanonicalRequest) ([sha256.Size]byte, bool) {
+func hasInvalidCanonicalFields(in CanonicalRequest, headers []signedHeaderSpec) bool {
+	if hasCanonicalControl(in.Method) || hasCanonicalControl(in.Host) ||
+		hasCanonicalControl(in.Path) || hasCanonicalControl(in.RawQuery) ||
+		hasCanonicalControl(in.Timestamp) || hasCanonicalControl(in.Nonce) {
+		return true
+	}
+	for _, h := range headers {
+		for _, v := range in.Headers[h.canon] {
+			if hasCanonicalControl(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func computeCanonicalRequestMACPrepared(secret string, in CanonicalRequest, signed preparedSignedHeaders) ([sha256.Size]byte, bool) {
 	var out [sha256.Size]byte
-	names, ok := normalizeSignedHeaders(in.SignedHeaders)
-	if secret == "" || !ok {
+	if secret == "" || hasInvalidCanonicalFields(in, signed.headers) {
 		return out, false
 	}
 	host := CanonicalHost(in.Host)
-	fields := []string{in.Method, host, in.Path, in.RawQuery, in.Timestamp, in.Nonce}
-	values := make([]string, len(names))
-	for i, name := range names {
-		values[i] = headerValue(in.Headers, name)
-	}
-	for _, f := range append(fields, values...) {
-		if hasCanonicalControl(f) {
-			return out, false
-		}
+	if !isValidCanonicalHost(host) {
+		return out, false
 	}
 
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -199,10 +266,20 @@ func computeCanonicalRequestMAC(secret string, in CanonicalRequest) ([sha256.Siz
 	writeLine(host)
 	writeLine(in.Path)
 	writeLine(CanonicalQuery(in.RawQuery))
-	writeLine(strings.Join(names, ";"))
-	for i, name := range names {
-		writeLine(name + ":" + values[i])
+	writeLine(signed.namesLine)
+
+	var countBuf [20]byte
+	for _, h := range signed.headers {
+		vals := in.Headers[h.canon]
+		_, _ = io.WriteString(mac, h.lower)
+		_, _ = mac.Write(colonByte)
+		_, _ = mac.Write(strconv.AppendInt(countBuf[:0], int64(len(vals)), 10))
+		_, _ = mac.Write(newlineByte)
+		for _, v := range vals {
+			writeLine(strings.Trim(v, " \t"))
+		}
 	}
+
 	writeLine(in.Timestamp)
 	writeLine(in.Nonce)
 	bodySum := sha256.Sum256(in.Body)

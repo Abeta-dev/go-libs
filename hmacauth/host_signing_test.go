@@ -3,6 +3,7 @@
 package hmacauth_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -76,6 +77,33 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 	}
 }
 
+func TestMiddleware_EmptyHostFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: true})
+	ts := strconv.FormatInt(now.Unix(), 10)
+
+	// HTTP/1.0-style request with empty Host or whitespace-only Host must fail closed with 401 INVALID_SIGNATURE.
+	for i, badHost := range []string{"", "   ", "\t"} {
+		nonce := "empty-host-" + strconv.Itoa(i)
+		req := httptest.NewRequest(http.MethodPost, "/transfer", nil)
+		req.Proto = "HTTP/1.0"
+		req.ProtoMajor = 1
+		req.ProtoMinor = 0
+		req.Host = badHost
+		req.Header.Set(hmacauth.DefaultTimestampHeader, ts)
+		req.Header.Set(hmacauth.DefaultNonceHeader, nonce)
+		// Even with a syntactically valid 64-hex signature, empty Host cannot verify.
+		req.Header.Set(hmacauth.DefaultSignatureHeader, strings.Repeat("ab", 32))
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "INVALID_SIGNATURE") {
+			t.Fatalf("host=%q: want 401 INVALID_SIGNATURE, got %d %s", badHost, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestMiddleware_RequireHostSignatureRejectsOlderForms(t *testing.T) {
 	t.Parallel()
 
@@ -124,6 +152,15 @@ func TestMiddleware_SignedHeaders(t *testing.T) {
 		t.Fatalf("added signed header accepted: %d", code)
 	}
 
+	// An absent signed header must not collide with a present empty signed header.
+	emptyTenant := http.Header{"X-Tenant-Id": {""}, "Content-Type": {"application/json"}}
+	if code := serve(h, hostRequest("api.internal", "/orders", ts, "s3-empty", emptyTenant, "", signFor("s3-empty", noTenant))); code != http.StatusUnauthorized {
+		t.Fatalf("present-empty header accepted for absent-header signature: %d", code)
+	}
+	if code := serve(h, hostRequest("api.internal", "/orders", ts, "s3-empty-ok", emptyTenant, "", signFor("s3-empty-ok", emptyTenant))); code != http.StatusOK {
+		t.Fatalf("matching present-empty header rejected: %d", code)
+	}
+
 	// Repeated values are signed in order.
 	multi := http.Header{"X-Tenant-Id": {" a ", "b"}, "Content-Type": {"application/json"}}
 	if code := serve(h, hostRequest("api.internal", "/orders", ts, "s4", multi, "", signFor("s4", multi))); code != http.StatusOK {
@@ -134,10 +171,78 @@ func TestMiddleware_SignedHeaders(t *testing.T) {
 		t.Fatalf("reordered header values accepted: %d", code)
 	}
 
+	// Single comma-joined header value must not collide with split multi-value headers.
+	commaJoined := http.Header{"X-Tenant-Id": {"a,b"}, "Content-Type": {"application/json"}}
+	if code := serve(h, hostRequest("api.internal", "/orders", ts, "s5-split", commaJoined, "", signFor("s5-split", multi))); code != http.StatusUnauthorized {
+		t.Fatalf("comma-joined header accepted for multi-value signature: %d", code)
+	}
+
 	// SignedHeaders implies RequireHostSignature: older forms are rejected.
 	legacy := hmacauth.SignRequest(qSecret, http.MethodPost, "/orders", ts, "s6", nil)
 	if code := sendSigned(h, "/orders", ts, "s6", legacy); code != http.StatusUnauthorized {
 		t.Fatalf("path-only signature accepted with SignedHeaders set: %d", code)
+	}
+}
+
+func TestCanonicalRequest_HeaderFramingInjectivity(t *testing.T) {
+	t.Parallel()
+
+	base := hmacauth.CanonicalRequest{
+		Method:        http.MethodPost,
+		Host:          "api.internal",
+		Path:          "/orders",
+		SignedHeaders: []string{"X-Scope", "X-Tenant-ID"},
+		Timestamp:     "1700000000",
+		Nonce:         "n-inj",
+	}
+
+	// Single comma value ("read,write") must never match split values ("read", "write").
+	singleComma := base
+	singleComma.Headers = http.Header{"X-Scope": {"read,write"}}
+	splitMulti := base
+	splitMulti.Headers = http.Header{"X-Scope": {"read", "write"}}
+
+	sigSingle := hmacauth.SignCanonicalRequest(qSecret, singleComma)
+	sigMulti := hmacauth.SignCanonicalRequest(qSecret, splitMulti)
+	if sigSingle == "" || sigMulti == "" {
+		t.Fatalf("expected non-empty signatures, got single=%q multi=%q", sigSingle, sigMulti)
+	}
+	if sigSingle == sigMulti {
+		t.Fatalf("X-Scope: read,write collided with split X-Scope: read + X-Scope: write (%s)", sigSingle)
+	}
+	if hmacauth.VerifyCanonicalRequest(qSecret, splitMulti, sigSingle) {
+		t.Fatal("single comma-value signature verified against split multi-value headers")
+	}
+	if hmacauth.VerifyCanonicalRequest(qSecret, singleComma, sigMulti) {
+		t.Fatal("split multi-value signature verified against single comma-value header")
+	}
+
+	// Absent X-Tenant-ID must never match present-empty X-Tenant-ID: "".
+	absent := base
+	absent.Headers = http.Header{"X-Scope": {"read"}}
+	presentEmpty := base
+	presentEmpty.Headers = http.Header{"X-Scope": {"read"}, "X-Tenant-Id": {""}}
+	presentOWS := base
+	presentOWS.Headers = http.Header{"X-Scope": {"read"}, "X-Tenant-Id": {" \t "}}
+	emptySlice := base
+	emptySlice.Headers = http.Header{"X-Scope": {"read"}, "X-Tenant-Id": {}}
+
+	sigAbsent := hmacauth.SignCanonicalRequest(qSecret, absent)
+	sigPresentEmpty := hmacauth.SignCanonicalRequest(qSecret, presentEmpty)
+	sigPresentOWS := hmacauth.SignCanonicalRequest(qSecret, presentOWS)
+	sigEmptySlice := hmacauth.SignCanonicalRequest(qSecret, emptySlice)
+
+	if sigAbsent == sigPresentEmpty {
+		t.Fatalf("absent X-Tenant-ID collided with present-empty X-Tenant-ID (%s)", sigAbsent)
+	}
+	if hmacauth.VerifyCanonicalRequest(qSecret, presentEmpty, sigAbsent) {
+		t.Fatal("absent-header signature verified against present-empty header")
+	}
+	if sigPresentEmpty != sigPresentOWS {
+		t.Fatalf("OWS-only present header should match empty present header: %q != %q", sigPresentEmpty, sigPresentOWS)
+	}
+	if sigAbsent != sigEmptySlice {
+		t.Fatalf("present key with zero-length slice should match absent count 0: %q != %q", sigAbsent, sigEmptySlice)
 	}
 }
 
@@ -146,8 +251,11 @@ func TestNewMiddleware_InvalidSignedHeaders(t *testing.T) {
 
 	for _, names := range [][]string{
 		{""},
+		{"   "},
 		{"X Bad"},
 		{"X-Ten\nant"},
+		{"X-Tenant-ID\r\n"},
+		{"\nX-Tenant-ID"},
 		{"Host"},
 		{"x-signature"},
 		{hmacauth.DefaultTimestampHeader},
@@ -171,10 +279,17 @@ func TestCanonicalHost(t *testing.T) {
 		"API.Example.com":     "api.example.com",
 		"api.example.com.":    "api.example.com",
 		"api.example.com.:80": "api.example.com:80",
+		"api.example.com:":    "api.example.com",
+		"api.example.com.:":   "api.example.com",
 		" Host:8443 ":         "host:8443",
+		"\tHost:8443\t":       "host:8443",
 		"[::1]":               "[::1]",
+		"[::1]:":              "[::1]",
 		"[::1]:8080":          "[::1]:8080",
+		":":                   "",
+		".":                   "",
 		"":                    "",
+		"   ":                 "",
 	}
 	for in, want := range cases {
 		if got := hmacauth.CanonicalHost(in); got != want {
@@ -207,7 +322,7 @@ func TestSignAndVerifyCanonicalRequest(t *testing.T) {
 
 	reordered := in
 	reordered.Method = "POST"
-	reordered.Host = "api.internal."
+	reordered.Host = "api.internal.:"
 	reordered.RawQuery = "a=2&z=1"
 	if !hmacauth.VerifyCanonicalRequest(qSecret, reordered, sig) {
 		t.Fatal("equivalent canonical request did not verify")
@@ -234,12 +349,36 @@ func TestSignAndVerifyCanonicalRequest(t *testing.T) {
 	}
 
 	for name, bad := range map[string]hmacauth.CanonicalRequest{
-		"control in header": {Headers: http.Header{"X-A": {"a\nb"}}, SignedHeaders: []string{"X-A"}},
-		"control in host":   {Host: "a\r\nb"},
-		"bad header name":   {SignedHeaders: []string{"bad name"}},
+		"empty host":              {Method: "GET", Host: "", Path: "/"},
+		"whitespace host":         {Method: "GET", Host: "   \t ", Path: "/"},
+		"colon only host":         {Method: "GET", Host: ":", Path: "/"},
+		"port only host":          {Method: "GET", Host: ":8080", Path: "/"},
+		"dot only host":           {Method: "GET", Host: ".", Path: "/"},
+		"slash in host":           {Method: "GET", Host: "api.internal/evil", Path: "/"},
+		"query in host":           {Method: "GET", Host: "api.internal?a=1", Path: "/"},
+		"fragment in host":        {Method: "GET", Host: "api.internal#x", Path: "/"},
+		"userinfo in host":        {Method: "GET", Host: "user@api.internal", Path: "/"},
+		"space in host":           {Method: "GET", Host: "api .internal", Path: "/"},
+		"vtab in host":            {Method: "GET", Host: "\vapi.internal", Path: "/"},
+		"leading lf in host":      {Method: "GET", Host: "\napi.internal", Path: "/"},
+		"trailing cr in host":     {Method: "GET", Host: "api.internal\r", Path: "/"},
+		"crlf in host":            {Method: "GET", Host: "a\r\nb", Path: "/"},
+		"nul in host":             {Method: "GET", Host: "api.internal\x00", Path: "/"},
+		"leading lf in method":    {Method: "\nGET", Host: "api.internal", Path: "/"},
+		"trailing cr in method":   {Method: "GET\r", Host: "api.internal", Path: "/"},
+		"control in header mid":   {Method: "GET", Host: "api.internal", Headers: http.Header{"X-A": {"a\nb"}}, SignedHeaders: []string{"X-A"}},
+		"leading lf in header":    {Method: "GET", Host: "api.internal", Headers: http.Header{"X-A": {"\nval"}}, SignedHeaders: []string{"X-A"}},
+		"trailing cr in header":   {Method: "GET", Host: "api.internal", Headers: http.Header{"X-A": {"val\r"}}, SignedHeaders: []string{"X-A"}},
+		"crlf-only header value":  {Method: "GET", Host: "api.internal", Headers: http.Header{"X-A": {"\r\n"}}, SignedHeaders: []string{"X-A"}},
+		"nul in header value":     {Method: "GET", Host: "api.internal", Headers: http.Header{"X-A": {"val\x00"}}, SignedHeaders: []string{"X-A"}},
+		"bad header name":         {Method: "GET", Host: "api.internal", SignedHeaders: []string{"bad name"}},
+		"trailing lf header name": {Method: "GET", Host: "api.internal", SignedHeaders: []string{"X-A\n"}},
 	} {
 		if got := hmacauth.SignCanonicalRequest(qSecret, bad); got != "" {
 			t.Fatalf("%s: want empty signature, got %q", name, got)
+		}
+		if hmacauth.VerifyCanonicalRequest(qSecret, bad, sig) {
+			t.Fatalf("%s: VerifyCanonicalRequest unexpectedly returned true", name)
 		}
 	}
 	if hmacauth.SignCanonicalRequest("", in) != "" {
@@ -264,14 +403,85 @@ func TestSignHTTPRequest(t *testing.T) {
 	if hmacauth.SignHTTPRequest(qSecret, &http.Request{}, nil, "1", "n", nil) != "" {
 		t.Fatal("request without URL produced a signature")
 	}
+	if hmacauth.SignHTTPRequest(qSecret, &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/"}}, nil, "1", "n", nil) != "" {
+		t.Fatal("request with empty Host and URL.Host produced a signature")
+	}
+	if hmacauth.SignHTTPRequest(qSecret, &http.Request{Method: http.MethodGet, Host: "   ", URL: &url.URL{Host: "  ", Path: "/"}}, nil, "1", "n", nil) != "" {
+		t.Fatal("request with whitespace-only Host and URL.Host produced a signature")
+	}
+	if hmacauth.SignHTTPRequest(qSecret, &http.Request{Method: http.MethodGet, Host: "\r\n", URL: &url.URL{Host: "api.internal", Path: "/"}}, nil, "1", "n", nil) != "" {
+		t.Fatal("request with CRLF Host produced a signature instead of failing closed")
+	}
 
-	// A client request has an empty Host; the URL host is what net/http sends.
+	// A client request with empty or OWS-only Host falls back to URL.Host.
 	u, _ := url.Parse("https://API.internal/x?b=2&a=1")
-	client := &http.Request{Method: http.MethodGet, URL: u, Header: http.Header{}}
+	client := &http.Request{Method: http.MethodGet, Host: "   ", URL: u, Header: http.Header{}}
 	want := hmacauth.SignCanonicalRequest(qSecret, hmacauth.CanonicalRequest{
 		Method: http.MethodGet, Host: "api.internal", Path: "/x", RawQuery: "a=1&b=2", Timestamp: "1", Nonce: "n",
 	})
 	if got := hmacauth.SignHTTPRequest(qSecret, client, nil, "1", "n", nil); got != want {
 		t.Fatalf("SignHTTPRequest = %q, want %q", got, want)
+	}
+
+	// Empty URL path is normalized to "/" to match net/http wire format.
+	rootURL, _ := url.Parse("https://API.internal")
+	rootReq := &http.Request{Method: http.MethodGet, URL: rootURL, Header: http.Header{}}
+	wantRoot := hmacauth.SignCanonicalRequest(qSecret, hmacauth.CanonicalRequest{
+		Method: http.MethodGet, Host: "api.internal", Path: "/", Timestamp: "1", Nonce: "n",
+	})
+	if got := hmacauth.SignHTTPRequest(qSecret, rootReq, nil, "1", "n", nil); got != wantRoot {
+		t.Fatalf("SignHTTPRequest empty path = %q, want %q", got, wantRoot)
+	}
+}
+
+func TestSignHTTPRequest_EndToEndHTTPAndHTTPSWireParity(t *testing.T) {
+	t.Parallel()
+
+	signedHeaders := []string{"X-Tenant-ID", "X-Scope"}
+	h, now := newSignedHandler(t, hmacauth.Config{SignedHeaders: signedHeaders})
+	ts := strconv.FormatInt(now.Unix(), 10)
+
+	cases := []struct {
+		name  string
+		tls   bool
+		nonce string
+	}{
+		{name: "http_empty_path", tls: false, nonce: "e2e-http-root"},
+		{name: "https_empty_path", tls: true, nonce: "e2e-https-root"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var srv *httptest.Server
+			if tc.tls {
+				srv = httptest.NewTLSServer(h)
+			} else {
+				srv = httptest.NewServer(h)
+			}
+			t.Cleanup(srv.Close)
+
+			body := `{"sync":true}`
+			// srv.URL has no trailing slash (r.URL.EscapedPath() == ""), exercising wire-format "/" parity.
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, strings.NewReader(body))
+			if err != nil {
+				t.Fatalf("NewRequest: %v", err)
+			}
+			req.Host = "" // force fallback to r.URL.Host, matching net/http client behavior
+			req.Header.Set("X-Tenant-ID", "acme")
+			req.Header.Add("X-Scope", "read")
+			req.Header.Add("X-Scope", "write")
+			req.Header.Set(hmacauth.DefaultTimestampHeader, ts)
+			req.Header.Set(hmacauth.DefaultNonceHeader, tc.nonce)
+			req.Header.Set(hmacauth.DefaultSignatureHeader, hmacauth.SignHTTPRequest(qSecret, req, signedHeaders, ts, tc.nonce, []byte(body)))
+
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("client.Do: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("expected 200 OK over real wire, got %d", resp.StatusCode)
+			}
+		})
 	}
 }

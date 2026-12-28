@@ -439,6 +439,11 @@ type Config struct {
 	SignedHeaders []string
 }
 
+type middlewareConfig struct {
+	Config
+	signed preparedSignedHeaders
+}
+
 // NewMiddleware constructs a standard net/http middleware that optionally enforces
 // private/Tailscale peer IPs, validates timestamp clock skew, buffers and restores
 // r.Body up to MaxBodyBytes, verifies the canonical HMAC-SHA256 signature over
@@ -453,14 +458,14 @@ type Config struct {
 // !ForceQuery) so is the path-only signature (SignRequest), so existing clients
 // keep working while they migrate.
 func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
-	cfg, err := normalizeConfig(cfg)
+	compiled, err := normalizeConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if fail := authenticateRequest(r, cfg); fail.status != 0 {
+			if fail := authenticateRequest(r, compiled); fail.status != 0 {
 				writeJSONError(w, fail.status, fail.code, fail.msg)
 				return
 			}
@@ -469,7 +474,7 @@ func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
 	}, nil
 }
 
-func authenticateRequest(r *http.Request, cfg Config) authFailure {
+func authenticateRequest(r *http.Request, cfg middlewareConfig) authFailure {
 	if r == nil || r.URL == nil {
 		return authFailure{http.StatusBadRequest, "INVALID_REQUEST", "request and request URL are required"}
 	}
@@ -477,7 +482,7 @@ func authenticateRequest(r *http.Request, cfg Config) authFailure {
 		return authFailure{http.StatusForbidden, "FORBIDDEN_NETWORK", "peer address is not on a private or Tailscale network"}
 	}
 
-	hdrs, fail := extractAuthHeaders(r.Header, cfg)
+	hdrs, fail := extractAuthHeaders(r.Header, cfg.Config)
 	if fail.status != 0 {
 		return fail
 	}
@@ -525,20 +530,19 @@ func singleHeader(h http.Header, name string) (string, bool) {
 	return v, v != ""
 }
 
-func verifyRequestSignature(cfg Config, r *http.Request, hdrs authHeaders, body []byte) bool {
+func verifyRequestSignature(cfg middlewareConfig, r *http.Request, hdrs authHeaders, body []byte) bool {
 	secret := cfg.Secret
 	path := r.URL.EscapedPath()
-	if VerifyCanonicalRequest(secret, CanonicalRequest{
-		Method:        r.Method,
-		Host:          r.Host,
-		Path:          path,
-		RawQuery:      r.URL.RawQuery,
-		Headers:       r.Header,
-		SignedHeaders: cfg.SignedHeaders,
-		Timestamp:     hdrs.timestamp,
-		Nonce:         hdrs.nonce,
-		Body:          body,
-	}, hdrs.signature) {
+	if verifyCanonicalRequestPrepared(secret, CanonicalRequest{
+		Method:    r.Method,
+		Host:      r.Host,
+		Path:      path,
+		RawQuery:  r.URL.RawQuery,
+		Headers:   r.Header,
+		Timestamp: hdrs.timestamp,
+		Nonce:     hdrs.nonce,
+		Body:      body,
+	}, cfg.signed, hdrs.signature) {
 		return true
 	}
 	if cfg.RequireHostSignature {
@@ -563,9 +567,9 @@ func checkReplay(guard ReplayGuard, nonce string, now time.Time) authFailure {
 	return authFailure{}
 }
 
-func normalizeConfig(cfg Config) (Config, error) {
+func normalizeConfig(cfg Config) (middlewareConfig, error) {
 	if strings.TrimSpace(cfg.Secret) == "" {
-		return cfg, ErrMissingSecret
+		return middlewareConfig{}, ErrMissingSecret
 	}
 	if cfg.MaxClockSkew <= 0 {
 		cfg.MaxClockSkew = DefaultMaxClockSkew
@@ -579,12 +583,13 @@ func normalizeConfig(cfg Config) (Config, error) {
 	if strings.TrimSpace(cfg.SignatureHeader) == "" {
 		cfg.SignatureHeader = DefaultSignatureHeader
 	}
+	var signed preparedSignedHeaders
 	if len(cfg.SignedHeaders) > 0 {
-		names, ok := normalizeSignedHeaders(cfg.SignedHeaders)
-		if !ok || containsReservedHeader(names, cfg) {
-			return cfg, ErrInvalidSignedHeader
+		prepared, ok := prepareSignedHeaders(cfg.SignedHeaders)
+		if !ok || containsReservedHeader(prepared.headers, cfg) {
+			return middlewareConfig{}, ErrInvalidSignedHeader
 		}
-		cfg.SignedHeaders = names
+		signed = prepared
 		cfg.RequireHostSignature = true
 	}
 	if cfg.MaxBodyBytes <= 0 {
@@ -600,14 +605,14 @@ func normalizeConfig(cfg Config) (Config, error) {
 		}
 		cfg.ReplayGuard = cfg.NonceStore
 	}
-	return cfg, nil
+	return middlewareConfig{Config: cfg, signed: signed}, nil
 }
 
-func containsReservedHeader(names []string, cfg Config) bool {
-	reserved := []string{"host", cfg.TimestampHeader, cfg.NonceHeader, cfg.SignatureHeader}
-	for _, name := range names {
+func containsReservedHeader(headers []signedHeaderSpec, cfg Config) bool {
+	reserved := [4]string{"host", cfg.TimestampHeader, cfg.NonceHeader, cfg.SignatureHeader}
+	for _, h := range headers {
 		for _, r := range reserved {
-			if strings.EqualFold(name, strings.TrimSpace(r)) {
+			if strings.EqualFold(h.lower, strings.TrimSpace(r)) {
 				return true
 			}
 		}
