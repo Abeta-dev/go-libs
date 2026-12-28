@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
 ### Security
 - `hmacauth`: Signatures can now cover the request host and chosen headers. `SignHTTPRequest` (or `SignCanonicalRequest` with a `CanonicalRequest`) signs a versioned `HMACAUTH-SHA256-HOST-V1` payload over the method, `CanonicalHost` (failing closed on empty, malformed, or control-character hosts), escaped path (`""` normalized to `"/"` by `SignHTTPRequest` for `net/http` wire parity), canonical query, the headers listed in the new `Config.SignedHeaders` using injective count-prefixed framing (`<name>:<count>` followed by one HTTP OWS-trimmed line per value so absent vs. present-empty headers and comma values vs. split multi-value headers never collide, rejecting raw CR/LF/NUL before trimming), timestamp, nonce and body, and `NewMiddleware` always accepts it. Previously the host and headers were never signed, so a request signed for one service was accepted by any other service sharing the secret, and a header such as `X-Tenant-ID` could be changed in transit. Set the new `Config.RequireHostSignature` (implied by a non-empty `SignedHeaders`) to reject the older path and path-and-query signatures once clients have moved to `SignHTTPRequest`; until then they keep working. Listing Host or the timestamp, nonce or signature header in `SignedHeaders` returns `ErrInvalidSignedHeader`.
 
 ### Added
 - `hmacauth`: `CanonicalRequest`, `CanonicalHost`, `SignCanonicalRequest`, `VerifyCanonicalRequest`, `SignHTTPRequest`, `ErrInvalidSignedHeader`, and `Config.RequireHostSignature` / `Config.SignedHeaders`.
 - `reverseproxy`: Added `Config.DefaultHeaders` (applies default forwarded headers only when no non-blank value exists across all values of the canonical header key, preserving multi-value headers while `StaticHeaders` continues to take precedence), `Config.OnErrorWithRequest` (optional request-aware error hook invoked instead of `OnError` and the default JSON error writer when non-nil), `Proxy.RouteCircuitState` (zero-allocation, nil-safe single-route circuit breaker state lookup matching `ServeHTTP` dispatch verbatim), nil-safe `Proxy.CircuitStates`, and `ErrInvalidHeader` validation in `New` rejecting CR/LF/NUL control characters, Host, hop-by-hop headers, and duplicate canonical keys in `StaticHeaders` / `DefaultHeaders`.
+
+### Documentation
+- **Release `v0.25.0` Host-Signed `hmacauth` & Hardened `reverseproxy` Extensions, CodeGraph & Grounding Sync**: Synchronized `v0.25.0` (root module + dual-tag standalone submodule `telemetry/otlp/v0.25.0`) and the 70-package BOM (`57` Depth-0 pure internal leaves, `64` minimal-footprint leaves, `1954` root AST symbols + `76` `telemetry/otlp` exported symbols) across `CHANGELOG.md` (`#125`, `#126`), `README.md`, `AGENTS.md`, `SECURITY.md` (`0.25.x` active series), `TESTING_PARAMETERS.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/CODEGRAPH.md`, `docs/index.html`, `llms.txt` / `docs/llms.txt`, `skills/*/SKILL.md`, `telemetry/README.md`, `telemetry/otlp/README.md`, `.github/workflows/release.yml`, and `.github` agent instructions.
 
 ## [0.24.0] - 2026-12-28
 
@@ -655,3 +660,5 @@ Clean-slate architecture: No backward compatibility preserved. Legacy deprecated
 - Idempotency store: in-memory store provided for single-node testing; production multi-pod clusters should use `PGStore` for distributed atomic locking.
 - Rate limiting: in-memory `TokenBucket` and `SlidingWindow` provided for single-node deployments; production multi-pod clusters should use `PGRateLimiter` for distributed PostgreSQL synchronization.
 - Packages in Early maturity tier: `cache`, `db`, `idempotency`, `logger`, `ratelimit`, `telemetry`, `clock`, `httpclient`.
+
+[0.25.0]: https://github.com/abeta-dev/go-libs/compare/v0.24.0...v0.25.0
