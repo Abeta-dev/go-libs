@@ -44,3 +44,43 @@ func ExampleNewMiddleware() {
 	// Output:
 	// 200
 }
+
+func ExampleSignHTTPRequest() {
+	fixedNow := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	signed := []string{"X-Tenant-ID"}
+	mw, err := hmacauth.NewMiddleware(hmacauth.Config{
+		Secret:        "shared-sync-secret",
+		SignedHeaders: signed, // implies RequireHostSignature
+		Now:           func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		panic(err)
+	}
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	send := func(host, tenant string) int {
+		body := []byte(`{"op":"sync"}`)
+		ts := strconv.FormatInt(fixedNow.Unix(), 10)
+		nonce := "req-" + host + "-" + tenant
+		req := httptest.NewRequest(http.MethodPost, "http://payments.internal/api/sync?full=1", strings.NewReader(string(body)))
+		req.Header.Set("X-Tenant-ID", "acme")
+		req.Header.Set(hmacauth.DefaultTimestampHeader, ts)
+		req.Header.Set(hmacauth.DefaultNonceHeader, nonce)
+		req.Header.Set(hmacauth.DefaultSignatureHeader, hmacauth.SignHTTPRequest("shared-sync-secret", req, signed, ts, nonce, body))
+		req.Host = host                       // where the request actually arrives
+		req.Header.Set("X-Tenant-ID", tenant) // what the server actually receives
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	fmt.Println(send("payments.internal", "acme"))
+	fmt.Println(send("ledger.internal", "acme"))
+	fmt.Println(send("payments.internal", "other"))
+	// Output:
+	// 200
+	// 401
+	// 401
+}
