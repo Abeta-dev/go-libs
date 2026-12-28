@@ -10,7 +10,7 @@ This deterministic AST index maps every production package, internal/external de
 | :--- | :--- |
 | **Module** | `github.com/abeta-dev/go-libs` (`v0.23.0`) |
 | **Indexed Go Packages** | `70` (`57` Depth-0 internal leaf packages) |
-| **Exported AST Symbols** | `1937` (types, interfaces, structs, functions, methods, consts, vars) |
+| **Exported AST Symbols** | `1946` (types, interfaces, structs, functions, methods, consts, vars) |
 | **Distinct External Packages Imported** | `17` |
 | **Local Semantic Graph (Optional)** | `graphify-out/GRAPH_REPORT.md` & `graphify-out/graph.json` (gitignored local cache) |
 
@@ -53,7 +53,7 @@ This deterministic AST index maps every production package, internal/external de
 | `idempotency/pgstore` | 1 | 0 | `idempotency` | `github.com/jackc/pgx/v5`, `github.com/jackc/pgx/v5/pgconn` | 16 |
 | `idgen` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 29 |
 | `impersonation` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 24 |
-| `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 7 |
+| `jwks` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 16 |
 | `logger` | 1 | 2 | `clock` | _stdlib only_ | 45 |
 | `loopbackguard` | 0 | 2 | _none (pure leaf)_ | _stdlib only_ | 27 |
 | `maputil` | 0 | 0 | _none (pure leaf)_ | _stdlib only_ | 2 |
@@ -293,11 +293,11 @@ This deterministic AST index maps every production package, internal/external de
 - **Functions / Methods**: `WithSession` (`impersonation/impersonation.go:89`), `SessionFromContext` (`impersonation/impersonation.go:97`), `DefaultPolicy` (`impersonation/impersonation.go:108`), `ResolvePolicy` (`impersonation/impersonation.go:124`), `ModeHeader` (`impersonation/impersonation.go:147`), `RequestRawPath` (`impersonation/impersonation.go:157`), `EffectiveMode` (`impersonation/impersonation.go:170`), `NormalizePath` (`impersonation/impersonation.go:188`), `EvaluateRequest` (`impersonation/impersonation.go:220`)
 - **Constants / Vars**: `ModeReadOnly` (`impersonation/impersonation.go:21`), `ModeFull` (`impersonation/impersonation.go:24`), `HeaderActive` (`impersonation/impersonation.go:27`), `HeaderMode` (`impersonation/impersonation.go:29`), `ErrorCodeBlocked` (`impersonation/impersonation.go:31`), `ErrorCodeExpired` (`impersonation/impersonation.go:33`), `ErrMutationBlocked` (`impersonation/impersonation.go:39`), `ErrPathBlocked` (`impersonation/impersonation.go:42`), `ErrSessionExpired` (`impersonation/impersonation.go:45`), `ErrInvalidMode` (`impersonation/impersonation.go:48`), `ErrPathTraversal` (`impersonation/impersonation.go:51`)
 
-### `jwks` (7 symbols)
+### `jwks` (16 symbols)
 
-- **Types / Interfaces / Structs**: `Key` (`jwks/jwks.go:22`), `Set` (`jwks/jwks.go:33`), `Resolver` (`jwks/jwks.go:63`)
-- **Functions / Methods**: `NewResolver` (`jwks/jwks.go:84`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:101`), `GetECPublicKey` (`jwks/jwks.go:287`)
-- **Constants / Vars**: `DefaultResolver` (`jwks/jwks.go:74`)
+- **Types / Interfaces / Structs**: `Key` (`jwks/jwks.go:42`), `Set` (`jwks/jwks.go:55`), `Resolver` (`jwks/jwks.go:83`), `Option` (`jwks/jwks.go:96`)
+- **Functions / Methods**: `WithMaxStaleAge` (`jwks/jwks.go:103`), `WithAllowInsecureHTTP` (`jwks/jwks.go:109`), `NewResolver` (`jwks/jwks.go:127`), `*Resolver.GetECPublicKey` (`jwks/jwks.go:151`), `*Resolver.GetRSAPublicKey` (`jwks/jwks.go:165`), `*Resolver.GetPublicKey` (`jwks/jwks.go:180`), `GetECPublicKey` (`jwks/jwks.go:447`), `GetRSAPublicKey` (`jwks/jwks.go:452`)
+- **Constants / Vars**: `DefaultMaxStaleAge` (`jwks/jwks.go:29`), `MinRSAKeyBits` (`jwks/jwks.go:32`), `ErrInsecureJWKSURL` (`jwks/jwks.go:39`), `DefaultResolver` (`jwks/jwks.go:114`)
 
 ### `logger` (45 symbols)
 
@@ -490,7 +490,7 @@ This deterministic AST index maps every production package, internal/external de
 
 ## 4. Standalone Submodule: `telemetry/otlp` (`76` exported symbols)
 
-`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1937` root symbols).
+`github.com/abeta-dev/go-libs/telemetry/otlp` ships its own `telemetry/otlp/go.mod` (`go.opentelemetry.io/otel` `v1.48.0`, zero `replace` directives, zero coupling to root `go.mod`, released under dual tag `telemetry/otlp/v0.23.0`) so OpenTelemetry SDK and exporter dependencies never leak into the root 70-package module (`1946` root symbols).
 
 - **Constants**: `DefaultLogBatchSize` (`telemetry/otlp/logs.go:23`), `DefaultLogFlushInterval` (`telemetry/otlp/logs.go:25`), `DefaultLogQueueSize` (`telemetry/otlp/logs.go:27`), `DefaultLogMaxPayloadBytes` (`telemetry/otlp/logs.go:29`), `DefaultLogMaxRetries` (`telemetry/otlp/logs.go:31`), `DefaultLogMaxAttributes` (`telemetry/otlp/logs.go:33`), `DefaultLogMaxAttributeDepth` (`telemetry/otlp/logs.go:35`)
 - **Vars**: `ErrInvalidConfig` (`telemetry/otlp/otlp.go:29`)

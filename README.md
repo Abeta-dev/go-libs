@@ -343,7 +343,7 @@ Compatible with standard library `http.Handler`, Chi, Echo, or any Go HTTP frame
 | `oauthstate` | `/oauthstate` | `PKCEPair`, `GeneratePKCE`, `VerifyPKCE`, `GenerateState`, `Sealer`, `NewSealer`, `WithNowFunc`, `StateStore`, `HashState`, `MemoryStateStore`, `NewMemoryStateStore`, `WithStoreClock`, `WithMaxEntries`, `WithRejectWhenFull`, `SealedStore`, `NewSealedStore`, `RedactError`, `BuildSafeCallbackRedirect`, `ErrStateNotFound`, `ErrStoreFull`, `ErrInvalidCallbackURL`, `ClassifyOAuthError`, `IsPermanentOAuthError` — zero-dependency OAuth 2.0 CSRF state, RFC 7636 PKCE, AES-256-GCM AAD sealed tokens, single-use `StateStore`/`SealedStore`, secret-safe `RedactError`, same-origin SPA callback redirects, and permanent-vs-transient error classifier |
 | `obsring` | `/obsring` | `Ring`, `NewRing`, `RouteStats`, `RuntimeStats`, `DiagnosticsSnapshot`, `Recorder`, `NewRecorder`, `WithMaxRoutes`, `WithRouteWindowSize`, `WithMaxEvents`, `WithClock`, `LogEntry`, `SpanEntry`, `Hub`, `NewHub`, `HubSnapshot`, `WithLogCapacity`, `WithSpanCapacity`, `WithRecorderOptions`, `WithHubClock` — zero-dependency bounded generic diagnostics ring buffer, cardinality-capped per-route RED latency percentile snapshotter (`HTTPMiddleware`, lock-free `runtime/metrics`), and defensive-cloning log/span diagnostics hub |
 | `revocation` | `/revocation` | `Backend`, `SubjectRevocationStore`, `MemoryBackend`, `NewMemoryBackend`, `Checker`, `NewChecker`, `WithPositiveTTL`, `WithNegativeTTL`, `WithMaxEntries`, `WithFailOpen`, `IsTokenRevoked`, `IsSubjectRevokedBefore`, `RevokeToken`, `RevokeSubject` — zero-dependency fail-closed positive+negative LRU JTI and subject revocation checker |
-| `jwks` | `/jwks` | `GetECPublicKey`, `NewResolver` — thread-safe cached ECDSA P-256 JWKS public key resolver with stale fallback |
+| `jwks` | `/jwks` | `GetECPublicKey`, `GetRSAPublicKey`, `GetPublicKey`, `NewResolver`, `WithMaxStaleAge`, `WithAllowInsecureHTTP` — thread-safe cached ES256 / RS256 JWKS public key resolver (https-only, stale fallback capped at `DefaultMaxStaleAge`) |
 
 > [!NOTE]
 > **Domain & Application Accelerators**:
@@ -440,7 +440,7 @@ Coverage across all 70 packages in `go-libs` is measured using Go's official sta
 | `idempotency/pgstore` | Decoupled PostgreSQL `pgx/v5` adapter implementing `idempotency.Store` | **100.0%** |
 | `idgen` | Cryptographically random prefixed public ID generator with Base62/Base32/Base64URL/Hex strategies | **100.0%** |
 | `impersonation` | Zero-dependency RFC 8693 impersonation safety guard with fail-closed path normalization & read-only default enforcement | **100.0%** |
-| `jwks` | Thread-safe cached ECDSA P-256 JWKS public key resolver | **100.0%** |
+| `jwks` | Thread-safe cached ES256 / RS256 JWKS public key resolver | **100.0%** |
 | `logger` | Request-context aware structured logging with `slog`, sampling, and sensitive data redaction | **100.0%** |
 | `loopbackguard` | Local-first loopback address, DNS-rebinding `Host`, Same-Origin, and constant-time CSRF guard | **100.0%** |
 | `maputil` | Generic type-safe map operations | **100.0%** |
