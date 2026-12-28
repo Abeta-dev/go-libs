@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `hmacauth`: `CanonicalRequest`, `CanonicalHost`, `SignCanonicalRequest`, `VerifyCanonicalRequest`, `SignHTTPRequest`, `ErrInvalidSignedHeader`, and `Config.RequireHostSignature` / `Config.SignedHeaders`.
+- `reverseproxy`: Added `Config.DefaultHeaders` (applies default forwarded headers only when no non-blank value exists across all values of the canonical header key, preserving multi-value headers while `StaticHeaders` continues to take precedence), `Config.OnErrorWithRequest` (optional request-aware error hook invoked instead of `OnError` and the default JSON error writer when non-nil), `Proxy.RouteCircuitState` (zero-allocation, nil-safe single-route circuit breaker state lookup matching `ServeHTTP` dispatch verbatim), nil-safe `Proxy.CircuitStates`, and `ErrInvalidHeader` validation in `New` rejecting CR/LF/NUL control characters, Host, hop-by-hop headers, and duplicate canonical keys in `StaticHeaders` / `DefaultHeaders`.
 
 ## [0.24.0] - 2026-12-28
 

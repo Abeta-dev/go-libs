@@ -2122,8 +2122,8 @@ func main() {
         name: "reverseproxy",
         category: "http",
         coverage: "100.0%",
-        desc: "Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, header allowlisting, and SSE flushing.",
-        exports: ["Route", "Config", "Proxy", "New", "CircuitStates"]
+        desc: "Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers (nil-safe CircuitStates, zero-alloc exact-match RouteCircuitState), body limits, fail-closed DefaultHeaders/StaticHeaders validation (ErrInvalidHeader), request-aware OnErrorWithRequest hooks, and SSE flushing.",
+        exports: ["Route", "Config", "Proxy", "New", "CircuitStates", "RouteCircuitState", "ErrInvalidHeader"]
       },
       {
         name: "revocation",
