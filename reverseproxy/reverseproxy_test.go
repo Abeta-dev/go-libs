@@ -69,6 +69,55 @@ func TestNew_Validation(t *testing.T) {
 			t.Errorf("Route %+v: expected ErrInvalidRoute, got %v", badRoute, err)
 		}
 	}
+
+	badHeaderMaps := []struct {
+		name string
+		hdrs map[string]string
+	}{
+		{name: "cr_in_key", hdrs: map[string]string{"X-Test\r": "ok"}},
+		{name: "lf_in_key", hdrs: map[string]string{"X-Test\n": "ok"}},
+		{name: "nul_in_key", hdrs: map[string]string{"X-Test\x00": "ok"}},
+		{name: "cr_in_val", hdrs: map[string]string{"X-Test": "ok\r"}},
+		{name: "lf_in_val", hdrs: map[string]string{"X-Test": "ok\n"}},
+		{name: "nul_in_val", hdrs: map[string]string{"X-Test": "ok\x00"}},
+		{name: "host_header", hdrs: map[string]string{"host": "evil.example"}},
+		{name: "connection_header", hdrs: map[string]string{"Connection": "close"}},
+		{name: "keep_alive_header", hdrs: map[string]string{"keep-alive": "timeout=5"}},
+		{name: "proxy_auth_header", hdrs: map[string]string{"Proxy-Authorization": "Basic x"}},
+		{name: "proxy_authenticate", hdrs: map[string]string{"Proxy-Authenticate": "Basic"}},
+		{name: "proxy_connection", hdrs: map[string]string{"Proxy-Connection": "keep-alive"}},
+		{name: "te_header", hdrs: map[string]string{"TE": "trailers"}},
+		{name: "trailer_header", hdrs: map[string]string{"Trailer": "Expires"}},
+		{name: "transfer_encoding", hdrs: map[string]string{"Transfer-Encoding": "chunked"}},
+		{name: "upgrade_header", hdrs: map[string]string{"Upgrade": "websocket"}},
+		{name: "duplicate_canonical", hdrs: map[string]string{"accept": "a", "Accept": "b"}},
+	}
+	for _, tc := range badHeaderMaps {
+		if _, err := reverseproxy.New(reverseproxy.Config{
+			BaseURL:       "http://127.0.0.1:8080",
+			Routes:        []reverseproxy.Route{{Method: http.MethodGet, Path: "/ok"}},
+			StaticHeaders: tc.hdrs,
+		}); !errors.Is(err, reverseproxy.ErrInvalidHeader) {
+			t.Errorf("StaticHeaders %s: expected ErrInvalidHeader, got %v", tc.name, err)
+		}
+		if _, err := reverseproxy.New(reverseproxy.Config{
+			BaseURL:        "http://127.0.0.1:8080",
+			Routes:         []reverseproxy.Route{{Method: http.MethodGet, Path: "/ok"}},
+			DefaultHeaders: tc.hdrs,
+		}); !errors.Is(err, reverseproxy.ErrInvalidHeader) {
+			t.Errorf("DefaultHeaders %s: expected ErrInvalidHeader, got %v", tc.name, err)
+		}
+	}
+
+	// Blank-only header maps are ignored cleanly without error.
+	if _, err := reverseproxy.New(reverseproxy.Config{
+		BaseURL:        "http://127.0.0.1:8080",
+		Routes:         []reverseproxy.Route{{Method: http.MethodGet, Path: "/ok"}},
+		StaticHeaders:  map[string]string{"": "ignored", "   ": "ignored"},
+		DefaultHeaders: map[string]string{"": "ignored"},
+	}); err != nil {
+		t.Fatalf("blank-only headers should succeed, got %v", err)
+	}
 }
 
 func TestProxy_AllowlistHeadersBodyLimitCircuitBreakerAndSSE(t *testing.T) {
@@ -303,6 +352,7 @@ func TestProxy_DefaultHeaders(t *testing.T) {
 		"   ":                "ignored-ws",
 		"x-request-id":       "default-req-id",
 		"ACCEPT-LANGUAGE":    "en-US",
+		"accept":             "application/json",
 		"x-default-only":     "fallback-only",
 		"x-override-default": "default-loses",
 		"x-empty-static":     "default-loses-to-empty-static",
@@ -313,6 +363,7 @@ func TestProxy_DefaultHeaders(t *testing.T) {
 		AllowedHeaders: []string{
 			"X-Request-ID",
 			"Accept-Language",
+			"Accept",
 			"X-Override-Default",
 		},
 		DefaultHeaders: defaultHeaders,
@@ -377,16 +428,35 @@ func TestProxy_DefaultHeaders(t *testing.T) {
 		}
 	})
 
-	t.Run("empty_allowlisted_client_header_receives_default", func(t *testing.T) {
+	t.Run("empty_or_whitespace_allowlisted_client_header_receives_default", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/items", nil)
 		req.Header.Set("X-Request-ID", "")
+		req.Header.Set("Accept-Language", "   \t ")
 		rec := httptest.NewRecorder()
 		proxy.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d", rec.Code)
 		}
-		if got := getLastHeaders().Get("X-Request-Id"); got != "default-req-id" {
-			t.Errorf("X-Request-Id = %q, want default-req-id", got)
+		got := getLastHeaders()
+		if got.Get("X-Request-Id") != "default-req-id" {
+			t.Errorf("X-Request-Id = %q, want default-req-id", got.Get("X-Request-Id"))
+		}
+		if got.Get("Accept-Language") != "en-US" {
+			t.Errorf("Accept-Language = %q, want en-US", got.Get("Accept-Language"))
+		}
+	})
+
+	t.Run("multi_value_client_header_with_leading_empty_value_is_preserved", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/items", nil)
+		req.Header["Accept"] = []string{"", "text/event-stream"}
+		rec := httptest.NewRecorder()
+		proxy.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		gotVals := getLastHeaders().Values("Accept")
+		if len(gotVals) != 2 || gotVals[0] != "" || gotVals[1] != "text/event-stream" {
+			t.Fatalf("Accept values = %q, want [\"\" \"text/event-stream\"] (must not be wiped by default)", gotVals)
 		}
 	})
 
@@ -513,6 +583,14 @@ func TestProxy_OnErrorWithRequest(t *testing.T) {
 		if rec.Code != http.StatusMethodNotAllowed || got.code != "METHOD_NOT_ALLOWED" || got.allowHeader != http.MethodPost || got.traceID != "t-405" || got.circuitOK {
 			t.Fatalf("unexpected 405 capture: code=%d %+v", rec.Code, got)
 		}
+
+		// Lowercase method rejected by ServeHTTP must also report ("", false) in RouteCircuitState.
+		recLower := httptest.NewRecorder()
+		proxy.ServeHTTP(recLower, newReq("post", "/api/items", nil, "t-405-lower"))
+		gotLower := getCaptured()
+		if recLower.Code != http.StatusMethodNotAllowed || gotLower.code != "METHOD_NOT_ALLOWED" || gotLower.circuitOK || gotLower.circuitState != "" {
+			t.Fatalf("unexpected lowercase 405 capture: code=%d %+v", recLower.Code, gotLower)
+		}
 	})
 
 	t.Run("400_body_read_error_and_413_body_too_large", func(t *testing.T) {
@@ -591,6 +669,9 @@ func TestProxy_RouteCircuitState(t *testing.T) {
 	t.Parallel()
 
 	var nilProxy *reverseproxy.Proxy
+	if states := nilProxy.CircuitStates(); states != nil {
+		t.Fatalf("nil receiver CircuitStates: got %v, want nil", states)
+	}
 	if state, ok := nilProxy.RouteCircuitState(http.MethodGet, "/api/flaky"); ok || state != "" {
 		t.Fatalf("nil receiver: got (%q, %v), want (\"\", false)", state, ok)
 	}
@@ -623,8 +704,15 @@ func TestProxy_RouteCircuitState(t *testing.T) {
 	if state, ok := proxy.RouteCircuitState(http.MethodGet, "/api/flaky"); !ok || state != "CLOSED" {
 		t.Fatalf("expected (CLOSED, true), got (%q, %v)", state, ok)
 	}
-	if state, ok := proxy.RouteCircuitState("get", " /api/flaky "); !ok || state != "CLOSED" {
-		t.Fatalf("expected case-insensitive/trimmed match (CLOSED, true), got (%q, %v)", state, ok)
+	// Dispatch parity with ServeHTTP: lowercase methods and untrimmed paths do not match.
+	if state, ok := proxy.RouteCircuitState("get", "/api/flaky"); ok || state != "" {
+		t.Fatalf("lowercase method must match ServeHTTP verbatim and return (\"\", false), got (%q, %v)", state, ok)
+	}
+	if state, ok := proxy.RouteCircuitState(http.MethodGet, "/api/flaky "); ok || state != "" {
+		t.Fatalf("trailing-space path must match ServeHTTP verbatim and return (\"\", false), got (%q, %v)", state, ok)
+	}
+	if state, ok := proxy.RouteCircuitState(http.MethodGet, " /api/flaky"); ok || state != "" {
+		t.Fatalf("leading-space path must match ServeHTTP verbatim and return (\"\", false), got (%q, %v)", state, ok)
 	}
 	if state, ok := proxy.RouteCircuitState(http.MethodGet, "/api/unknown"); ok || state != "" {
 		t.Fatalf("unknown path: got (%q, %v), want (\"\", false)", state, ok)
@@ -683,6 +771,12 @@ func TestProxy_RouteCircuitState_ZeroAllocs(t *testing.T) {
 	if allocs := testing.AllocsPerRun(100, func() {
 		if _, ok := proxy.RouteCircuitState(http.MethodDelete, "/api/items"); ok {
 			t.Fatal("expected method miss")
+		}
+		if _, ok := proxy.RouteCircuitState("get", "/api/items"); ok {
+			t.Fatal("expected lowercase method miss")
+		}
+		if _, ok := proxy.RouteCircuitState(http.MethodGet, "/api/items "); ok {
+			t.Fatal("expected trailing-space path miss")
 		}
 		if _, ok := proxy.RouteCircuitState(http.MethodGet, "/api/missing"); ok {
 			t.Fatal("expected path miss")

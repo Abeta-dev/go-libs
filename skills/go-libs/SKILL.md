@@ -1,11 +1,11 @@
 ---
 name: go-libs
-description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.23.0, 70 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with full httpmw parity, strict real-preflight CORS, bounded JSON decoding, global/per-user cacheepoch invalidation headers, stateless admintoken bearer auth, reverse-proxy forwardauth __Host- SSO, deep upload fileguard, OAuth2 oauthstate, in-process diagnostics obsring, fail-closed revocation, CAS tokenmgr, async batcher, UTC daily spend budgetguard, clamped runtimesettings, prefixed idgen, VCS buildinfo, AEAD/HKDF field encryption & signed tokens, request timeouts, feature-flag gates, RFC 8693 impersonation safety guards, SLI metrics & quantiles, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, featureflag, impersonation, markdownutil, phoneutil, geoutil, csvimport, spacedrep, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
+description: Umbrella router and integration guide for github.com/abeta-dev/go-libs (v0.24.0, 70 Go packages, 100.0% statement coverage). Use when selecting packages, wiring HTTP/Gin or stdlib net/http services with full httpmw parity, strict real-preflight CORS, bounded JSON decoding, global/per-user cacheepoch invalidation headers, stateless admintoken bearer auth, reverse-proxy forwardauth __Host- SSO, deep upload fileguard, OAuth2 oauthstate, in-process diagnostics obsring, fail-closed revocation, CAS tokenmgr, async batcher, UTC daily spend budgetguard, clamped runtimesettings, prefixed idgen, VCS buildinfo, AEAD/HKDF field encryption & signed tokens, request timeouts, feature-flag gates, RFC 8693 impersonation safety guards, SLI metrics & quantiles, SSRF urlguard, SSE streaming/relay/Hub, ETag, loopback CSRF guards, allowlisted reverseproxy, hmacauth, deltasync, configlayer, featureflag, impersonation, markdownutil, phoneutil, geoutil, csvimport, spacedrep, resilience, RBAC, PostgreSQL/SQLite, or OpenTelemetry, or running go-libs truth gates.
 ---
 
-# `go-libs` Umbrella Skill (`v0.23.0`)
+# `go-libs` Umbrella Skill (`v0.24.0`)
 
-Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.23.0`, `Go 1.26.0`, **100.0% statement coverage**)
+Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.24.0`, `Go 1.26.0`, **100.0% statement coverage**)
 
 ## When to Use
 
@@ -76,7 +76,7 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.23.0`, `Go 1
 50. `recovery` — `http.ErrAbortHandler`-compliant, header-guarded panic-to-JSON-500 middleware with structured logging, custom error writer, and panic hooks (`Middleware`, `ErrorWriter`, `WithLogger`, `WithPanicHook`, `WithErrorWriter`, `WithDisableDefaultLog`).
 51. `requestid` — Correlation ID generator and context propagator (`Middleware`, `FromContext`, `GetRequestID`).
 52. `retry` — Context-aware backoff and retry execution algorithms (`Do`, `DoWithResult`, `Constant`, `ExponentialJitter`).
-53. `reverseproxy` — Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers, body limits, strict header allowlisting, and SSE flushing (`Route`, `Config`, `Proxy`, `New`).
+53. `reverseproxy` — Minimal-footprint allowlisted HTTP reverse proxy with per-route circuit breakers (nil-safe `CircuitStates`, zero-alloc exact-match `RouteCircuitState`), body limits, strict header allowlisting with validated `DefaultHeaders`/`StaticHeaders` (`ErrInvalidHeader`), request-aware `OnErrorWithRequest` hooks, and SSE flushing (`Route`, `Config`, `Proxy`, `New`, `CircuitStates`, `RouteCircuitState`, `ErrInvalidHeader`).
 54. `revocation` — Zero-dependency fail-closed positive+negative LRU cached JTI and subject revocation checker (`Backend`, `MemoryBackend`, `NewMemoryBackend`, `Checker`, `NewChecker`, `IsTokenRevoked`, `IsSubjectRevokedBefore`, `RevokeToken`, `RevokeSubject`).
 55. `runtimesettings` — Zero-dependency singleflight TTL-cached runtime settings store with fail-safe last-known-good fallback, clamped typed accessors, schema-typed writable `Registry` with secret redaction, and stdlib admin HTTP handler (`Source`, `MapSource`, `FuncSource`, `WritableSource`, `WritableMapSource`, `Store`, `New`, `WithTTL`, `WithClock`, `Int`, `Float64`, `Duration`, `Bool`, `String`, `Kind`, `Definition`, `Entry`, `Registry`, `NewRegistry`, `NewHTTPHandler`, `WithActorFunc`, `WithMaxBodyBytes`).
 56. `securityheaders` — OWASP defensive security headers middleware (`New`, `Default`, `WithDisableHSTS`, `WithHSTSOnlyOverHTTPS`, `WithFrameOptionsResolver`, `WithDisableFrameOptions`, `WithCOOP`, `WithDisableXSSProtection`, `WithCacheControl`, `WithCSPResolver`).
@@ -98,7 +98,7 @@ Module (`go.mod` import path): `github.com/abeta-dev/go-libs` (`@v0.23.0`, `Go 1
 ## Truth Gates & Verification (`./scripts/check_*.sh`)
 
 - **`./scripts/check_secrets.sh`**: Scans git commit history and the working tree with TruffleHog (`--results=verified,unknown --fail`) to ensure zero leaked credentials or keys.
-- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=70`, `@v0.23.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
+- **`./scripts/check_version.sh`**: Enforces `EXPECTED_PKG_COUNT=70`, `@v0.24.0` tag parity across docs, `Go 1.26.0` baseline, and AST verification of `CHANGELOG.md` symbols.
 - **`./scripts/check_deprecation.sh`**: Enforces strict `N + 2` minor-release deprecation windows on any `// Deprecated:` annotations.
 - **`./scripts/check_coverage.sh`**: Verifies **100.0% statement coverage** across all 70 packages and zero drift against `README.md`, `docs/VERSIONING.md`, and `.github/badges/coverage.json`.
 - **`./scripts/check_leaf_imports.sh`**: Verifies that all **57 Depth-0 pure internal leaves** have 0 internal imports and all **64 minimal-footprint leaf packages** never pull heavy frameworks (`gin`, `pgx`, `opentelemetry`).
