@@ -45,6 +45,7 @@ func WithClock(now func() time.Time) MergeOption {
 // cannot claim another device's identity to win tie-breaks or suppress echoes.
 // Stamping is on by default; pass WithStampOrigin(false) only when incoming
 // records are relayed from a trusted peer that already set OriginDeviceID.
+// A blank or whitespace-only deviceID is never stamped.
 func WithStampOrigin(stamp bool) MergeOption {
 	return func(c *mergeConfig) { c.stampOrigin = stamp }
 }
@@ -186,7 +187,12 @@ func newNormalizer(deviceID string, opts []MergeOption) normalizer {
 			opt(&cfg)
 		}
 	}
-	n := normalizer{deviceID: deviceID, clamp: cfg.maxSkew > 0, stampOrigin: cfg.stampOrigin}
+	// A blank deviceID can't identify the caller, so stamping it would wipe
+	// every incoming origin to "" (losing every tie-break and dropping the
+	// accepted records from Outgoing). Keep the incoming value instead, as the
+	// kmp sync engine does.
+	stamp := cfg.stampOrigin && strings.TrimSpace(deviceID) != ""
+	n := normalizer{deviceID: deviceID, clamp: cfg.maxSkew > 0, stampOrigin: stamp}
 	if n.clamp {
 		n.maxUpdatedAtMs = cfg.now().Add(cfg.maxSkew).UnixMilli()
 	}

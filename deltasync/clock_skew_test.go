@@ -97,3 +97,62 @@ func TestMergeLWW_StampOrigin(t *testing.T) {
 		t.Fatalf("WithStampOrigin(false) should keep client OriginDeviceID, got %q", got)
 	}
 }
+
+func TestMergeLWW_StampOriginDefeatsTieBreakSpoofing(t *testing.T) {
+	t.Parallel()
+
+	local := map[string]deltasync.Record[string]{
+		"s": {SyncID: "s", EntityType: "note", Payload: "local", UpdatedAtMs: 10, OriginDeviceID: "dev-m"},
+	}
+	// Same timestamp, and a forged origin that sorts above every real device.
+	in := []deltasync.Record[string]{{SyncID: "s", EntityType: "note", Payload: "forged", UpdatedAtMs: 10, OriginDeviceID: "zzz"}}
+
+	def := deltasync.MergeLWW(local, in, "dev-a", 0, nil)
+	if got := def.Merged["s"].Payload; got != "local" {
+		t.Fatalf("default merge let a forged origin win the tie-break: payload %q", got)
+	}
+
+	trusted := deltasync.MergeLWW(local, in, "dev-a", 0, nil, deltasync.WithStampOrigin(false))
+	if got := trusted.Merged["s"].Payload; got != "forged" {
+		t.Fatalf("WithStampOrigin(false) should keep the relayed origin, payload %q", got)
+	}
+}
+
+func TestMergeLWW_StampOriginOnTombstone(t *testing.T) {
+	t.Parallel()
+
+	in := []deltasync.Record[string]{{SyncID: "t", EntityType: "note", UpdatedAtMs: 20, Deleted: true, OriginDeviceID: "spoofed"}}
+	res := deltasync.MergeLWW(nil, in, "dev-real", 0, nil)
+	got := res.Merged["t"]
+	if !got.Deleted || got.OriginDeviceID != "dev-real" {
+		t.Fatalf("tombstone = %+v, want Deleted with OriginDeviceID dev-real", got)
+	}
+	if len(res.Outgoing) != 0 {
+		t.Fatalf("stamped tombstone should not echo back to its own device, got %d", len(res.Outgoing))
+	}
+}
+
+func TestMergeLWW_BlankDeviceIDIsNotStamped(t *testing.T) {
+	t.Parallel()
+
+	for _, deviceID := range []string{"", "   ", "\t"} {
+		in := []deltasync.Record[string]{{SyncID: "b", EntityType: "note", Payload: "p", UpdatedAtMs: 5, OriginDeviceID: "dev-x"}}
+		res := deltasync.MergeLWW(nil, in, deviceID, 0, nil)
+		if got := res.Merged["b"].OriginDeviceID; got != "dev-x" {
+			t.Fatalf("deviceID %q: OriginDeviceID = %q, want dev-x kept", deviceID, got)
+		}
+		if len(res.Outgoing) != 1 {
+			t.Fatalf("deviceID %q: accepted record missing from Outgoing (%d)", deviceID, len(res.Outgoing))
+		}
+	}
+}
+
+func TestMergeLWW_StampOriginDoesNotMutateIncoming(t *testing.T) {
+	t.Parallel()
+
+	in := []deltasync.Record[string]{{SyncID: "m", EntityType: "note", Payload: "p", UpdatedAtMs: 1, OriginDeviceID: "spoofed"}}
+	_ = deltasync.MergeLWW(nil, in, "dev-real", 0, nil)
+	if in[0].OriginDeviceID != "spoofed" {
+		t.Fatalf("MergeLWW changed the caller's incoming slice: %q", in[0].OriginDeviceID)
+	}
+}

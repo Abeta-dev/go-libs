@@ -103,8 +103,10 @@ type authFailure struct {
 //
 //	METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256_HEX(body)
 //
-// It does not cover the query string, so NewMiddleware accepts it only for
-// requests without one. Use SignRequestWithQuery for new clients.
+// It covers neither the host nor the query string. NewMiddleware rejects it
+// unless Config.AllowLegacySignatures is set, and then only for requests
+// without a query string. New clients should use SignHTTPRequest (or
+// SignCanonicalRequest), which NewMiddleware accepts by default.
 func SignRequest(secret, method, path, timestamp, nonce string, body []byte) string {
 	sum := computeMAC(secret, canonicalInput{
 		method:    method,
@@ -125,6 +127,10 @@ func SignRequest(secret, method, path, timestamp, nonce string, body []byte) str
 // CANONICAL_QUERY is rawQuery parsed and re-encoded with keys sorted (see
 // CanonicalQuery), so parameter order does not matter while repeated-key value
 // order and every parameter/value are preserved and signed.
+//
+// It does not cover the host, so NewMiddleware rejects it unless
+// Config.AllowLegacySignatures is set. New clients should use SignHTTPRequest
+// (or SignCanonicalRequest), which NewMiddleware accepts by default.
 func SignRequestWithQuery(secret, method, path, rawQuery, timestamp, nonce string, body []byte) string {
 	sum := computeMAC(secret, canonicalInput{
 		method:       method,
@@ -436,7 +442,7 @@ type Config struct {
 	// RequireHostSignature is the default behaviour and is kept for
 	// compatibility; when true it overrides AllowLegacySignatures.
 	//
-	// Deprecated: Since v0.26.0 (remove in >= v0.28.0). Use AllowLegacySignatures instead.
+	// Deprecated: Since v0.26.0 (remove in >= v0.28.0). Use default Config (omit RequireHostSignature; set AllowLegacySignatures only to opt out) instead.
 	RequireHostSignature bool
 	// SignedHeaders lists request headers (for example "X-Tenant-ID" or
 	// "Content-Type") whose values the signature must cover. Clients pass the

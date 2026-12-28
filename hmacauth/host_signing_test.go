@@ -42,8 +42,10 @@ func serve(h http.Handler, req *http.Request) int {
 func TestMiddleware_HostIsSigned(t *testing.T) {
 	t.Parallel()
 
-	for _, required := range []bool{false, true} {
-		h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: required})
+	// The host is verified both in the default strict mode and when older
+	// signature forms are allowed during a migration.
+	for _, allowLegacy := range []bool{false, true} {
+		h, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: allowLegacy})
 		ts := strconv.FormatInt(now.Unix(), 10)
 		body := `{"amount":5}`
 		sign := func(r *http.Request) string {
@@ -52,7 +54,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 
 		ok := hostRequest("payments.internal", "/transfer?to=alice", ts, "h1", nil, body, sign)
 		if code := serve(h, ok); code != http.StatusOK {
-			t.Fatalf("required=%v: host-covering signature rejected on its own host: %d", required, code)
+			t.Fatalf("allowLegacy=%v: host-covering signature rejected on its own host: %d", allowLegacy, code)
 		}
 
 		// A request signed for payments.internal, sent to ledger.internal.
@@ -62,7 +64,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 			return hmacauth.SignHTTPRequest(qSecret, c, nil, ts, "h2", []byte(body))
 		})
 		if code := serve(h, replay); code != http.StatusUnauthorized {
-			t.Fatalf("required=%v: signature for payments.internal accepted on ledger.internal: %d", required, code)
+			t.Fatalf("allowLegacy=%v: signature for payments.internal accepted on ledger.internal: %d", allowLegacy, code)
 		}
 
 		// Host matching is case-insensitive and ignores a trailing dot.
@@ -72,7 +74,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 			return hmacauth.SignHTTPRequest(qSecret, c, nil, ts, "h3", []byte(body))
 		})
 		if code := serve(h, mixed); code != http.StatusOK {
-			t.Fatalf("required=%v: canonical host spelling rejected: %d", required, code)
+			t.Fatalf("allowLegacy=%v: canonical host spelling rejected: %d", allowLegacy, code)
 		}
 	}
 }
@@ -80,7 +82,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 func TestMiddleware_EmptyHostFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: true})
+	h, now := newSignedHandler(t, hmacauth.Config{})
 	ts := strconv.FormatInt(now.Unix(), 10)
 
 	// HTTP/1.0-style request with empty Host or whitespace-only Host must fail closed with 401 INVALID_SIGNATURE.
