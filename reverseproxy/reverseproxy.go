@@ -351,11 +351,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	if ex != nil {
 		defer ex.close()
-		// An event stream may legitimately stay open far longer than the route
-		// timeout: once its headers have arrived, only client disconnect ends it.
-		if isEventStream(ex.resp.Header.Get("Content-Type")) {
-			ex.timer.Stop()
-		}
 		writeUpstreamResponse(w, ex.resp)
 		return
 	}
@@ -442,6 +437,15 @@ func (p *Proxy) roundTrip(
 			return fail(cause)
 		}
 		return fail(err)
+	}
+	// A successful event stream may legitimately stay open far longer than the
+	// route timeout: once its headers have arrived, only client disconnect ends
+	// it. Stop the timer here, before the breaker records the outcome, so it
+	// can't fire in between. An error status keeps the timer even with an
+	// event-stream content type (EventSource only opens a stream on success), so
+	// a failing upstream that stalls its error body can't pin the handler.
+	if resp.StatusCode < http.StatusInternalServerError && isEventStream(resp.Header.Get("Content-Type")) {
+		timer.Stop()
 	}
 	return &upstreamExchange{resp: resp, cancel: cancel, timer: timer}, nil
 }

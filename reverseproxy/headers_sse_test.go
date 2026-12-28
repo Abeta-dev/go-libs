@@ -173,6 +173,7 @@ func TestProxy_LookalikeEventStreamMediaTypeStillEnforcesTimeout(t *testing.T) {
 func TestProxy_SSEHalfOpenProbeDoesNotBlockRoute(t *testing.T) {
 	t.Parallel()
 
+	sendNext := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Query().Get("fail") == "1":
@@ -181,6 +182,13 @@ func TestProxy_SSEHalfOpenProbeDoesNotBlockRoute(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
+			select {
+			case <-sendNext:
+				_, _ = w.Write([]byte("data: after\n\n"))
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+				return
+			}
 			<-r.Context().Done()
 		default:
 			w.WriteHeader(http.StatusOK)
@@ -201,7 +209,7 @@ func TestProxy_SSEHalfOpenProbeDoesNotBlockRoute(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	for i := 0; i < 2; i++ {
-		resp, err := http.Get(srv.URL + "/e?fail=1") //nolint:noctx // test server
+		resp, err := srv.Client().Get(srv.URL + "/e?fail=1") //nolint:noctx // test server
 		if err != nil {
 			t.Fatalf("GET fail: %v", err)
 		}
@@ -212,7 +220,7 @@ func TestProxy_SSEHalfOpenProbeDoesNotBlockRoute(t *testing.T) {
 	}
 	time.Sleep(80 * time.Millisecond) // past the reset timeout: next request is the probe
 
-	stream, err := http.Get(srv.URL + "/e?sse=1") //nolint:noctx // test server
+	stream, err := srv.Client().Get(srv.URL + "/e?sse=1") //nolint:noctx // test server
 	if err != nil {
 		t.Fatalf("GET sse: %v", err)
 	}
@@ -221,7 +229,7 @@ func TestProxy_SSEHalfOpenProbeDoesNotBlockRoute(t *testing.T) {
 		t.Fatalf("SSE probe status = %d, want 200", stream.StatusCode)
 	}
 
-	resp, err := http.Get(srv.URL + "/e") //nolint:noctx // test server
+	resp, err := srv.Client().Get(srv.URL + "/e") //nolint:noctx // test server
 	if err != nil {
 		t.Fatalf("GET while stream open: %v", err)
 	}
@@ -231,5 +239,23 @@ func TestProxy_SSEHalfOpenProbeDoesNotBlockRoute(t *testing.T) {
 	}
 	if state, _ := p.RouteCircuitState(http.MethodGet, "/e"); state != "CLOSED" {
 		t.Fatalf("breaker state after successful SSE probe = %q, want CLOSED", state)
+	}
+
+	// The stream is still live after the other request: an event sent now
+	// arrives through the proxy.
+	close(sendNext)
+	got := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 64)
+		n, _ := stream.Body.Read(buf)
+		got <- string(buf[:n])
+	}()
+	select {
+	case line := <-got:
+		if !strings.Contains(line, "data: after") {
+			t.Fatalf("SSE event after concurrent request = %q, want %q", line, "data: after")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no SSE event arrived after the concurrent request; the stream was cut")
 	}
 }
