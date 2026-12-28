@@ -104,21 +104,27 @@ func TestMiddleware_EmptyHostFailsClosed(t *testing.T) {
 	}
 }
 
-func TestMiddleware_RequireHostSignatureRejectsOlderForms(t *testing.T) {
+func TestMiddleware_OlderFormsRejectedUnlessAllowed(t *testing.T) {
 	t.Parallel()
 
-	legacy := func(required bool) (int, int) {
-		h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: required})
+	legacy := func(cfg hmacauth.Config) (int, int) {
+		h, now := newSignedHandler(t, cfg)
 		ts := strconv.FormatInt(now.Unix(), 10)
 		withQuery := hmacauth.SignRequestWithQuery(qSecret, http.MethodPost, "/sync", "a=1", ts, "l1", nil)
 		pathOnly := hmacauth.SignRequest(qSecret, http.MethodPost, "/sync", ts, "l2", nil)
 		return sendSigned(h, "/sync?a=1", ts, "l1", withQuery), sendSigned(h, "/sync", ts, "l2", pathOnly)
 	}
-	if q, p := legacy(false); q != http.StatusOK || p != http.StatusOK {
-		t.Fatalf("older forms must keep working by default, got %d and %d", q, p)
+	if q, p := legacy(hmacauth.Config{}); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
+		t.Fatalf("older forms must be rejected by default, got %d and %d", q, p)
 	}
-	if q, p := legacy(true); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
-		t.Fatalf("older forms must be rejected when host signing is required, got %d and %d", q, p)
+	if q, p := legacy(hmacauth.Config{AllowLegacySignatures: true}); q != http.StatusOK || p != http.StatusOK {
+		t.Fatalf("older forms must work with AllowLegacySignatures, got %d and %d", q, p)
+	}
+	if q, p := legacy(hmacauth.Config{AllowLegacySignatures: true, RequireHostSignature: true}); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
+		t.Fatalf("deprecated RequireHostSignature must still override AllowLegacySignatures, got %d and %d", q, p)
+	}
+	if q, p := legacy(hmacauth.Config{AllowLegacySignatures: true, SignedHeaders: []string{"X-Tenant-ID"}}); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
+		t.Fatalf("SignedHeaders must reject older forms even with AllowLegacySignatures, got %d and %d", q, p)
 	}
 }
 
@@ -177,7 +183,7 @@ func TestMiddleware_SignedHeaders(t *testing.T) {
 		t.Fatalf("comma-joined header accepted for multi-value signature: %d", code)
 	}
 
-	// SignedHeaders implies RequireHostSignature: older forms are rejected.
+	// SignedHeaders always rejects the older forms.
 	legacy := hmacauth.SignRequest(qSecret, http.MethodPost, "/orders", ts, "s6", nil)
 	if code := sendSigned(h, "/orders", ts, "s6", legacy); code != http.StatusUnauthorized {
 		t.Fatalf("path-only signature accepted with SignedHeaders set: %d", code)

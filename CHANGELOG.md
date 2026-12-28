@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Breaking** `hmacauth`: `NewMiddleware` now accepts only the host-covering signature (`SignHTTPRequest` / `SignCanonicalRequest`) by default. Previously the older `SignRequestWithQuery` and `SignRequest` forms were also accepted unless `Config.RequireHostSignature` was set, so a request signed for one service was accepted by any other service sharing the secret. New `Config.AllowLegacySignatures` re-enables the older forms while clients migrate; it is ignored when `Config.SignedHeaders` is set. `Config.RequireHostSignature` is now the default and is deprecated.
+- **Breaking** `deltasync`: `MergeLWW` now stamps each accepted incoming record's `OriginDeviceID` with the authenticated `deviceID` argument by default, so a client cannot claim another device's identity to win tie-breaks or suppress echoes. Pass `WithStampOrigin(false)` to keep client-supplied values, for example when relaying records from a trusted peer.
+
+### Deprecated
+- `hmacauth`: `Config.RequireHostSignature` (host-covering signatures are now required by default; use `Config.AllowLegacySignatures` to opt out during migration).
+
 ## [0.25.0] - 2026-12-28
 
 ### Security

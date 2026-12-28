@@ -177,6 +177,7 @@ func TestNewMiddleware(t *testing.T) {
 
 	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 	mw, err := hmacauth.NewMiddleware(hmacauth.Config{
+		AllowLegacySignatures: true,
 		Secret:                "sync-secret",
 		RequirePrivateNetwork: true,
 		MaxBodyBytes:          32,
@@ -318,7 +319,7 @@ func TestNewMiddleware(t *testing.T) {
 	})
 
 	t.Run("default_now_and_body_bytes", func(t *testing.T) {
-		defaultMW, err := hmacauth.NewMiddleware(hmacauth.Config{Secret: "k"})
+		defaultMW, err := hmacauth.NewMiddleware(hmacauth.Config{Secret: "k", AllowLegacySignatures: true})
 		if err != nil {
 			t.Fatalf("unexpected err: %v", err)
 		}

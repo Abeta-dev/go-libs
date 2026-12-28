@@ -87,8 +87,13 @@ func TestMergeLWW_StampOrigin(t *testing.T) {
 		t.Fatalf("stamped record should not echo back to its own device, got %d", len(res.Outgoing))
 	}
 
-	keep := deltasync.MergeLWW(nil, in, "dev-real", 0, nil)
+	def := deltasync.MergeLWW(nil, in, "dev-real", 0, nil)
+	if got := def.Merged["s"].OriginDeviceID; got != "dev-real" {
+		t.Fatalf("default should stamp OriginDeviceID server-side, got %q", got)
+	}
+
+	keep := deltasync.MergeLWW(nil, in, "dev-real", 0, nil, deltasync.WithStampOrigin(false))
 	if got := keep.Merged["s"].OriginDeviceID; got != "spoofed" {
-		t.Fatalf("default should keep client OriginDeviceID, got %q", got)
+		t.Fatalf("WithStampOrigin(false) should keep client OriginDeviceID, got %q", got)
 	}
 }

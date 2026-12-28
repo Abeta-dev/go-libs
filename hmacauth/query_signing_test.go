@@ -47,7 +47,7 @@ func sendSigned(h http.Handler, target, ts, nonce, sig string) int {
 func TestMiddleware_QueryStringIsSigned(t *testing.T) {
 	t.Parallel()
 
-	h, now := newSignedHandler(t, hmacauth.Config{})
+	h, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true})
 	ts := strconv.FormatInt(now.Unix(), 10)
 
 	pathOnly := hmacauth.SignRequest(qSecret, http.MethodPost, "/transfer", ts, "n1", nil)
@@ -97,7 +97,7 @@ func TestMiddleware_QueryStringIsSigned(t *testing.T) {
 func TestCanonicalInjectionAndEscapedPathSecurity(t *testing.T) {
 	t.Parallel()
 
-	h, now := newSignedHandler(t, hmacauth.Config{})
+	h, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true})
 	ts := strconv.FormatInt(now.Unix(), 10)
 
 	// Cross-format newline smuggling attack:
@@ -175,7 +175,7 @@ func TestMiddleware_ReplayGuardFailuresFailClosed(t *testing.T) {
 		return ts, hmacauth.SignRequestWithQuery(qSecret, http.MethodPost, "/sync", "", ts, nonce, nil)
 	}
 
-	full, now := newSignedHandler(t, hmacauth.Config{NonceStore: hmacauth.NewNonceStore(time.Minute, 1)})
+	full, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true, NonceStore: hmacauth.NewNonceStore(time.Minute, 1)})
 	ts, sig := sign(now, "a")
 	if code := sendSigned(full, "/sync", ts, "a", sig); code != http.StatusOK {
 		t.Fatalf("first nonce expected 200, got %d", code)
@@ -189,12 +189,12 @@ func TestMiddleware_ReplayGuardFailuresFailClosed(t *testing.T) {
 		t.Fatalf("replay expected 401, got %d", code)
 	}
 
-	shared, now := newSignedHandler(t, hmacauth.Config{ReplayGuard: stubGuard{err: errors.New("redis down")}})
+	shared, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true, ReplayGuard: stubGuard{err: errors.New("redis down")}})
 	ts, sig = sign(now, "c")
 	if code := sendSigned(shared, "/sync", ts, "c", sig); code != http.StatusServiceUnavailable {
 		t.Fatalf("failing shared guard expected 503, got %d", code)
 	}
-	ok, now := newSignedHandler(t, hmacauth.Config{ReplayGuard: stubGuard{}})
+	ok, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true, ReplayGuard: stubGuard{}})
 	ts, sig = sign(now, "d")
 	if code := sendSigned(ok, "/sync", ts, "d", sig); code != http.StatusOK {
 		t.Fatalf("custom guard expected 200, got %d", code)
@@ -202,7 +202,7 @@ func TestMiddleware_ReplayGuardFailuresFailClosed(t *testing.T) {
 
 	// Typed-nil *NonceStore passed as ReplayGuard must fail closed with 503.
 	var nilStore *hmacauth.NonceStore
-	typedNil, now := newSignedHandler(t, hmacauth.Config{ReplayGuard: nilStore})
+	typedNil, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true, ReplayGuard: nilStore})
 	ts, sig = sign(now, "e")
 	if code := sendSigned(typedNil, "/sync", ts, "e", sig); code != http.StatusServiceUnavailable {
 		t.Fatalf("typed-nil NonceStore ReplayGuard expected 503, got %d", code)
@@ -213,7 +213,7 @@ func TestClockSkewOverflowAndBoundaryReplayProtection(t *testing.T) {
 	t.Parallel()
 
 	// Far-future timestamps (> 292 years) must NOT bypass skew via math.MinInt64 negation overflow.
-	h, now := newSignedHandler(t, hmacauth.Config{MaxClockSkew: 5 * time.Minute})
+	h, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true, MaxClockSkew: 5 * time.Minute})
 	extremeTimestamps := []string{
 		"999999999999",
 		strconv.FormatInt(math.MaxInt64, 10),
@@ -233,8 +233,9 @@ func TestClockSkewOverflowAndBoundaryReplayProtection(t *testing.T) {
 	// rejected as a replay at exact t1 = t0 + 2*MaxClockSkew.
 	curNow := now
 	boundaryHandler, _ := newSignedHandler(t, hmacauth.Config{
-		MaxClockSkew: 5 * time.Minute,
-		Now:          func() time.Time { return curNow },
+		AllowLegacySignatures: true,
+		MaxClockSkew:          5 * time.Minute,
+		Now:                   func() time.Time { return curNow },
 	})
 	futureTS := strconv.FormatInt(now.Add(5*time.Minute).Unix(), 10)
 	sig := hmacauth.SignRequestWithQuery(qSecret, http.MethodPost, "/sync", "", futureTS, "boundary-nonce", nil)
@@ -249,7 +250,8 @@ func TestClockSkewOverflowAndBoundaryReplayProtection(t *testing.T) {
 	// Slow body read advancing clock past MaxClockSkew must be rejected post-read.
 	calls := 0
 	slowClockHandler, _ := newSignedHandler(t, hmacauth.Config{
-		MaxClockSkew: time.Minute,
+		AllowLegacySignatures: true,
+		MaxClockSkew:          time.Minute,
 		Now: func() time.Time {
 			calls++
 			if calls == 1 {
@@ -266,7 +268,8 @@ func TestClockSkewOverflowAndBoundaryReplayProtection(t *testing.T) {
 
 	// Extreme MaxClockSkew must not overflow defaultNonceTTL.
 	hugeSkewHandler, _ := newSignedHandler(t, hmacauth.Config{
-		MaxClockSkew: time.Duration(math.MaxInt64),
+		AllowLegacySignatures: true,
+		MaxClockSkew:          time.Duration(math.MaxInt64),
 	})
 	hugeSig := hmacauth.SignRequestWithQuery(qSecret, http.MethodPost, "/sync", "", ts, "huge-skew", nil)
 	if code := sendSigned(hugeSkewHandler, "/sync", ts, "huge-skew", hugeSig); code != http.StatusOK {
@@ -341,7 +344,7 @@ func TestNonceStore_OutOfOrderExpiryNilZeroAndValidation(t *testing.T) {
 func TestMiddleware_NilRequestDuplicateHeadersNonceBoundsAndSecurityHeaders(t *testing.T) {
 	t.Parallel()
 
-	h, now := newSignedHandler(t, hmacauth.Config{})
+	h, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: true})
 	ts := strconv.FormatInt(now.Unix(), 10)
 
 	// Nil *http.Request and nil r.URL fail closed with 400 and security headers.
