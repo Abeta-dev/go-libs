@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `hmacauth`: Signatures can now cover the request host and chosen headers. `SignHTTPRequest` (or `SignCanonicalRequest` with a `CanonicalRequest`) signs a versioned payload over the method, `CanonicalHost`, escaped path, canonical query, the headers listed in the new `Config.SignedHeaders`, timestamp, nonce and body, and `NewMiddleware` always accepts it. Previously the host and headers were never signed, so a request signed for one service was accepted by any other service sharing the secret, and a header such as `X-Tenant-ID` could be changed in transit. Set the new `Config.RequireHostSignature` (implied by a non-empty `SignedHeaders`) to reject the older path and path-and-query signatures once clients have moved to `SignHTTPRequest`; until then they keep working. Listing Host or the timestamp, nonce or signature header in `SignedHeaders` returns `ErrInvalidSignedHeader`.
+
+### Added
+- `hmacauth`: `CanonicalRequest`, `CanonicalHost`, `SignCanonicalRequest`, `VerifyCanonicalRequest`, `SignHTTPRequest`, `ErrInvalidSignedHeader`, and `Config.RequireHostSignature` / `Config.SignedHeaders`.
+
 ## [0.24.0] - 2026-12-28
 
 ### Security
