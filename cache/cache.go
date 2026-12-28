@@ -54,7 +54,12 @@ type Metrics struct {
 type EvictionPolicy int
 
 const (
-	// EvictionSampledLRU selects candidates from a random sample and evicts the least recently accessed (Redis-style).
+	// EvictionSampledLRU evicts an expired entry or, failing that, the oldest
+	// inserted entry among a strided sample of 16. It ranks by insertion time,
+	// not by access, so it behaves like approximate FIFO, and choosing the sample
+	// walks the map, so each eviction at capacity costs O(n). Prefer EvictionLRU
+	// (the default) for a bounded cache; use EvictionSampledLRU with
+	// WithCapacity(0) for an unbounded cache, where it never evicts.
 	EvictionSampledLRU EvictionPolicy = iota
 	// EvictionLRU evicts the strictly least recently used item (O(1) doubly-linked list).
 	EvictionLRU

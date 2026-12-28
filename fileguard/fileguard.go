@@ -155,7 +155,8 @@ func WithMaxZipEntries(n int) Option {
 	}
 }
 
-// WithMaxUncompressedBytes sets the maximum cumulative inflated byte count for a ZIP/OOXML archive.
+// WithMaxUncompressedBytes sets the maximum cumulative inflated byte count for a ZIP/OOXML archive
+// and for the PDF object streams inflated by the active-content scan.
 // Non-positive values are ignored.
 func WithMaxUncompressedBytes(n int64) Option {
 	return func(c *config) {
@@ -300,9 +301,12 @@ func WithAllowLegacyOLE2(allow bool) Option {
 // objects are accepted: JavaScript (/JavaScript, /JS), launch actions (/Launch),
 // embedded files (/EmbeddedFile, /EmbeddedFiles, /GoToE), rich media (/RichMedia),
 // XFA forms (/XFA), and form submission or import actions (/SubmitForm, /ImportData).
-// Names written with #xx hex escapes are decoded before matching. Names inside
-// compressed object streams are not inspected, so this is a best-effort screen,
-// not a PDF sanitizer. Defaults to false (fail-closed).
+// Names written with #xx hex escapes are decoded before matching, and
+// FlateDecode object streams (/Type /ObjStm) are inflated, within
+// WithMaxUncompressedBytes, and scanned too; an object stream with any other
+// filter or a predictor is rejected. Other compressed streams (page content,
+// images) are not inflated, so this is a best-effort screen, not a PDF
+// sanitizer. Defaults to false (fail-closed).
 func WithAllowPDFActiveContent(allow bool) Option {
 	return func(c *config) {
 		c.allowPDFActiveContent = allow

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/abeta-dev/go-libs/idempotency"
 )
@@ -53,22 +54,94 @@ type IdempotencyStore interface {
 
 // MemoryIdempotencyStore is a bounded, thread-safe in-memory IdempotencyStore
 // for local development, single-instance BFFs, and tests.
+//
+// A store from NewMemoryIdempotencyStore expires in-progress locks after
+// idempotency.DefaultLockTTL (30s), so a crashed handler cannot block a key
+// forever, and completed responses after idempotency.DefaultResponseTTL (24h).
+// A zero-value MemoryIdempotencyStore keeps entries until they are evicted by
+// the entry cap.
 type MemoryIdempotencyStore struct {
-	mu         sync.Mutex
-	records    map[string]*IdempotencyRecord
-	order      *list.List
-	elements   map[string]*list.Element
-	maxEntries int
+	mu          sync.Mutex
+	records     map[string]*IdempotencyRecord
+	expires     map[string]time.Time
+	order       *list.List
+	elements    map[string]*list.Element
+	maxEntries  int
+	lockTTL     time.Duration
+	responseTTL time.Duration
+	now         func() time.Time
 }
 
-// NewMemoryIdempotencyStore creates an empty bounded thread-safe MemoryIdempotencyStore.
-func NewMemoryIdempotencyStore() *MemoryIdempotencyStore {
-	return &MemoryIdempotencyStore{
-		records:    make(map[string]*IdempotencyRecord),
-		order:      list.New(),
-		elements:   make(map[string]*list.Element),
-		maxEntries: defaultMemoryIdempotencyMaxKeys,
+// MemoryIdempotencyOption configures a MemoryIdempotencyStore.
+type MemoryIdempotencyOption func(*MemoryIdempotencyStore)
+
+// WithMemoryIdempotencyLockTTL sets how long an in-progress lock is honoured.
+// Zero keeps locks until they are saved, unlocked or evicted; negative values
+// are ignored.
+func WithMemoryIdempotencyLockTTL(ttl time.Duration) MemoryIdempotencyOption {
+	return func(s *MemoryIdempotencyStore) {
+		if ttl >= 0 {
+			s.lockTTL = ttl
+		}
 	}
+}
+
+// WithMemoryIdempotencyResponseTTL sets how long a completed response is
+// replayed. Zero keeps responses until evicted; negative values are ignored.
+func WithMemoryIdempotencyResponseTTL(ttl time.Duration) MemoryIdempotencyOption {
+	return func(s *MemoryIdempotencyStore) {
+		if ttl >= 0 {
+			s.responseTTL = ttl
+		}
+	}
+}
+
+// NewMemoryIdempotencyStore creates an empty bounded thread-safe
+// MemoryIdempotencyStore with default lock and response TTLs.
+func NewMemoryIdempotencyStore(opts ...MemoryIdempotencyOption) *MemoryIdempotencyStore {
+	s := &MemoryIdempotencyStore{
+		records:     make(map[string]*IdempotencyRecord),
+		expires:     make(map[string]time.Time),
+		order:       list.New(),
+		elements:    make(map[string]*list.Element),
+		maxEntries:  defaultMemoryIdempotencyMaxKeys,
+		lockTTL:     idempotency.DefaultLockTTL,
+		responseTTL: idempotency.DefaultResponseTTL,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
+}
+
+func (s *MemoryIdempotencyStore) nowLocked() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *MemoryIdempotencyStore) setExpiryLocked(key string, ttl time.Duration) {
+	if ttl > 0 {
+		s.expires[key] = s.nowLocked().Add(ttl)
+		return
+	}
+	delete(s.expires, key)
+}
+
+// liveLocked returns the record for key, dropping it first if it has expired.
+func (s *MemoryIdempotencyStore) liveLocked(key string) (*IdempotencyRecord, bool) {
+	rec, ok := s.records[key]
+	if !ok {
+		return nil, false
+	}
+	if exp, has := s.expires[key]; has && !s.nowLocked().Before(exp) {
+		s.removeLocked(key)
+		return nil, false
+	}
+	return rec, true
 }
 
 func (s *MemoryIdempotencyStore) initLocked() {
@@ -81,10 +154,14 @@ func (s *MemoryIdempotencyStore) initLocked() {
 	if s.elements == nil {
 		s.elements = make(map[string]*list.Element)
 	}
+	if s.expires == nil {
+		s.expires = make(map[string]time.Time)
+	}
 }
 
 func (s *MemoryIdempotencyStore) removeLocked(key string) {
 	delete(s.records, key)
+	delete(s.expires, key)
 	if elem, ok := s.elements[key]; ok {
 		s.order.Remove(elem)
 		delete(s.elements, key)
@@ -123,12 +200,13 @@ func (s *MemoryIdempotencyStore) Lock(_ context.Context, key string) (bool, *Ide
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.initLocked()
-	if existing, ok := s.records[key]; ok {
+	if existing, ok := s.liveLocked(key); ok {
 		return true, cloneIdempotencyRecord(existing), nil
 	}
 	s.evictOldestLocked()
 	s.records[key] = &IdempotencyRecord{Status: IdempotencyStatusInProgress}
 	s.elements[key] = s.order.PushBack(key)
+	s.setExpiryLocked(key, s.lockTTL)
 	return false, nil, nil
 }
 
@@ -148,6 +226,7 @@ func (s *MemoryIdempotencyStore) Save(_ context.Context, key string, response Id
 		Status:   IdempotencyStatusCompleted,
 		Response: cloneIdempotencyResponse(&response),
 	}
+	s.setExpiryLocked(key, s.responseTTL)
 	return nil
 }
 

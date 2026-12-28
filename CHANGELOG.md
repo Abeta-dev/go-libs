@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `fileguard`: The PDF active-content screen now inflates FlateDecode object streams (`/Type /ObjStm`), where PDF 1.5+ files keep most objects, and rejects `/JavaScript`, `/Launch` and the other active names found inside. Inflation shares the `WithMaxUncompressedBytes` budget (`ErrZipBomb` past it), and an object stream with another filter, a filter chain or a predictor is rejected with `ErrUnsafeContent`.
+- `httpmw`: `NewMemoryIdempotencyStore` now expires in-progress locks after `idempotency.DefaultLockTTL` (30s) and completed responses after `idempotency.DefaultResponseTTL` (24h), matching the core `idempotency` store. New `WithMemoryIdempotencyLockTTL` and `WithMemoryIdempotencyResponseTTL` (0 keeps entries, as before); a zero-value `MemoryIdempotencyStore` keeps the old no-expiry behaviour.
+
+### Documentation
+- `cache`: `EvictionSampledLRU` godoc and README now say it ranks by insertion time (approximate FIFO) and costs O(n) per eviction at capacity, and point to `EvictionLRU`. The root README cache example used a policy constant that does not exist and a positional capacity; it now uses `WithCapacity`.
+- `fieldcrypto`: `Encrypt` godoc explains that it binds no context and points to `EncryptWithAAD`, and to `cryptoutil.FieldCipher` for multi-key rotation.
+- `oauthstate`: `MemoryStateStore` and the README explain how an unauthenticated login-start flood evicts pending states and how to size and rate-limit it.
+- `docs/VERSIONING.md`: "Stable" no longer claims a frozen API while the module is v0.x, and the `jwks` row lists RS256, https-only URLs and the stale-key cap.
+
+### Changed
+- `piimask` tests: the linear-time checks compare a 4x input against a 1x input instead of an absolute wall-clock limit, so they no longer fail on loaded or `-race` CI runners.
+
+
 ## [0.25.0] - 2026-12-28
 
 ### Security

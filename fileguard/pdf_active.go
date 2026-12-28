@@ -85,8 +85,8 @@ func scanPDFName(data []byte, start int, buf *[maxPDFNameLen]byte) (n, end int, 
 // decoding #xx hex escapes (so "/J#61vaScript" matches "/JavaScript"). Comments and
 // balanced literal strings "(...)" are skipped so ordinary text or URLs such as
 // "(https://example.com/Web/JavaScript)" do not false-positive, while unclosed '('
-// delimiters fail closed and are still scanned. Names inside compressed object streams
-// are not visible to this byte-level scan.
+// delimiters fail closed and are still scanned. Compressed object streams are
+// inflated and scanned separately by findPDFActiveNameInObjectStreams.
 func findPDFActiveName(data []byte) string {
 	var name [maxPDFNameLen]byte
 	for i := 0; i < len(data); i++ {
@@ -141,6 +141,13 @@ func checkPDFActiveContent(data []byte, cfg config) error {
 	}
 	if name := findPDFActiveName(data); name != "" {
 		return fmt.Errorf("%w: PDF active content /%s", ErrUnsafeContent, name)
+	}
+	name, err := findPDFActiveNameInObjectStreams(data, cfg.maxUncompressedBytes)
+	if err != nil {
+		return err
+	}
+	if name != "" {
+		return fmt.Errorf("%w: PDF active content /%s in an object stream", ErrUnsafeContent, name)
 	}
 	return nil
 }

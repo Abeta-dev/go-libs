@@ -24,7 +24,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 Not all packages in `go-libs` have the same degree of API finality. To help engineering teams evaluate production risk without guessing, packages are classified into three tiers:
 
-- **Stable**: The API is considered frozen against arbitrary changes. High test coverage (typically >= 90%), proven in production workflows, and zero unaddressed structural issues.
+- **Stable**: No breaking changes are planned. High test coverage (typically >= 90%) and used in production. While `go-libs` is v0.x, a minor release can still change a Stable package's API or defaults; every such change is listed under **Breaking** in `CHANGELOG.md` and old APIs follow the deprecation window below.
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 
@@ -32,32 +32,32 @@ Not all packages in `go-libs` have the same degree of API finality. To help engi
 
 | Package | Maturity Tier | Measured Coverage | API Status & Production Risk |
 | :--- | :--- | :--- | :--- |
-| `apperror` | **Stable** | 100.0% | Canonical domain error types and JSON encoders. API frozen. |
-| `async` | **Stable** | 100.0% | Panic-safe goroutines and bounded concurrency orchestration. API frozen. |
+| `apperror` | **Stable** | 100.0% | Canonical domain error types and JSON encoders. No breaking changes planned. |
+| `async` | **Stable** | 100.0% | Panic-safe goroutines and bounded concurrency orchestration. No breaking changes planned. |
 | `bodylimit` | **Stable** | 100.0% | Request body cap Gin middleware. Complete and stable. |
 | `circuitbreaker` | **Stable** | 100.0% | Consecutive-failure and failure-ratio state machines. Low risk. |
-| `compress` | **Stable** | 100.0% | SSE/WebSocket-safe Brotli (`br`) & Gzip (`gzip`) HTTP compression (`WithSkipFunc`), request decompression, and precompressed SPA file server. API frozen. |
-| `cryptoutil` | **Stable** | 100.0% | AES-256-GCM `FieldCipher`/`Keyring`/`DeriveKeyHKDF`, constant-time HMAC-SHA256 hex & Base64, `SignedTokenCodec`, bcrypt password hashing, and CSPRNG generators. API frozen. |
-| `env` | **Stable** | 100.0% | Zero-dependency typed environment variable parser (`Float64`, `Slice`) and `.env` loader (`LoadDotEnv`, `LoadDotEnvOverload`). API frozen. |
-| `fsm` | **Stable** | 100.0% | Declarative in-memory finite state machine with O(1) state transitions. API frozen. |
+| `compress` | **Stable** | 100.0% | SSE/WebSocket-safe Brotli (`br`) & Gzip (`gzip`) HTTP compression (`WithSkipFunc`), request decompression, and precompressed SPA file server. No breaking changes planned. |
+| `cryptoutil` | **Stable** | 100.0% | AES-256-GCM `FieldCipher`/`Keyring`/`DeriveKeyHKDF`, constant-time HMAC-SHA256 hex & Base64, `SignedTokenCodec`, bcrypt password hashing, and CSPRNG generators. No breaking changes planned. |
+| `env` | **Stable** | 100.0% | Zero-dependency typed environment variable parser (`Float64`, `Slice`) and `.env` loader (`LoadDotEnv`, `LoadDotEnvOverload`). No breaking changes planned. |
+| `fsm` | **Stable** | 100.0% | Declarative in-memory finite state machine with O(1) state transitions. No breaking changes planned. |
 | `ginmw` | **Stable** | 100.0% | Unified Gin middleware chain; guarded by strict 100% CI gate. |
-| `health` | **Stable** | 100.0% | Parallel dependency checks (`WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors`, zero-body `HEAD`, lock-free `runtime/metrics`) and Kubernetes HTTP probes. API frozen. |
-| `httputil` | **Stable** | 100.0% | Standardized JSON envelopes, bounded single-value JSON request decoders (`DecodeJSON`, `DecodeOptionalJSON`), strict real-preflight CORS (`MaxAge`, `MergeVaryHeaders`, HTTPS preview regexes), safe URL validation, and RFC 6266 Content-Disposition helpers. API frozen. |
-| `jwks` | **Stable** | 100.0% | Thread-safe cached ECDSA P-256 JWKS public key resolver. API frozen. |
-| `maputil` | **Stable** | 100.0% | Generic map helpers (Merge, Filter). API frozen. |
-| `metrics` | **Stable** | *Interfaces* | Framework-agnostic Counter, Gauge, Histogram interfaces. API frozen. |
-| `pagination` | **Stable** | 100.0% | Offset-based request query parser and generic slice pagination. API frozen. |
+| `health` | **Stable** | 100.0% | Parallel dependency checks (`WithBuildInfo`, `WithMetadata`, `WithTimeout`, `WithRedactErrors`, zero-body `HEAD`, lock-free `runtime/metrics`) and Kubernetes HTTP probes. No breaking changes planned. |
+| `httputil` | **Stable** | 100.0% | Standardized JSON envelopes, bounded single-value JSON request decoders (`DecodeJSON`, `DecodeOptionalJSON`), strict real-preflight CORS (`MaxAge`, `MergeVaryHeaders`, HTTPS preview regexes), safe URL validation, and RFC 6266 Content-Disposition helpers. No breaking changes planned. |
+| `jwks` | **Stable** | 100.0% | Thread-safe cached JWKS resolver for ES256 (P-256) and RS256 (2048 to 16384-bit) keys, https-only URLs, and stale keys capped at `DefaultMaxStaleAge` (24 h). No breaking changes planned. |
+| `maputil` | **Stable** | 100.0% | Generic map helpers (Merge, Filter). No breaking changes planned. |
+| `metrics` | **Stable** | *Interfaces* | Framework-agnostic Counter, Gauge, Histogram interfaces. No breaking changes planned. |
+| `pagination` | **Stable** | 100.0% | Offset-based request query parser and generic slice pagination. No breaking changes planned. |
 | `rbac` | **Stable** | 100.0% | Role-based access control engine with wildcard matching. Low risk. |
 | `rbaccontext` | **Stable** | 100.0% | Context permission attachment and evaluation helpers. Low risk. |
 | `recovery` | **Stable** | 100.0% | Panic recovery middleware (`http.ErrAbortHandler`-compliant, `headerWritten` guarded) with structured logging, `WithPanicHook`, `WithErrorWriter`, and `WithDisableDefaultLog`. Low risk. |
-| `requestid` | **Stable** | 100.0% | W3C correlation ID middleware and context propagator. API frozen. |
+| `requestid` | **Stable** | 100.0% | W3C correlation ID middleware and context propagator. No breaking changes planned. |
 | `retry` | **Stable** | 100.0% | Context-aware exponential backoff with full jitter. Low risk. |
 | `securityheaders` | **Stable** | 100.0% | OWASP defensive HTTP security headers with `WithDisableHSTS`, `WithHSTSOnlyOverHTTPS`, `WithFrameOptionsResolver`, `WithDisableFrameOptions`, `WithCOOP`, `WithDisableXSSProtection`, `WithCacheControl`, and `WithCSPResolver`. Low risk. |
 | `shutdown` | **Stable** | 100.0% | Graceful OS signal interception and teardown coordinator. Low risk. |
-| `sliceutil` | **Stable** | 100.0% | Generic slice algorithms (Reduce, GroupBy, Chunk, Unique, Flatten, First). API frozen. |
-| `stringutil` | **Stable** | 100.0% | Masking, cryptographically secure random strings, `FirstNonEmpty`/`NullIfBlank`, and validated `PrefixedID` generators. API frozen. |
+| `sliceutil` | **Stable** | 100.0% | Generic slice algorithms (Reduce, GroupBy, Chunk, Unique, Flatten, First). No breaking changes planned. |
+| `stringutil` | **Stable** | 100.0% | Masking, cryptographically secure random strings, `FirstNonEmpty`/`NullIfBlank`, and validated `PrefixedID` generators. No breaking changes planned. |
 | `timeutil` | **Stable** | 100.0% | UTC/location time arithmetic, business days, `DateOnly`, strict `ParseISODate`, `CalendarDaysBetween`, `FiscalYearRange`, and heuristic parsing. |
-| `uuidutil` | **Stable** | 100.0% | Centralized RFC 4122 UUID operations and validation. API frozen. |
+| `uuidutil` | **Stable** | 100.0% | Centralized RFC 4122 UUID operations and validation. No breaking changes planned. |
 | `validation` | **Stable** | 100.0% | Formatter translating validator/v10 errors into client JSON. |
 | `workerpool` | **Stable** | 100.0% | Bounded concurrent worker pool with task queue. Low risk. |
 | `cache` | **Early** | 100.0% | Singleflight cache unified into `TypedCache` with `EvictionPolicy` and background TTL sweeping across all policies (`SampledLRU`, `LRU`, `LFU`, `FIFO`). API undergoing stabilization. |
