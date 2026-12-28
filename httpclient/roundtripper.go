@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/abeta-dev/go-libs/circuitbreaker"
@@ -62,22 +63,51 @@ type resilientTransport struct {
 	opts options
 }
 
+// onceCloser makes every Close of the caller's request body after the first a
+// no-op, so the RoundTripper contract ("RoundTrip must always close the body,
+// including on errors") can be met on every error path without closing twice.
+type onceCloser struct {
+	io.Reader
+	closer io.Closer
+	once   sync.Once
+	err    error
+}
+
+func (c *onceCloser) Close() error {
+	c.once.Do(func() { c.err = c.closer.Close() })
+	return c.err
+}
+
 func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	workReq := *req
+	var origBody *onceCloser
+	if req.Body != nil && req.Body != http.NoBody {
+		origBody = &onceCloser{Reader: req.Body, closer: req.Body}
+		workReq.Body = origBody
+	}
+
+	resp, err := rt.roundTrip(&workReq)
+	if err != nil && origBody != nil {
+		_ = origBody.Close()
+	}
+	return resp, err
+}
+
+func (rt *resilientTransport) roundTrip(workReq *http.Request) (*http.Response, error) {
 	// Layer 0 (Pre-flight): Batch Throttle Abort Guard
 	// Abort immediately before spending rate limit tokens, buffering bodies, or dialing.
-	if err := checkBatchThrottle(req.Context()); err != nil {
+	if err := checkBatchThrottle(workReq.Context()); err != nil {
 		return nil, err
 	}
 
 	// Layer 1 (Outermost): Rate Limiting
 	// Drop excess requests immediately before buffering bodies or spending circuit breaker/retry budget.
-	if err := rt.checkRateLimit(req); err != nil {
+	if err := rt.checkRateLimit(workReq); err != nil {
 		return nil, err
 	}
 
-	workReq := *req
-	if rt.canRetry(&workReq) {
-		if err := prepareRequestBody(&workReq); err != nil {
+	if rt.canRetry(workReq) {
+		if err := prepareRequestBody(workReq); err != nil {
 			return nil, err
 		}
 	}
@@ -89,7 +119,7 @@ func (rt *resilientTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 
 	//nolint:bodyclose // response body ownership transfers to caller (wrapped with totalCancel)
-	resp, err := rt.dispatch(ctx, &workReq)
+	resp, err := rt.dispatch(ctx, workReq)
 	if err != nil {
 		attachCancelToResponse(nil, totalCancel)
 		return nil, err
@@ -102,10 +132,21 @@ func (rt *resilientTransport) canRetry(req *http.Request) bool {
 	if rt.opts.retryCfg.Attempts <= 1 {
 		return false
 	}
-	if rt.opts.idempotentRetryOnly && !isIdempotentMethod(req.Method) {
+	if rt.opts.idempotentRetryOnly && !isIdempotentRequest(req) {
 		return false
 	}
 	return true
+}
+
+// isIdempotentRequest reports whether req may be replayed: an RFC 9110 idempotent
+// method, or any request carrying an Idempotency-Key / X-Idempotency-Key header
+// (the same rule net/http uses for its own transparent retries).
+func isIdempotentRequest(req *http.Request) bool {
+	if isIdempotentMethod(req.Method) {
+		return true
+	}
+	return strings.TrimSpace(req.Header.Get("Idempotency-Key")) != "" ||
+		strings.TrimSpace(req.Header.Get("X-Idempotency-Key")) != ""
 }
 
 func isIdempotentMethod(method string) bool {
@@ -200,7 +241,7 @@ func (rt *resilientTransport) roundTripCircuitBreaker(ctx context.Context, req *
 
 func (rt *resilientTransport) effectiveAttempts(req *http.Request) int {
 	attempts := rt.opts.retryCfg.Attempts
-	if attempts <= 0 || (rt.opts.idempotentRetryOnly && !isIdempotentMethod(req.Method)) {
+	if attempts <= 0 || (rt.opts.idempotentRetryOnly && !isIdempotentRequest(req)) {
 		return 1
 	}
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {

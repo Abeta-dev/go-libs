@@ -139,7 +139,7 @@ flowchart LR
 ## 7. Bounded Concurrency & Graceful Shutdown (`workerpool`, `shutdown`)
 
 1. Background work executes via `workerpool.New(workers, queueSize)` (never unbounded `go func()`), propagating context cancellation and routing panics to `WithPanicHandler`.
-2. `shutdown.New(shutdown.WithTimeout(d))` listens for `SIGINT` / `SIGTERM`, then runs registered teardown hooks in deterministic order:
+2. `shutdown.New(d)` listens for `SIGINT` / `SIGTERM` (`Wait`), then runs registered teardown hooks phase by phase (`RegisterPhase`; hooks sharing a phase run concurrently):
    1. Mark `health` readiness probe unready.
    2. Drain HTTP server (`srv.Shutdown(ctx)`).
    3. Stop `workerpool` and flush async telemetry/logs.

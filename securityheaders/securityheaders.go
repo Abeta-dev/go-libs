@@ -7,9 +7,9 @@
 // Headers set:
 //   - X-Frame-Options: DENY                (clickjacking; configurable or per-request resolver)
 //   - X-Content-Type-Options: nosniff      (MIME sniffing)
-//   - X-XSS-Protection: 1; mode=block      (legacy XSS filter; opt-out via WithDisableXSSProtection)
+//   - X-XSS-Protection: 0                  (turns off the legacy XSS auditor; opt-out via WithDisableXSSProtection)
 //   - Referrer-Policy: strict-origin-...   (leak prevention)
-//   - Strict-Transport-Security            (HTTPS enforcement; optional HTTPS-only or disabled)
+//   - Strict-Transport-Security            (HTTPS enforcement; optional HTTPS-only, preload or disabled)
 //   - Cross-Origin-Opener-Policy           (optional isolation via WithCOOP)
 //   - Permissions-Policy                   (feature restrictions)
 //   - Content-Security-Policy              (static or per-request resolver)
@@ -48,13 +48,19 @@ type Config struct {
 	// HSTSOnlyOverHTTPS emits Strict-Transport-Security only when the incoming
 	// request arrived over TLS (r.TLS != nil) or carries X-Forwarded-Proto: https.
 	HSTSOnlyOverHTTPS bool
+	// HSTSPreload adds the "preload" directive to Strict-Transport-Security.
+	// Leave it off unless the domain (and every subdomain) is ready to be
+	// submitted to the browser preload list, which is hard to undo.
+	HSTSPreload bool
 	// DisableFrameOptions omits the X-Frame-Options header on all responses.
 	DisableFrameOptions bool
 	// FrameOptionsResolver optionally resolves a per-request X-Frame-Options value
 	// (such as "DENY" or "SAMEORIGIN"). Returning "" omits X-Frame-Options for
 	// that request so CSP frame-ancestors governs framing.
 	FrameOptionsResolver func(*http.Request) string
-	// DisableXSSProtection omits the deprecated X-XSS-Protection header.
+	// DisableXSSProtection omits the X-XSS-Protection header. By default it is
+	// sent as "0", which turns off the legacy browser XSS auditor (current
+	// OWASP guidance: the auditor itself enabled cross-site leaks).
 	DisableXSSProtection bool
 	// COOP sets the Cross-Origin-Opener-Policy header when non-empty
 	// (for example, "same-origin" or "same-origin-allow-popups").
@@ -107,6 +113,15 @@ func WithHSTSOnlyOverHTTPS(enabled bool) Option {
 	}
 }
 
+// WithHSTSPreload adds the "preload" directive to Strict-Transport-Security.
+// Only enable it once the domain and all of its subdomains serve HTTPS and you
+// intend to submit the domain to the browser HSTS preload list.
+func WithHSTSPreload() Option {
+	return func(c *Config) {
+		c.HSTSPreload = true
+	}
+}
+
 // WithDisableFrameOptions disables emission of the X-Frame-Options header on all responses.
 func WithDisableFrameOptions() Option {
 	return func(c *Config) {
@@ -123,7 +138,7 @@ func WithFrameOptionsResolver(fn func(*http.Request) string) Option {
 	}
 }
 
-// WithDisableXSSProtection omits the deprecated X-XSS-Protection header.
+// WithDisableXSSProtection omits the X-XSS-Protection header (sent as "0" by default).
 func WithDisableXSSProtection() Option {
 	return func(c *Config) {
 		c.DisableXSSProtection = true
@@ -194,7 +209,10 @@ func New(opts ...Option) func(http.Handler) http.Handler {
 		}
 	}
 	applyConfigDefaults(&cfg)
-	hsts := fmt.Sprintf("max-age=%d; includeSubDomains; preload", cfg.HSTSMaxAge)
+	hsts := fmt.Sprintf("max-age=%d; includeSubDomains", cfg.HSTSMaxAge)
+	if cfg.HSTSPreload {
+		hsts += "; preload"
+	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +252,7 @@ func applySecurityHeaders(h http.Header, r *http.Request, cfg *Config, hsts stri
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	if !cfg.DisableXSSProtection {
-		h.Set("X-XSS-Protection", "1; mode=block")
+		h.Set("X-XSS-Protection", "0")
 	}
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	if !cfg.DisableHSTS && (!cfg.HSTSOnlyOverHTTPS || isHTTPSRequest(r)) {

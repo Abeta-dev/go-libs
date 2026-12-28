@@ -281,6 +281,7 @@ func TestResilientTransport_BatchThrottleGuard_AbortsMidRetryAndConcurrentBatch(
 		})),
 		httpclient.WithRetry(retry.Config{Attempts: 2, InitialWait: time.Millisecond, Strategy: retry.Constant}),
 		httpclient.WithCircuitBreaker(cbBuf),
+		httpclient.WithIdempotentRetryOnly(false),
 	)
 	trippingBody := io.NopCloser(tripOnRead{guard: gBuf, data: strings.NewReader("payload")})
 	reqBuf, _ := http.NewRequestWithContext(httpclient.WithBatchThrottleGuard(context.Background(), gBuf), http.MethodPost, "https://api.example.com/buf", trippingBody)

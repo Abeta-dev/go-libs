@@ -5,8 +5,8 @@ Package `async` provides panic-safe concurrency primitives, asynchronous gorouti
 ## Features
 
 - **`Go` and `GoCtx`**: Fire-and-forget goroutines with automatic panic recovery and structured stack trace logging.
-- **`Parallel`**: Unbounded fan-out concurrency with context cancellation, first-error capture, and panic isolation.
-- **`ParallelLimit`**: Bounded semaphore concurrency control to safeguard database connection pools and external API rate limits during bulk execution.
+- **`Parallel`**: Unbounded fan-out concurrency with context cancellation, first-error capture, and panic isolation. The first error or panic cancels the context passed to the other tasks (errgroup semantics).
+- **`ParallelLimit`**: Bounded semaphore concurrency control to safeguard database connection pools and external API rate limits during bulk execution. The first error stops further tasks from starting, and it always waits for started tasks to return, even when the context is cancelled.
 
 ## Usage
 

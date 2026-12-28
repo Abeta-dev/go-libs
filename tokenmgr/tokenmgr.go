@@ -147,7 +147,10 @@ func normalizeContext(ctx context.Context) context.Context {
 
 // Get returns a cached fresh token for key or refreshes it using singleflight
 // deduplication. Concurrent callers sharing an in-flight refresh honor their
-// individual contexts without canceling other active waiters. Calling Get on a
+// individual contexts without canceling other active waiters. When a proactive
+// refresh inside the WithRefreshBefore window fails, Get returns the cached
+// token as long as it has not expired and was not invalidated meanwhile, so a
+// brief identity-provider outage does not fail requests early. Calling Get on a
 // nil or uninitialized Manager returns ErrNilRefreshFunc.
 func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 	if !m.isInitialized() {
@@ -158,6 +161,8 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 	now := m.nowFn()
 
 	m.mu.Lock()
+	var fallbackVersion uint64
+	hasFallback := false
 	if elem, ok := m.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry[K, T])
 		if now.Before(entry.refreshAt) {
@@ -165,6 +170,9 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 			val := entry.token.Value
 			m.mu.Unlock()
 			return val, nil
+		}
+		if now.Before(entry.token.ExpiresAt) {
+			fallbackVersion, hasFallback = entry.version, true
 		}
 	}
 
@@ -181,7 +189,28 @@ func (m *Manager[K, T]) Get(ctx context.Context, key K) (T, error) {
 		go m.executeRefresh(callCtx, key, call)
 	}
 	tok, err := m.waitForCall(ctx, key, call)
+	if err != nil && hasFallback && ctx.Err() == nil {
+		if val, ok := m.cachedIfStillValid(key, fallbackVersion); ok {
+			return val, nil
+		}
+	}
 	return tok.Value, err
+}
+
+// cachedIfStillValid returns the cached token for key when it is the same entry
+// (version) seen before the refresh and has not expired yet.
+func (m *Manager[K, T]) cachedIfStillValid(key K, version uint64) (T, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if elem, ok := m.entries[key]; ok {
+		entry := elem.Value.(*cacheEntry[K, T])
+		if entry.version == version && m.nowFn().Before(entry.token.ExpiresAt) {
+			m.lru.MoveToFront(elem)
+			return entry.token.Value, true
+		}
+	}
+	var zero T
+	return zero, false
 }
 
 // Seed pre-populates the in-memory cache for key with an already-persisted

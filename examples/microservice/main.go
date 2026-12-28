@@ -310,7 +310,7 @@ func NewApp(opts ...AppOption) *App {
 		pool.StopWait()
 		return nil
 	})
-	sm.Register("cache", func(ctx context.Context) error {
+	sm.RegisterPhase(shutdown.PhaseResources, "cache", func(ctx context.Context) error {
 		itemCache.Close()
 		return nil
 	})
@@ -732,8 +732,8 @@ func main() {
 		ReadHeaderTimeout: app.Config.ReadHeaderTimeout,
 	}
 	app.HTTPServer = srv
-
-	app.Shutdown.Register("http_server", func(ctx context.Context) error {
+	// PhaseIngress drains HTTP before worker pool (PhaseDefault) and cache (PhaseResources).
+	app.Shutdown.RegisterPhase(shutdown.PhaseIngress, "http_server", func(ctx context.Context) error {
 		return srv.Shutdown(ctx)
 	})
 
