@@ -79,9 +79,14 @@ func WithRetry(cfg retry.Config) Option {
 }
 
 // WithIdempotentRetryOnly restricts automatic retries (and replay body buffering)
-// to RFC 9110 idempotent HTTP methods (GET, HEAD, OPTIONS, TRACE, PUT, DELETE).
-// When enabled, non-idempotent methods such as POST and PATCH execute once and
-// never buffer request bodies into memory for retry replay.
+// to RFC 9110 idempotent HTTP methods (GET, HEAD, OPTIONS, TRACE, PUT, DELETE)
+// and to requests that carry an Idempotency-Key or X-Idempotency-Key header,
+// matching net/http's own retry rule. Non-idempotent requests such as POST and
+// PATCH without such a header execute once and never buffer request bodies into
+// memory for retry replay.
+//
+// It is enabled by default, so a POST that timed out after the server acted on
+// it is not sent a second time. Pass false to retry every method.
 func WithIdempotentRetryOnly(enabled bool) Option {
 	return func(o *options) {
 		o.idempotentRetryOnly = enabled
