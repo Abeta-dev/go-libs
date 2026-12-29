@@ -184,8 +184,8 @@ This deterministic AST index maps every production package, internal/external de
 
 ### `deltasync` (10 symbols)
 
-- **Types / Interfaces / Structs**: `MergeOption` (`deltasync/deltasync.go:24`), `Record` (`deltasync/deltasync.go:51`), `MergeStats` (`deltasync/deltasync.go:61`), `MergeResult` (`deltasync/deltasync.go:73`)
-- **Functions / Methods**: `WithMaxClockSkew` (`deltasync/deltasync.go:29`), `WithClock` (`deltasync/deltasync.go:35`), `WithStampOrigin` (`deltasync/deltasync.go:46`), `MergeLWW` (`deltasync/deltasync.go:104`), `PruneTombstones` (`deltasync/deltasync.go:243`)
+- **Types / Interfaces / Structs**: `MergeOption` (`deltasync/deltasync.go:24`), `Record` (`deltasync/deltasync.go:54`), `MergeStats` (`deltasync/deltasync.go:64`), `MergeResult` (`deltasync/deltasync.go:76`)
+- **Functions / Methods**: `WithMaxClockSkew` (`deltasync/deltasync.go:29`), `WithClock` (`deltasync/deltasync.go:35`), `WithStampOrigin` (`deltasync/deltasync.go:49`), `MergeLWW` (`deltasync/deltasync.go:108`), `PruneTombstones` (`deltasync/deltasync.go:252`)
 - **Constants / Vars**: `DefaultMaxClockSkew` (`deltasync/deltasync.go:15`)
 
 ### `env` (14 symbols)
@@ -247,8 +247,8 @@ This deterministic AST index maps every production package, internal/external de
 
 ### `hmacauth` (31 symbols)
 
-- **Types / Interfaces / Structs**: `ReplayGuard` (`hmacauth/hmacauth.go:63`), `NonceStore` (`hmacauth/hmacauth.go:258`), `Config` (`hmacauth/hmacauth.go:400`), `CanonicalRequest` (`hmacauth/canonical.go:54`)
-- **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:108`), `SignRequestWithQuery` (`hmacauth/hmacauth.go:128`), `CanonicalQuery` (`hmacauth/hmacauth.go:143`), `VerifySignature` (`hmacauth/hmacauth.go:213`), `VerifySignatureWithQuery` (`hmacauth/hmacauth.go:226`), `NewNonceStore` (`hmacauth/hmacauth.go:268`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:285`), `*NonceStore.Check` (`hmacauth/hmacauth.go:294`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:388`), `NewMiddleware` (`hmacauth/hmacauth.go:460`), `CanonicalHost` (`hmacauth/canonical.go:80`), `SignCanonicalRequest` (`hmacauth/canonical.go:96`), `VerifyCanonicalRequest` (`hmacauth/canonical.go:112`), `SignHTTPRequest` (`hmacauth/canonical.go:135`)
+- **Types / Interfaces / Structs**: `ReplayGuard` (`hmacauth/hmacauth.go:63`), `NonceStore` (`hmacauth/hmacauth.go:264`), `Config` (`hmacauth/hmacauth.go:406`), `CanonicalRequest` (`hmacauth/canonical.go:54`)
+- **Functions / Methods**: `SignRequest` (`hmacauth/hmacauth.go:110`), `SignRequestWithQuery` (`hmacauth/hmacauth.go:134`), `CanonicalQuery` (`hmacauth/hmacauth.go:149`), `VerifySignature` (`hmacauth/hmacauth.go:219`), `VerifySignatureWithQuery` (`hmacauth/hmacauth.go:232`), `NewNonceStore` (`hmacauth/hmacauth.go:274`), `*NonceStore.CheckAndRemember` (`hmacauth/hmacauth.go:291`), `*NonceStore.Check` (`hmacauth/hmacauth.go:300`), `IsPrivateOrTailscaleIP` (`hmacauth/hmacauth.go:394`), `NewMiddleware` (`hmacauth/hmacauth.go:473`), `CanonicalHost` (`hmacauth/canonical.go:80`), `SignCanonicalRequest` (`hmacauth/canonical.go:96`), `VerifyCanonicalRequest` (`hmacauth/canonical.go:112`), `SignHTTPRequest` (`hmacauth/canonical.go:135`)
 - **Constants / Vars**: `DefaultTimestampHeader` (`hmacauth/hmacauth.go:27`), `DefaultNonceHeader` (`hmacauth/hmacauth.go:29`), `DefaultSignatureHeader` (`hmacauth/hmacauth.go:31`), `DefaultMaxClockSkew` (`hmacauth/hmacauth.go:33`), `DefaultMaxBodyBytes` (`hmacauth/hmacauth.go:35`), `DefaultNonceTTL` (`hmacauth/hmacauth.go:37`), `DefaultNonceMaxEntries` (`hmacauth/hmacauth.go:39`), `MaxNonceLength` (`hmacauth/hmacauth.go:41`), `ErrMissingSecret` (`hmacauth/hmacauth.go:45`), `ErrNonceReplay` (`hmacauth/hmacauth.go:50`), `ErrNonceStoreFull` (`hmacauth/hmacauth.go:54`), `ErrInvalidNonce` (`hmacauth/hmacauth.go:57`), `ErrInvalidSignedHeader` (`hmacauth/canonical.go:27`)
 
 ### `httpclient` (35 symbols)
@@ -388,7 +388,7 @@ This deterministic AST index maps every production package, internal/external de
 ### `reverseproxy` (15 symbols)
 
 - **Types / Interfaces / Structs**: `Route` (`reverseproxy/reverseproxy.go:68`), `Config` (`reverseproxy/reverseproxy.go:76`), `Proxy` (`reverseproxy/reverseproxy.go:109`)
-- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:120`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:312`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:345`), `*Proxy.RouteCircuitState` (`reverseproxy/reverseproxy.go:363`)
+- **Functions / Methods**: `New` (`reverseproxy/reverseproxy.go:120`), `*Proxy.ServeHTTP` (`reverseproxy/reverseproxy.go:312`), `*Proxy.CircuitStates` (`reverseproxy/reverseproxy.go:378`), `*Proxy.RouteCircuitState` (`reverseproxy/reverseproxy.go:396`)
 - **Constants / Vars**: `DefaultTimeout` (`reverseproxy/reverseproxy.go:23`), `DefaultMaxBodyBytes` (`reverseproxy/reverseproxy.go:25`), `DefaultBreakerMaxFailures` (`reverseproxy/reverseproxy.go:27`), `DefaultBreakerResetTimeout` (`reverseproxy/reverseproxy.go:29`), `ErrInvalidBaseURL` (`reverseproxy/reverseproxy.go:34`), `ErrNoRoutes` (`reverseproxy/reverseproxy.go:36`), `ErrInvalidRoute` (`reverseproxy/reverseproxy.go:38`), `ErrInvalidHeader` (`reverseproxy/reverseproxy.go:42`)
 
 ### `revocation` (39 symbols)

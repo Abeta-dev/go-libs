@@ -103,8 +103,10 @@ type authFailure struct {
 //
 //	METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256_HEX(body)
 //
-// It does not cover the query string, so NewMiddleware accepts it only for
-// requests without one. Use SignRequestWithQuery for new clients.
+// It covers neither the host nor the query string. NewMiddleware rejects it
+// unless Config.AllowLegacySignatures is set, and then only for requests
+// without a query string. New clients should use SignHTTPRequest (or
+// SignCanonicalRequest), which NewMiddleware accepts by default.
 func SignRequest(secret, method, path, timestamp, nonce string, body []byte) string {
 	sum := computeMAC(secret, canonicalInput{
 		method:    method,
@@ -125,6 +127,10 @@ func SignRequest(secret, method, path, timestamp, nonce string, body []byte) str
 // CANONICAL_QUERY is rawQuery parsed and re-encoded with keys sorted (see
 // CanonicalQuery), so parameter order does not matter while repeated-key value
 // order and every parameter/value are preserved and signed.
+//
+// It does not cover the host, so NewMiddleware rejects it unless
+// Config.AllowLegacySignatures is set. New clients should use SignHTTPRequest
+// (or SignCanonicalRequest), which NewMiddleware accepts by default.
 func SignRequestWithQuery(secret, method, path, rawQuery, timestamp, nonce string, body []byte) string {
 	sum := computeMAC(secret, canonicalInput{
 		method:       method,
@@ -425,16 +431,23 @@ type Config struct {
 	MaxBodyBytes int64
 	// Now overrides time.Now for deterministic clock-skew and nonce-expiry testing.
 	Now func() time.Time
-	// RequireHostSignature accepts only the host-covering signature
-	// (SignCanonicalRequest / SignHTTPRequest) and rejects the older path and
-	// path-and-query forms, so a request signed for one host cannot be replayed
-	// against another service that shares the secret. Leave it off while clients
-	// migrate; the host-covering form is accepted either way.
+	// AllowLegacySignatures also accepts the older signatures that do not cover
+	// the host: SignRequestWithQuery (path and query) and, for requests without
+	// a query string, SignRequest (path only). By default only the
+	// host-covering signature (SignHTTPRequest / SignCanonicalRequest) is
+	// accepted, so a request signed for one service cannot be replayed against
+	// another service that shares the secret. Set it only while clients
+	// migrate to SignHTTPRequest. It has no effect when SignedHeaders is set.
+	AllowLegacySignatures bool
+	// RequireHostSignature is the default behaviour and is kept for
+	// compatibility; when true it overrides AllowLegacySignatures.
+	//
+	// Deprecated: Since v0.26.0 (remove in >= v0.28.0). Use default Config (omit RequireHostSignature; set AllowLegacySignatures only to opt out) instead.
 	RequireHostSignature bool
 	// SignedHeaders lists request headers (for example "X-Tenant-ID" or
 	// "Content-Type") whose values the signature must cover. Clients pass the
-	// same list to SignHTTPRequest. A non-empty list implies
-	// RequireHostSignature. Host and the timestamp, nonce and signature headers
+	// same list to SignHTTPRequest. A non-empty list always rejects the older
+	// signature forms. Host and the timestamp, nonce and signature headers
 	// cannot be listed (ErrInvalidSignedHeader).
 	SignedHeaders []string
 }
@@ -450,13 +463,13 @@ type middlewareConfig struct {
 // r.URL.EscapedPath() and r.URL.RawQuery, and enforces anti-replay via
 // ReplayGuard or NonceStore.
 //
-// The host-covering signature (SignHTTPRequest / SignCanonicalRequest over
+// Only the host-covering signature (SignHTTPRequest / SignCanonicalRequest over
 // r.Host, the path, query, Config.SignedHeaders, timestamp, nonce and body) is
-// always accepted. Unless Config.RequireHostSignature or Config.SignedHeaders is
-// set, the older query-covering signature (SignRequestWithQuery) is also
-// accepted, and for requests without a query string (empty RawQuery and
-// !ForceQuery) so is the path-only signature (SignRequest), so existing clients
-// keep working while they migrate.
+// accepted by default. With Config.AllowLegacySignatures (and no
+// Config.SignedHeaders), the older query-covering signature
+// (SignRequestWithQuery) is also accepted, and for requests without a query
+// string (empty RawQuery and !ForceQuery) so is the path-only signature
+// (SignRequest), so existing clients keep working while they migrate.
 func NewMiddleware(cfg Config) (func(http.Handler) http.Handler, error) {
 	compiled, err := normalizeConfig(cfg)
 	if err != nil {
@@ -545,7 +558,7 @@ func verifyRequestSignature(cfg middlewareConfig, r *http.Request, hdrs authHead
 	}, cfg.signed, hdrs.signature) {
 		return true
 	}
-	if cfg.RequireHostSignature {
+	if !cfg.AllowLegacySignatures {
 		return false
 	}
 	if VerifySignatureWithQuery(secret, r.Method, path, r.URL.RawQuery, hdrs.timestamp, hdrs.nonce, body, hdrs.signature) {
@@ -590,7 +603,10 @@ func normalizeConfig(cfg Config) (middlewareConfig, error) {
 			return middlewareConfig{}, ErrInvalidSignedHeader
 		}
 		signed = prepared
-		cfg.RequireHostSignature = true
+		cfg.AllowLegacySignatures = false
+	}
+	if cfg.RequireHostSignature {
+		cfg.AllowLegacySignatures = false
 	}
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes

@@ -333,10 +333,43 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		targetURL += "?" + r.URL.RawQuery
 	}
 
+	// The breaker guards only the upstream round trip up to the response
+	// headers. Copying the body happens after Execute returns, so a long-lived
+	// response (an SSE stream in particular) never holds the half-open probe
+	// slot and never blocks every other request to the route.
+	var ex *upstreamExchange
 	execErr := rt.breaker.Execute(r.Context(), func() error {
-		return p.forward(r, w, rt, targetURL, body)
+		var err error
+		ex, err = p.roundTrip(r, rt, targetURL, body)
+		if err != nil {
+			return err
+		}
+		if ex.resp.StatusCode >= http.StatusInternalServerError {
+			return errUpstream5xx
+		}
+		return nil
 	})
+	if ex != nil {
+		defer ex.close()
+		writeUpstreamResponse(w, ex.resp)
+		return
+	}
 	p.handleExecError(w, r, execErr)
+}
+
+// upstreamExchange is an upstream response whose headers have arrived and whose
+// body is still to be copied, with the route-timeout timer and context that
+// bound it.
+type upstreamExchange struct {
+	resp   *http.Response
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
+}
+
+func (x *upstreamExchange) close() {
+	x.timer.Stop()
+	_ = x.resp.Body.Close()
+	x.cancel(nil)
 }
 
 // CircuitStates returns a snapshot map keyed by "METHOD /path" to the current
@@ -375,43 +408,46 @@ func (p *Proxy) RouteCircuitState(method, path string) (string, bool) {
 	return rt.breaker.State().String(), true
 }
 
-func (p *Proxy) forward(
+// roundTrip sends the upstream request and returns once the response headers
+// have arrived. The route timeout covers the whole exchange: on success the
+// caller owns the returned exchange and must close it after copying the body.
+func (p *Proxy) roundTrip(
 	r *http.Request,
-	w http.ResponseWriter,
 	rt *compiledRoute,
 	targetURL string,
 	body []byte,
-) error {
+) (*upstreamExchange, error) {
 	upCtx, cancel := context.WithCancelCause(r.Context())
-	defer cancel(nil)
 	timer := time.AfterFunc(rt.timeout, func() { cancel(errUpstreamTimeout) })
-	defer timer.Stop()
+	fail := func(err error) (*upstreamExchange, error) {
+		timer.Stop()
+		cancel(nil)
+		return nil, err
+	}
 
 	upReq, err := http.NewRequestWithContext(upCtx, r.Method, targetURL, bytes.NewReader(body)) //nolint:gosec // G704: BaseURL and routes are operator-configured allowlists
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	p.applyHeaders(upReq.Header, r.Header)
 
-	resp, err := p.client.Do(upReq) //nolint:gosec // G704: BaseURL and routes are operator-configured allowlists
+	resp, err := p.client.Do(upReq) //nolint:gosec,bodyclose // G704: BaseURL and routes are operator-configured allowlists; body is closed by upstreamExchange.close
 	if err != nil {
 		if cause := context.Cause(upCtx); errors.Is(cause, errUpstreamTimeout) {
-			return cause
+			return fail(cause)
 		}
-		return err
+		return fail(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	// An event stream may legitimately stay open far longer than the route timeout:
-	// once its headers have arrived, only client disconnect ends it.
-	if isEventStream(resp.Header.Get("Content-Type")) {
+	// A successful event stream may legitimately stay open far longer than the
+	// route timeout: once its headers have arrived, only client disconnect ends
+	// it. Stop the timer here, before the breaker records the outcome, so it
+	// can't fire in between. An error status keeps the timer even with an
+	// event-stream content type (EventSource only opens a stream on success), so
+	// a failing upstream that stalls its error body can't pin the handler.
+	if resp.StatusCode < http.StatusInternalServerError && isEventStream(resp.Header.Get("Content-Type")) {
 		timer.Stop()
 	}
-	writeUpstreamResponse(w, resp)
-	if resp.StatusCode >= http.StatusInternalServerError {
-		return errUpstream5xx
-	}
-	return nil
+	return &upstreamExchange{resp: resp, cancel: cancel, timer: timer}, nil
 }
 
 func hasHeaderValue(dst http.Header, canonicalKey string) bool {
@@ -439,10 +475,9 @@ func (p *Proxy) applyHeaders(dst, src http.Header) {
 	}
 }
 
+// handleExecError maps a failure that produced no upstream response (an open
+// circuit, a timeout before headers, or a transport error) to an error reply.
 func (p *Proxy) handleExecError(w http.ResponseWriter, r *http.Request, err error) {
-	if err == nil || errors.Is(err, errUpstream5xx) {
-		return
-	}
 	if errors.Is(err, circuitbreaker.ErrCircuitOpen) {
 		p.onError(w, r, http.StatusServiceUnavailable, "CIRCUIT_OPEN", "upstream circuit breaker is open")
 		return

@@ -40,9 +40,12 @@ func WithClock(now func() time.Time) MergeOption {
 	}
 }
 
-// WithStampOrigin makes MergeLWW overwrite each accepted incoming record's
-// OriginDeviceID with the authenticated deviceID argument, so a client cannot
-// claim another device's identity to win tie-breaks or suppress echoes.
+// WithStampOrigin controls whether MergeLWW overwrites each accepted incoming
+// record's OriginDeviceID with the authenticated deviceID argument, so a client
+// cannot claim another device's identity to win tie-breaks or suppress echoes.
+// Stamping is on by default; pass WithStampOrigin(false) only when incoming
+// records are relayed from a trusted peer that already set OriginDeviceID.
+// A blank or whitespace-only deviceID is never stamped.
 func WithStampOrigin(stamp bool) MergeOption {
 	return func(c *mergeConfig) { c.stampOrigin = stamp }
 }
@@ -99,8 +102,9 @@ const (
 // Incoming UpdatedAtMs values more than DefaultMaxClockSkew ahead of the server clock
 // are clamped to server time plus that skew (counted in Stats.Clamped), so one client
 // with a far-future clock cannot win every conflict or push NextCursorMs past what
-// other devices will ever request. Tune with WithMaxClockSkew and WithClock, and use
-// WithStampOrigin to set OriginDeviceID server-side from deviceID.
+// other devices will ever request. Tune with WithMaxClockSkew and WithClock.
+// Each accepted record's OriginDeviceID is set server-side from deviceID by
+// default; WithStampOrigin(false) keeps the client-supplied value.
 func MergeLWW[T any](
 	local map[string]Record[T],
 	incoming []Record[T],
@@ -177,13 +181,18 @@ type normalizer struct {
 }
 
 func newNormalizer(deviceID string, opts []MergeOption) normalizer {
-	cfg := mergeConfig{now: time.Now, maxSkew: DefaultMaxClockSkew}
+	cfg := mergeConfig{now: time.Now, maxSkew: DefaultMaxClockSkew, stampOrigin: true}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	n := normalizer{deviceID: deviceID, clamp: cfg.maxSkew > 0, stampOrigin: cfg.stampOrigin}
+	// A blank deviceID can't identify the caller, so stamping it would wipe
+	// every incoming origin to "" (losing every tie-break and dropping the
+	// accepted records from Outgoing). Keep the incoming value instead, as the
+	// kmp sync engine does.
+	stamp := cfg.stampOrigin && strings.TrimSpace(deviceID) != ""
+	n := normalizer{deviceID: deviceID, clamp: cfg.maxSkew > 0, stampOrigin: stamp}
 	if n.clamp {
 		n.maxUpdatedAtMs = cfg.now().Add(cfg.maxSkew).UnixMilli()
 	}
