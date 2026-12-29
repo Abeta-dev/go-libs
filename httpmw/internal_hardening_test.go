@@ -7,11 +7,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"runtime/metrics"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/abeta-dev/go-libs/idempotency"
 )
@@ -105,6 +107,11 @@ func TestInternalHardening_RecordRouteDoubleCheckAt512thRoute(t *testing.T) {
 		tracker.recordRoute(httptest.NewRequest(http.MethodGet, "/route-512", nil))
 	}()
 	<-entered
+	// Give the goroutine time to pass the lock-free routeCounts.Load and park on routeMu.Lock().
+	for range 64 {
+		runtime.Gosched()
+	}
+	time.Sleep(10 * time.Millisecond)
 	// Register /route-512 as the 512th tracked route before releasing routeMu.
 	c512 := &atomic.Uint64{}
 	c512.Store(1)
