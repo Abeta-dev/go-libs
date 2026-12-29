@@ -28,6 +28,7 @@ type MemoryStore struct {
 	lockTTL         time.Duration
 	responseTTL     time.Duration
 	maxEntries      int
+	now             func() time.Time
 }
 
 // Option configures MemoryStore.
@@ -58,6 +59,16 @@ func WithMaxEntries(maxEntries int) Option {
 	}
 }
 
+// WithClock sets the clock used to judge lock and response expiry, for tests
+// and simulations. A nil clock keeps time.Now.
+func WithClock(now func() time.Time) Option {
+	return func(s *MemoryStore) {
+		if now != nil {
+			s.now = now
+		}
+	}
+}
+
 // NewMemoryStore creates a new MemoryStore.
 //
 // By default in-progress locks expire after DefaultLockTTL, completed
@@ -72,6 +83,7 @@ func NewMemoryStore(opts ...Option) *MemoryStore {
 		lockTTL:         DefaultLockTTL,
 		responseTTL:     DefaultResponseTTL,
 		maxEntries:      DefaultMemoryMaxEntries,
+		now:             time.Now,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -90,7 +102,7 @@ func (s *MemoryStore) Lock(ctx context.Context, key string) (bool, *Record, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
+	now := s.now()
 	if rec, exists := s.data[key]; exists {
 		// If lock has timed out while still in progress, allow re-acquiring
 		if s.lockTTL > 0 && rec.Status == StatusInProgress && now.Sub(rec.UpdatedAt) > s.lockTTL {
@@ -144,7 +156,7 @@ func (s *MemoryStore) Save(ctx context.Context, key string, response Response) e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
+	now := s.now()
 	rec, exists := s.data[key]
 	if !exists {
 		if !s.ensureCapacityLocked(now) {
@@ -215,7 +227,7 @@ func (s *MemoryStore) Len() int {
 func (s *MemoryStore) EvictExpired() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.evictExpired(time.Now())
+	return s.evictExpired(s.now())
 }
 
 func (s *MemoryStore) deleteRecordLocked(rec *memoryRecord) {

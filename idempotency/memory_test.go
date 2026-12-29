@@ -387,3 +387,27 @@ func TestMemoryStore_EvictExpiredStopsAtUnexpiredEntries(t *testing.T) {
 	assert.NoError(t, store2.Save(ctx, "exp2", Response{StatusCode: 201}))
 	assert.Equal(t, 1, store2.Len())
 }
+
+func TestMemoryStore_WithClock(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_700_000_000, 0)
+	store := NewMemoryStore(
+		WithLockTTL(time.Second),
+		WithClock(nil), // ignored
+		WithClock(func() time.Time { return now }),
+	)
+	ctx := context.Background()
+	if exists, _, _ := store.Lock(ctx, "k"); exists {
+		t.Fatal("first lock should claim the key")
+	}
+	if exists, _, _ := store.Lock(ctx, "k"); !exists {
+		t.Fatal("lock should hold at the same instant")
+	}
+	now = now.Add(2 * time.Second)
+	if exists, _, _ := store.Lock(ctx, "k"); exists {
+		t.Fatal("lock should expire once the injected clock passes the TTL")
+	}
+	if n := store.EvictExpired(); n != 0 {
+		t.Fatalf("EvictExpired removed %d live records", n)
+	}
+}
