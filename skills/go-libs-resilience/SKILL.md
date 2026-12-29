@@ -70,7 +70,7 @@ memCache.DeletePrefix("screen:people:")
 ## 4. Deterministic Time & Graceful Shutdown (`clock` & `shutdown`)
 
 - Inject `clock.Clock` (`clock.NewReal()` in production, `clock.NewFake(t0)` in unit tests) into caches, circuit breakers, and rate limiters for deterministic testing without `time.Sleep`.
-- Trap `SIGINT`/`SIGTERM` with `shutdown.New(15 * time.Second)` and register cleanup hooks in phases: `RegisterPhase(shutdown.PhaseIngress, "http", srv.Shutdown)`, `Register("workers", ...)` for `poolWorker.Stop`, and `RegisterPhase(shutdown.PhaseResources, ...)` for `dbPool.Close` / `memCache.Stop`, followed by `mgr.Wait()`. Hook errors come back wrapped with the hook name.
+- Trap `SIGINT`/`SIGTERM` with `shutdown.New(15 * time.Second)` and register cleanup hooks in phases: `RegisterPhase(shutdown.PhaseIngress, "http", srv.Shutdown)`, `Register("workers", ...)` for `poolWorker.Stop`, and `RegisterPhase(shutdown.PhaseResources, ...)` for `dbPool.Close` / `memCache.Close`, followed by `mgr.Wait()`. Hook errors come back wrapped with the hook name.
 
 ## 5. Bounded Multi-Consumer Rate Limiting (`ratelimit`)
 

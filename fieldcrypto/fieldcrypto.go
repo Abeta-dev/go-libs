@@ -398,6 +398,11 @@ func (k *Keyring) Close() {
 
 // Encrypt encrypts plaintext using AES-256-GCM with a freshly generated CSPRNG
 // nonce and returns a version-prefixed base64 ciphertext.
+//
+// Encrypt binds no context, so a ciphertext copied from one row or column into
+// another still decrypts. Prefer EncryptWithAAD with a stable row identifier
+// (for example "users:42:phone"). For more than one previous key, use
+// cryptoutil.FieldCipher, which tags each ciphertext with a key ID.
 func (k *Keyring) Encrypt(plaintext string) (string, error) {
 	return k.EncryptWithAAD(plaintext, nil)
 }
@@ -429,7 +434,8 @@ func (k *Keyring) EncryptWithAAD(plaintext string, aad []byte) (string, error) {
 }
 
 // Decrypt decrypts a versioned ciphertext (or an unversioned legacy ciphertext
-// when WithLegacyKey is configured).
+// when WithLegacyKey is configured). It accepts only ciphertexts made without
+// AAD; see Encrypt.
 func (k *Keyring) Decrypt(ciphertext string) (string, error) {
 	return k.DecryptWithAAD(ciphertext, nil)
 }

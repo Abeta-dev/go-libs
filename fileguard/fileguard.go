@@ -155,7 +155,8 @@ func WithMaxZipEntries(n int) Option {
 	}
 }
 
-// WithMaxUncompressedBytes sets the maximum cumulative inflated byte count for a ZIP/OOXML archive.
+// WithMaxUncompressedBytes sets the maximum cumulative inflated byte count for a ZIP/OOXML archive
+// and for the PDF object streams inflated by the active-content scan.
 // Non-positive values are ignored.
 func WithMaxUncompressedBytes(n int64) Option {
 	return func(c *config) {
@@ -216,7 +217,8 @@ func WithTextMarkupPrefixBytes(n int) Option {
 	}
 }
 
-// WithMaxCompressionRatio sets the maximum uncompressed-to-compressed ratio permitted for archives.
+// WithMaxCompressionRatio sets the maximum uncompressed-to-compressed ratio permitted for archives
+// and, relative to the whole PDF, for the PDF object streams inflated by the active-content scan.
 // Non-positive, NaN, or infinite values are ignored.
 func WithMaxCompressionRatio(ratio float64) Option {
 	return func(c *config) {
@@ -300,9 +302,14 @@ func WithAllowLegacyOLE2(allow bool) Option {
 // objects are accepted: JavaScript (/JavaScript, /JS), launch actions (/Launch),
 // embedded files (/EmbeddedFile, /EmbeddedFiles, /GoToE), rich media (/RichMedia),
 // XFA forms (/XFA), and form submission or import actions (/SubmitForm, /ImportData).
-// Names written with #xx hex escapes are decoded before matching. Names inside
-// compressed object streams are not inspected, so this is a best-effort screen,
-// not a PDF sanitizer. Defaults to false (fail-closed).
+// Names written with #xx hex escapes are decoded before matching, and object
+// streams (/Type /ObjStm) are inflated, within WithMaxUncompressedBytes and
+// WithMaxCompressionRatio, and scanned too. The scan fails closed
+// (ErrUnsafeContent) on an object stream it cannot inspect: a filter other
+// than one inline /FlateDecode, a predictor, truncated zlib data, or any
+// object stream in an encrypted PDF. Other compressed streams (page content,
+// images) are not inflated, so this is a best-effort screen, not a PDF
+// sanitizer. Defaults to false (fail-closed).
 func WithAllowPDFActiveContent(allow bool) Option {
 	return func(c *config) {
 		c.allowPDFActiveContent = allow

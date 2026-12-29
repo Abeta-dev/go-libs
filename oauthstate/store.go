@@ -118,6 +118,8 @@ type stateEntry struct {
 // attacker must then outpace real users' round trips to the identity provider
 // to drop their states. Rate-limit the login-start endpoint per client as
 // well. WithRejectWhenFull restores the old refuse-when-full behavior.
+// Size WithMaxEntries well above your peak of concurrent pending logins, and
+// use ratelimit.New (keyed per client) on the login-start route.
 type MemoryStateStore struct {
 	nowFn          func() time.Time
 	maxEntries     int

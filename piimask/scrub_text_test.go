@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/abeta-dev/go-libs/piimask"
 )
@@ -113,11 +112,11 @@ func TestScrubText_FalsePositivesUTF8AndLinearTime(t *testing.T) {
 
 	// Adversarial 50 KiB repeated payload must complete rapidly in linear time (no O(N^2) prefix scan).
 	large := strings.Repeat("OTP is 482910 ", 3600)
-	start := time.Now()
+	assertLinearTime(t, "ScrubText(repeated OTP)", func(n int) func() {
+		in := strings.Repeat("OTP is 482910 ", n)
+		return func() { piimask.ScrubText(in) }
+	}, 900)
 	scrubbed, cats := piimask.ScrubText(large)
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("ScrubText(50 KiB adversarial) took %v, expected linear-time execution", elapsed)
-	}
 	if !strings.Contains(scrubbed, "[REDACTED_OTP]") || !slices.Equal(cats, []string{"otp_or_secret"}) {
 		t.Fatalf("ScrubText(50 KiB adversarial) unexpected categories: %v", cats)
 	}
@@ -201,11 +200,11 @@ func TestScrubTextWithOptions_Round2LinearSentinelAndWhatsAppSendQuery(t *testin
 	// 1. Adversarial 64 KiB PUA sentinel-poisoned input must finish in linear O(N) time
 	//    without O(N^2) CPU/memory amplification.
 	poisoned := "\uE000" + strings.Repeat("\uE001", 65536) + " email alice@example.com and \uE000"
-	start := time.Now()
+	assertLinearTime(t, "ScrubTextWithOptions(PUA poisoned)", func(n int) func() {
+		in := "\uE000" + strings.Repeat("\uE001", n) + " email alice@example.com and \uE000"
+		return func() { piimask.ScrubTextWithOptions(in, piimask.WithPlaceholder("[masked]")) }
+	}, 16384)
 	got, cats := piimask.ScrubTextWithOptions(poisoned, piimask.WithPlaceholder("[masked]"))
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("ScrubTextWithOptions(64 KiB PUA poisoned) took %v, expected linear O(N)", elapsed)
-	}
 	want := "\uE000" + strings.Repeat("\uE001", 65536) + " email [masked] and \uE000"
 	if got != want || !slices.Equal(cats, []string{"email"}) {
 		t.Fatalf("poisoned scrub mismatch: len=%d wantLen=%d cats=%v", len(got), len(want), cats)
@@ -293,12 +292,13 @@ func TestScrubTextWithOptions_WhatsAppShortAndInviteLinks(t *testing.T) {
 	}
 
 	// ReDoS / linear-time stress check on large adversarial WhatsApp link input.
-	adversarial := strings.Repeat("https://chat.whatsapp.com/"+strings.Repeat("A", 32)+"! wa.link/"+strings.Repeat("b", 16)+". ", 600)
-	start := time.Now()
+	unit := "https://chat.whatsapp.com/" + strings.Repeat("A", 32) + "! wa.link/" + strings.Repeat("b", 16) + ". "
+	adversarial := strings.Repeat(unit, 600)
+	assertLinearTime(t, "ScrubTextWithOptions(WhatsApp links)", func(n int) func() {
+		in := strings.Repeat(unit, n)
+		return func() { piimask.ScrubTextWithOptions(in, piimask.WithRedactContactLinks(true)) }
+	}, 150)
 	gotAdv, catsAdv := piimask.ScrubTextWithOptions(adversarial, piimask.WithRedactContactLinks(true))
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("adversarial WhatsApp link scan took %v, expected linear time", elapsed)
-	}
 	if !strings.Contains(gotAdv, "[REDACTED_CONTACT_LINK]") || !slices.Equal(catsAdv, []string{string(piimask.CategoryContactLink)}) {
 		t.Fatalf("adversarial WhatsApp link unexpected result: cats=%v", catsAdv)
 	}

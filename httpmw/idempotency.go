@@ -3,22 +3,18 @@
 package httpmw
 
 import (
-	"container/list"
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/abeta-dev/go-libs/idempotency"
 )
 
 // DefaultIdempotencyHeader is the default HTTP header inspected by Idempotency.
-const (
-	DefaultIdempotencyHeader        = "Idempotency-Key"
-	defaultMemoryIdempotencyMaxKeys = 10000
-)
+const DefaultIdempotencyHeader = "Idempotency-Key"
 
 // IdempotencyStatus represents the lifecycle state of a stored idempotency record.
 type IdempotencyStatus string
@@ -52,147 +48,128 @@ type IdempotencyStore interface {
 }
 
 // MemoryIdempotencyStore is a bounded, thread-safe in-memory IdempotencyStore
-// for local development, single-instance BFFs, and tests.
+// for local development, single-instance BFFs, and tests. It adapts
+// idempotency.MemoryStore to the IdempotencyStore port.
+//
+// In-progress locks expire after idempotency.DefaultLockTTL (30s), so a
+// crashed handler cannot block a key forever, and completed responses after
+// idempotency.DefaultResponseTTL (24h). At most
+// idempotency.DefaultMemoryMaxEntries records are kept: at capacity, expired
+// records go first, then the oldest completed response; live in-progress locks
+// are never evicted, and Lock returns idempotency.ErrStoreFull when they alone
+// fill the store. A zero-value MemoryIdempotencyStore is ready to use with
+// these defaults.
 type MemoryIdempotencyStore struct {
-	mu         sync.Mutex
-	records    map[string]*IdempotencyRecord
-	order      *list.List
-	elements   map[string]*list.Element
-	maxEntries int
+	once        sync.Once
+	store       *idempotency.MemoryStore
+	configured  bool
+	maxEntries  int
+	lockTTL     time.Duration
+	responseTTL time.Duration
+	now         func() time.Time
 }
 
-// NewMemoryIdempotencyStore creates an empty bounded thread-safe MemoryIdempotencyStore.
-func NewMemoryIdempotencyStore() *MemoryIdempotencyStore {
-	return &MemoryIdempotencyStore{
-		records:    make(map[string]*IdempotencyRecord),
-		order:      list.New(),
-		elements:   make(map[string]*list.Element),
-		maxEntries: defaultMemoryIdempotencyMaxKeys,
-	}
-}
+// MemoryIdempotencyOption configures a MemoryIdempotencyStore.
+type MemoryIdempotencyOption func(*MemoryIdempotencyStore)
 
-func (s *MemoryIdempotencyStore) initLocked() {
-	if s.records == nil {
-		s.records = make(map[string]*IdempotencyRecord)
-	}
-	if s.order == nil {
-		s.order = list.New()
-	}
-	if s.elements == nil {
-		s.elements = make(map[string]*list.Element)
-	}
-}
-
-func (s *MemoryIdempotencyStore) removeLocked(key string) {
-	delete(s.records, key)
-	if elem, ok := s.elements[key]; ok {
-		s.order.Remove(elem)
-		delete(s.elements, key)
-	}
-}
-
-func (s *MemoryIdempotencyStore) evictOldestLocked() {
-	limit := s.maxEntries
-	if limit <= 0 {
-		limit = defaultMemoryIdempotencyMaxKeys
-	}
-	for len(s.records) >= limit && s.order.Len() > 0 {
-		victim := s.findCompletedVictimLocked()
-		if victim == "" {
-			victim = s.order.Front().Value.(string)
-		}
-		s.removeLocked(victim)
-	}
-}
-
-func (s *MemoryIdempotencyStore) findCompletedVictimLocked() string {
-	for elem := s.order.Front(); elem != nil; elem = elem.Next() {
-		key := elem.Value.(string)
-		if rec, ok := s.records[key]; ok && rec.Status == IdempotencyStatusCompleted {
-			return key
+// WithMemoryIdempotencyLockTTL sets how long an in-progress lock is honoured.
+// Zero keeps locks until they are saved, unlocked or deleted (they are never
+// evicted, so stale locks can fill the store); negative values are ignored.
+func WithMemoryIdempotencyLockTTL(ttl time.Duration) MemoryIdempotencyOption {
+	return func(s *MemoryIdempotencyStore) {
+		if ttl >= 0 {
+			s.lockTTL = ttl
 		}
 	}
-	return ""
 }
+
+// WithMemoryIdempotencyResponseTTL sets how long a completed response is
+// replayed. Zero keeps responses until evicted; negative values are ignored.
+func WithMemoryIdempotencyResponseTTL(ttl time.Duration) MemoryIdempotencyOption {
+	return func(s *MemoryIdempotencyStore) {
+		if ttl >= 0 {
+			s.responseTTL = ttl
+		}
+	}
+}
+
+// NewMemoryIdempotencyStore creates an empty bounded thread-safe
+// MemoryIdempotencyStore with default lock and response TTLs.
+func NewMemoryIdempotencyStore(opts ...MemoryIdempotencyOption) *MemoryIdempotencyStore {
+	s := &MemoryIdempotencyStore{
+		configured:  true,
+		lockTTL:     idempotency.DefaultLockTTL,
+		responseTTL: idempotency.DefaultResponseTTL,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
+}
+
+// memoryStore builds the underlying idempotency.MemoryStore on first use.
+func (s *MemoryIdempotencyStore) memoryStore() *idempotency.MemoryStore {
+	s.once.Do(func() {
+		if !s.configured {
+			s.lockTTL, s.responseTTL = idempotency.DefaultLockTTL, idempotency.DefaultResponseTTL
+		}
+		maxEntries := s.maxEntries
+		if maxEntries <= 0 {
+			maxEntries = idempotency.DefaultMemoryMaxEntries
+		}
+		s.store = idempotency.NewMemoryStore(
+			idempotency.WithLockTTL(s.lockTTL),
+			idempotency.WithResponseTTL(s.responseTTL),
+			idempotency.WithMaxEntries(maxEntries),
+			idempotency.WithClock(s.now),
+		)
+	})
+	return s.store
+}
+
+var errEmptyIdempotencyKey = errors.New("httpmw: idempotency key cannot be empty")
 
 // Lock atomically claims key with IdempotencyStatusInProgress or returns an existing record.
-func (s *MemoryIdempotencyStore) Lock(_ context.Context, key string) (bool, *IdempotencyRecord, error) {
+func (s *MemoryIdempotencyStore) Lock(ctx context.Context, key string) (bool, *IdempotencyRecord, error) {
 	if key == "" {
-		return false, nil, errors.New("httpmw: idempotency key cannot be empty")
+		return false, nil, errEmptyIdempotencyKey
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.initLocked()
-	if existing, ok := s.records[key]; ok {
-		return true, cloneIdempotencyRecord(existing), nil
+	exists, rec, err := s.memoryStore().Lock(ctx, key)
+	if err != nil || rec == nil {
+		return exists, nil, err
 	}
-	s.evictOldestLocked()
-	s.records[key] = &IdempotencyRecord{Status: IdempotencyStatusInProgress}
-	s.elements[key] = s.order.PushBack(key)
-	return false, nil, nil
+	out := &IdempotencyRecord{Status: IdempotencyStatus(rec.Status)}
+	if rec.Response != nil {
+		resp := IdempotencyResponse(*rec.Response)
+		out.Response = &resp
+	}
+	return exists, out, nil
 }
 
 // Save stores the completed response for key.
-func (s *MemoryIdempotencyStore) Save(_ context.Context, key string, response IdempotencyResponse) error {
+func (s *MemoryIdempotencyStore) Save(ctx context.Context, key string, response IdempotencyResponse) error {
 	if key == "" {
-		return errors.New("httpmw: idempotency key cannot be empty")
+		return errEmptyIdempotencyKey
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.initLocked()
-	if _, exists := s.records[key]; !exists {
-		s.evictOldestLocked()
-		s.elements[key] = s.order.PushBack(key)
-	}
-	s.records[key] = &IdempotencyRecord{
-		Status:   IdempotencyStatusCompleted,
-		Response: cloneIdempotencyResponse(&response),
-	}
-	return nil
+	return s.memoryStore().Save(ctx, key, idempotency.Response(response))
 }
 
 // Unlock releases an in-progress lock without affecting completed records.
-func (s *MemoryIdempotencyStore) Unlock(_ context.Context, key string) error {
+func (s *MemoryIdempotencyStore) Unlock(ctx context.Context, key string) error {
 	if key == "" {
-		return errors.New("httpmw: idempotency key cannot be empty")
+		return errEmptyIdempotencyKey
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if existing, ok := s.records[key]; ok && existing.Status == IdempotencyStatusInProgress {
-		s.removeLocked(key)
-	}
-	return nil
+	return s.memoryStore().Unlock(ctx, key)
 }
 
 // Delete removes key regardless of status.
-func (s *MemoryIdempotencyStore) Delete(_ context.Context, key string) error {
+func (s *MemoryIdempotencyStore) Delete(ctx context.Context, key string) error {
 	if key == "" {
-		return errors.New("httpmw: idempotency key cannot be empty")
+		return errEmptyIdempotencyKey
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.removeLocked(key)
-	return nil
-}
-
-func cloneIdempotencyRecord(r *IdempotencyRecord) *IdempotencyRecord {
-	cp := &IdempotencyRecord{Status: r.Status}
-	if r.Response != nil {
-		cp.Response = cloneIdempotencyResponse(r.Response)
-	}
-	return cp
-}
-
-func cloneIdempotencyResponse(r *IdempotencyResponse) *IdempotencyResponse {
-	hdrs := make(map[string][]string, len(r.Headers))
-	for k, vals := range r.Headers {
-		hdrs[k] = slices.Clone(vals)
-	}
-	return &IdempotencyResponse{
-		StatusCode: r.StatusCode,
-		Headers:    hdrs,
-		Body:       slices.Clone(r.Body),
-	}
+	return s.memoryStore().Delete(ctx, key)
 }
 
 type idempotencyConfig struct {

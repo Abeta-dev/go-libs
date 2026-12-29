@@ -3,9 +3,11 @@
 package httpmw_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/abeta-dev/go-libs/httpmw"
 	"github.com/abeta-dev/go-libs/securityheaders"
@@ -29,4 +31,14 @@ func ExampleChain() {
 	fmt.Println(rec.Code, rec.Body.String())
 	// Output:
 	// 200 pong
+}
+
+func ExampleNewMemoryIdempotencyStore() {
+	store := httpmw.NewMemoryIdempotencyStore(
+		httpmw.WithMemoryIdempotencyLockTTL(10*time.Second),
+		httpmw.WithMemoryIdempotencyResponseTTL(time.Hour),
+	)
+	exists, _, _ := store.Lock(context.Background(), "order-42")
+	fmt.Println(exists)
+	// Output: false
 }

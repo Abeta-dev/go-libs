@@ -4,13 +4,18 @@ package httpmw
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"runtime/metrics"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/abeta-dev/go-libs/idempotency"
 )
 
 func TestInternalHardening_MetricsSampleAndMemoryIdempotencyBounds(t *testing.T) {
@@ -23,19 +28,16 @@ func TestInternalHardening_MetricsSampleAndMemoryIdempotencyBounds(t *testing.T)
 		t.Fatalf("expected 0 for KindBad metric sample, got %d", got)
 	}
 
-	// Bounded MemoryIdempotencyStore evicts oldest entries when capacity is reached.
-	store := &MemoryIdempotencyStore{
-		records:    make(map[string]*IdempotencyRecord),
-		maxEntries: 2,
-	}
+	// Bounded MemoryIdempotencyStore never evicts live in-progress locks: when
+	// they alone fill it, Lock fails with idempotency.ErrStoreFull.
+	store := &MemoryIdempotencyStore{maxEntries: 2}
 	_, _, _ = store.Lock(context.Background(), "k1")
 	_, _, _ = store.Lock(context.Background(), "k2")
-	_, _, _ = store.Lock(context.Background(), "k3") // evicts k1
-	if len(store.records) != 2 {
-		t.Fatalf("expected bounded len 2, got %d", len(store.records))
+	if _, _, err := store.Lock(context.Background(), "k3"); !errors.Is(err, idempotency.ErrStoreFull) {
+		t.Fatalf("expected ErrStoreFull with only live locks, got %v", err)
 	}
-	if _, ok := store.records["k1"]; ok {
-		t.Fatal("expected oldest key k1 to be evicted")
+	if exists, _, _ := store.Lock(context.Background(), "k1"); !exists {
+		t.Fatal("live lock k1 must not be evicted")
 	}
 
 	// Direct Save on a completely zero-value MemoryIdempotencyStore lazy-initializes safely.
@@ -45,9 +47,8 @@ func TestInternalHardening_MetricsSampleAndMemoryIdempotencyBounds(t *testing.T)
 	if err := zeroStore.Save(context.Background(), "fresh", IdempotencyResponse{StatusCode: 200}); err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}
-	if len(zeroStore.records) != 1 || zeroStore.order.Len() != 1 || len(zeroStore.elements) != 1 {
-		t.Fatalf("expected len 1 across records/order/elements, got %d/%d/%d",
-			len(zeroStore.records), zeroStore.order.Len(), len(zeroStore.elements))
+	if got := zeroStore.memoryStore().Len(); got != 1 {
+		t.Fatalf("expected 1 record, got %d", got)
 	}
 
 	// Active IN_PROGRESS lock is preferred to survive over COMPLETED entries at capacity.
@@ -59,7 +60,7 @@ func TestInternalHardening_MetricsSampleAndMemoryIdempotencyBounds(t *testing.T)
 	if exists, rec, err := prefStore.Lock(context.Background(), "active-lock"); err != nil || !exists || rec.Status != IdempotencyStatusInProgress {
 		t.Fatalf("active IN_PROGRESS lock was evicted ahead of completed entry: exists=%t rec=%+v err=%v", exists, rec, err)
 	}
-	if _, ok := prefStore.records["completed-entry"]; ok {
+	if exists, rec, _ := prefStore.Lock(context.Background(), "completed-entry"); exists && rec.Status == IdempotencyStatusCompleted {
 		t.Fatal("expected completed-entry to be evicted before active-lock")
 	}
 
@@ -77,13 +78,9 @@ func TestInternalHardening_MetricsSampleAndMemoryIdempotencyBounds(t *testing.T)
 	if err != nil || !exists || rec == nil || rec.Status != IdempotencyStatusInProgress {
 		t.Fatalf("live IN_PROGRESS lock for victim was evicted by ghost key: exists=%t rec=%+v err=%v", exists, rec, err)
 	}
-	if _, ok := ghostStore.records["k1"]; ok {
-		t.Fatal("expected oldest key k1 to be evicted instead of victim")
-	}
 	_ = ghostStore.Delete(context.Background(), "victim")
-	if ghostStore.order.Len() != len(ghostStore.records) || len(ghostStore.elements) != len(ghostStore.records) {
-		t.Fatalf("order/elements drift after Delete: records=%d order=%d elements=%d",
-			len(ghostStore.records), ghostStore.order.Len(), len(ghostStore.elements))
+	if got := ghostStore.memoryStore().Len(); got != 1 {
+		t.Fatalf("expected only k2 after Delete, got %d records", got)
 	}
 }
 
@@ -110,6 +107,11 @@ func TestInternalHardening_RecordRouteDoubleCheckAt512thRoute(t *testing.T) {
 		tracker.recordRoute(httptest.NewRequest(http.MethodGet, "/route-512", nil))
 	}()
 	<-entered
+	// Give the goroutine time to pass the lock-free routeCounts.Load and park on routeMu.Lock().
+	for range 64 {
+		runtime.Gosched()
+	}
+	time.Sleep(10 * time.Millisecond)
 	// Register /route-512 as the 512th tracked route before releasing routeMu.
 	c512 := &atomic.Uint64{}
 	c512.Store(1)
