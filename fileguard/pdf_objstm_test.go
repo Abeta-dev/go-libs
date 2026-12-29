@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/adler32"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -359,29 +360,34 @@ func TestPDFObjectSyntaxHelpers(t *testing.T) {
 }
 
 // assertLinear fails when quadrupling the input costs far more than four
-// times as much, which is what a quadratic scan does (about 16x). It compares
-// the fastest of several runs at each size rather than an absolute limit, so
-// a loaded or -race machine slows both sizes alike.
+// times as much, which is what a quadratic scan does (about 16x).
+// It times the two sizes back to back several times and takes the median of
+// the paired ratios rather than checking an absolute limit, so a loaded or
+// -race machine slows both sizes alike and a burst of load from parallel tests
+// that hits a few runs cannot fail it, while a real quadratic still does.
 func assertLinear(t *testing.T, name string, build func(n int) []byte, run func([]byte), n int) {
 	t.Helper()
 	if raceEnabled {
 		n /= 8
 	}
-	fastest := func(data []byte) time.Duration {
-		best := time.Duration(math.MaxInt64)
-		for range 3 {
-			start := time.Now()
-			run(data)
-			best = min(best, time.Since(start))
-		}
-		return max(best, time.Microsecond)
+	smallIn, largeIn := build(n), build(4*n)
+	timed := func(run func()) time.Duration {
+		start := time.Now()
+		run()
+		return max(time.Since(start), time.Microsecond) // never divide by a zero reading
 	}
-	small, large := fastest(build(n)), fastest(build(4*n))
-	if testing.Verbose() {
-		t.Logf("%s: %v -> %v", name, small, large)
+	ratios := make([]float64, 0, 11)
+	var large time.Duration
+	for range cap(ratios) {
+		small := timed(func() { run(smallIn) })
+		large = timed(func() { run(largeIn) })
+		ratios = append(ratios, float64(large)/float64(small))
 	}
-	if large > 5*time.Millisecond && large > 10*small {
-		t.Fatalf("%s: 4x input took %v vs %v (%.1fx), expected roughly linear growth", name, large, small, float64(large)/float64(small))
+	slices.Sort(ratios)
+	ratio := ratios[len(ratios)/2]
+	// Below a few milliseconds the ratio is mostly timer noise.
+	if large > 5*time.Millisecond && ratio > 10 {
+		t.Fatalf("%s: 4x input took %.1fx as long (median of %d paired runs), expected roughly linear growth", name, ratio, len(ratios))
 	}
 }
 
