@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-29
+
 ### Security
 - `hmacauth`: **Breaking** — `NewMiddleware` now accepts only the host-covering signature (`SignHTTPRequest` / `SignCanonicalRequest`) by default. Previously the older `SignRequestWithQuery` and `SignRequest` forms were also accepted unless `Config.RequireHostSignature` was set, so a request signed for one service was accepted by any other service sharing the secret. New `Config.AllowLegacySignatures` re-enables the older forms while clients migrate; it is ignored when `Config.SignedHeaders` is set. `Config.RequireHostSignature` is now the default and is deprecated. Clients that sign with the path-only form, including the kmp HmacRequestSigner up to kmp 0.13.0, are rejected until they move to the host-covering form or the server sets `AllowLegacySignatures`.
 - `deltasync`: **Breaking** — `MergeLWW` now stamps each accepted incoming record's `OriginDeviceID` with the authenticated `deviceID` argument by default, so a client cannot claim another device's identity to win tie-breaks or suppress echoes. Pass `WithStampOrigin(false)` to keep client-supplied values, for example when relaying records from a trusted peer. A blank `deviceID` is never stamped, so incoming origins are kept rather than wiped. The kmp sync engine still defaults to not stamping; a companion kmp change aligns it.
@@ -21,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `piimask` tests: the linear-time checks compare a 4x input against a 1x input (median of paired runs) instead of an absolute wall-clock limit, so they no longer fail on loaded or `-race` CI runners.
+- **Dependencies**: Upgraded `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.0` (#130).
 
 ### Deprecated
 - `hmacauth`: `Config.RequireHostSignature` (host-covering signatures are now required by default; use `Config.AllowLegacySignatures` to opt out during migration).
@@ -33,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/ARCHITECTURE.md`: The microservice example builds its cache with `WithCapacity` and `WithEvictionPolicy` and releases it with `Close` (the old snippet did not compile), and the `jwks`, `httpmw`, `fileguard` and `idempotency` rows now cover RS256, the memory idempotency store TTLs, object-stream scanning and `WithClock`. The same updates reach `README.md`, `AGENTS.md`, `llms.txt`, `docs/llms.txt`, `docs/index.html` and the skills.
 - `docs/CODEGRAPH.md`: Line coordinates for `cache`, `fileguard`, `httpmw` and `idempotency` symbols moved by this release are corrected (`EvictionLRU`, `EvictionLFU` and `EvictionFIFO` pointed into comments), and the symbol totals include the new exports.
 - `README.md`: Companion module versions now read `go-fintech-india` v0.17.0 and `go-app-kit` v0.28.0, as do `llms.txt`, `docs/llms.txt` and `docs/index.html`.
+- **Release `v0.26.0` Host-Signed `hmacauth` & Origin-Stamped `deltasync` Defaults, PDF `/ObjStm` Scan, TTL-Bounded `httpmw.MemoryIdempotencyStore`, SSE `reverseproxy` Probe Fix & Grounding Sync**: Synchronized `v0.26.0` (root module + dual-tag standalone submodule `telemetry/otlp/v0.26.0`) and the 70-package BOM (`57` Depth-0 pure internal leaves, `64` minimal-footprint leaves, `1958` root AST symbols + `76` `telemetry/otlp` exported symbols) across `CHANGELOG.md` (`#128`–`#131`), `README.md`, `AGENTS.md`, `SECURITY.md` (`0.26.x` active series), `TESTING_PARAMETERS.md`, `docs/FLOWS.md`, `docs/VERSIONING.md`, `docs/CODEGRAPH.md`, `docs/index.html`, `llms.txt` / `docs/llms.txt`, `skills/*/SKILL.md`, `telemetry/README.md`, `telemetry/otlp/README.md`, `.github/workflows/release.yml`, and `.github` agent instructions.
 
 ## [0.25.0] - 2026-12-28
 
@@ -688,4 +692,5 @@ Clean-slate architecture: No backward compatibility preserved. Legacy deprecated
 - Rate limiting: in-memory `TokenBucket` and `SlidingWindow` provided for single-node deployments; production multi-pod clusters should use `PGRateLimiter` for distributed PostgreSQL synchronization.
 - Packages in Early maturity tier: `cache`, `db`, `idempotency`, `logger`, `ratelimit`, `telemetry`, `clock`, `httpclient`.
 
+[0.26.0]: https://github.com/abeta-dev/go-libs/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/abeta-dev/go-libs/compare/v0.24.0...v0.25.0
