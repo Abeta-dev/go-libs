@@ -12,6 +12,7 @@ func FuzzVerify(f *testing.F) {
 	f.Add([]byte("hello plain text"), "text/plain")
 	f.Add([]byte("\x89PNG\r\n\x1a\n0123456789abcdef"), "image/png")
 	f.Add([]byte("%PDF-1.7\n%clean"), "application/pdf")
+	f.Add([]byte("%PDF-1.7\n5 0 obj << /Type /ObjStm /N 1 /First 4 /Filter /Fl /DP << /Predictor 1 >> >>\nstream\r\nx\x9c3T0P\xa8\xae\x06\x00\x05\xd5\x01\xd8\nendstream\n(a) <ab> % c\n"), "application/pdf")
 	f.Add([]byte("\xFF\xFE<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00"), "application/octet-stream")
 	f.Add([]byte("<details open ontoggle=alert(1)>"), "text/plain")
 	f.Add([]byte(`<input onfocus=alert(1) autofocus>`), "image/png")

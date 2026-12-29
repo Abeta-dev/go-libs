@@ -2,7 +2,10 @@
 
 package fileguard
 
-import "fmt"
+import (
+	"bytes"
+	"fmt"
+)
 
 // pdfActiveNames are PDF name objects that introduce executable or externally
 // loaded content: JavaScript actions, launch actions, embedded files, rich media
@@ -21,6 +24,8 @@ var pdfActiveNames = map[string]struct{}{
 	"ImportData":    {},
 	"GoToE":         {},
 }
+
+var pdfEndobjKeyword = []byte("endobj")
 
 // maxPDFNameLen bounds a scanned name token; longer names cannot match pdfActiveNames.
 const maxPDFNameLen = 32
@@ -84,9 +89,12 @@ func scanPDFName(data []byte, start int, buf *[maxPDFNameLen]byte) (n, end int, 
 // findPDFActiveName scans raw PDF bytes for a name object in pdfActiveNames,
 // decoding #xx hex escapes (so "/J#61vaScript" matches "/JavaScript"). Comments and
 // balanced literal strings "(...)" are skipped so ordinary text or URLs such as
-// "(https://example.com/Web/JavaScript)" do not false-positive, while unclosed '('
-// delimiters fail closed and are still scanned. Compressed object streams are
-// inflated and scanned separately by findPDFActiveNameInObjectStreams.
+// "(https://example.com/Web/JavaScript)" do not false-positive. A '(' that does not
+// close before the next endobj or endstream keyword (or EOF) fails closed: the
+// bytes up to that keyword are scanned raw, strings and comments included, and the
+// scan resumes there. Bounding strings that way keeps the scan linear; retrying
+// every later '(' to the end of the input was quadratic. Compressed object
+// streams are inflated and scanned separately by findPDFActiveNameInObjectStreams.
 func findPDFActiveName(data []byte) string {
 	var name [maxPDFNameLen]byte
 	for i := 0; i < len(data); i++ {
@@ -95,9 +103,14 @@ func findPDFActiveName(data []byte) string {
 			i = skipPDFComment(data, i)
 			continue
 		case '(':
-			if end, closed := skipPDFString(data, i); closed {
-				i = end
+			end, closed := skipPDFStringInObject(data, i)
+			if !closed {
+				if found := findPDFActiveNameRaw(data[i+1 : end]); found != "" {
+					return found
+				}
+				end--
 			}
+			i = end
 			continue
 		case '/':
 		default:
@@ -112,6 +125,44 @@ func findPDFActiveName(data []byte) string {
 		i = end - 1
 	}
 	return ""
+}
+
+// skipPDFStringInObject is skipPDFString bounded by the object it starts in: a
+// literal string that reaches an endobj or endstream keyword (or EOF) before it
+// closes is unclosed, and end is that keyword's index (or len(data)).
+func skipPDFStringInObject(data []byte, start int) (end int, closed bool) {
+	depth := 1
+	for i := start + 1; i < len(data); i++ {
+		switch data[i] {
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		case 'e':
+			if bytes.HasPrefix(data[i:], pdfEndobjKeyword) || bytes.HasPrefix(data[i:], pdfEndstreamKeyword) {
+				return i, false
+			}
+		}
+	}
+	return len(data), false
+}
+
+// findPDFActiveNameRaw returns the first active name in data without skipping
+// strings or comments.
+func findPDFActiveNameRaw(data []byte) string {
+	found := ""
+	pdfRawNames(data, func(name []byte) bool {
+		if _, active := pdfActiveNames[string(name)]; active {
+			found = string(name)
+		}
+		return found != ""
+	})
+	return found
 }
 
 // isPDFDelimiter reports whether c ends a PDF name token (whitespace or delimiter, ISO 32000-1 7.2.2).
@@ -142,7 +193,7 @@ func checkPDFActiveContent(data []byte, cfg config) error {
 	if name := findPDFActiveName(data); name != "" {
 		return fmt.Errorf("%w: PDF active content /%s", ErrUnsafeContent, name)
 	}
-	name, err := findPDFActiveNameInObjectStreams(data, cfg.maxUncompressedBytes)
+	name, err := findPDFActiveNameInObjectStreams(data, maxArchiveUncompressedBudget(int64(len(data)), cfg))
 	if err != nil {
 		return err
 	}
