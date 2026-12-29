@@ -8,18 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
-- `fileguard`: The PDF active-content screen now inflates FlateDecode object streams (`/Type /ObjStm`), where PDF 1.5+ files keep most objects, and rejects `/JavaScript`, `/Launch` and the other active names found inside. Inflation shares the `WithMaxUncompressedBytes` budget (`ErrZipBomb` past it), and an object stream with another filter, a filter chain or a predictor is rejected with `ErrUnsafeContent`.
-- `httpmw`: `NewMemoryIdempotencyStore` now expires in-progress locks after `idempotency.DefaultLockTTL` (30s) and completed responses after `idempotency.DefaultResponseTTL` (24h), matching the core `idempotency` store. New `WithMemoryIdempotencyLockTTL` and `WithMemoryIdempotencyResponseTTL` (0 keeps entries, as before); a zero-value `MemoryIdempotencyStore` keeps the old no-expiry behaviour.
+- `fileguard`: The PDF active-content screen now inflates object streams (`/Type /ObjStm`, or any stream dictionary with `/First`), where PDF 1.5+ files keep most objects, and rejects `/JavaScript`, `/Launch` and the other active names found inside. One forward pass tokenizes the file (comments, literal and hex strings included) and inflates each object stream with a reused zlib reader. It fails closed with `ErrUnsafeContent` on anything it cannot inspect: a filter other than one inline `/FlateDecode` (indirect, unknown or chained filters such as `[/FlateDecode /FlateDecode]`), indirect or predictor `/DecodeParms`/`/DP`, `/F`, non-inline `/N` or `/First`, truncated or corrupt zlib data, `endstream` inside the compressed bytes, object streams in a PDF with `/Encrypt`, header offsets that point inside a string or comment, and object-stream markers hidden in strings, comments or other stream data. Inflation is capped by `WithMaxUncompressedBytes` and `WithMaxCompressionRatio` (`ErrZipBomb` past either), and more than 10,000 object streams return `ErrZipBomb`. Encrypted PDFs that use object streams (common for permission-restricted PDFs) are now rejected unless `WithAllowPDFActiveContent(true)` is set. The raw active-name scan now bounds an unclosed `(` to its object (the next `endobj` or `endstream`) and scans those bytes raw, so it runs in linear time; it was quadratic, and a PDF of repeated `(` could pin a CPU for minutes.
+- `httpmw`: `MemoryIdempotencyStore` now adapts `idempotency.MemoryStore`, so it expires in-progress locks after `idempotency.DefaultLockTTL` (30s) and completed responses after `idempotency.DefaultResponseTTL` (24h), evicts expired records before live ones (it used to evict a live completed response while keeping an expired lock, letting a retried request run twice), moves re-saved keys to the back of the eviction order, honours context cancellation, and returns `idempotency.ErrStoreFull` instead of evicting a live in-progress lock. New `WithMemoryIdempotencyLockTTL` and `WithMemoryIdempotencyResponseTTL` (0 keeps entries; negative values are ignored). A zero-value `MemoryIdempotencyStore` uses the same defaults.
+
+### Added
+- `idempotency`: `WithClock` sets the clock `MemoryStore` uses to judge expiry.
 
 ### Documentation
 - `cache`: `EvictionSampledLRU` godoc and README now say it ranks by insertion time (approximate FIFO) and costs O(n) per eviction at capacity, and point to `EvictionLRU`. The root README cache example used a policy constant that does not exist and a positional capacity; it now uses `WithCapacity`.
 - `fieldcrypto`: `Encrypt` godoc explains that it binds no context and points to `EncryptWithAAD`, and to `cryptoutil.FieldCipher` for multi-key rotation.
 - `oauthstate`: `MemoryStateStore` and the README explain how an unauthenticated login-start flood evicts pending states and how to size and rate-limit it.
-- `docs/VERSIONING.md`: "Stable" no longer claims a frozen API while the module is v0.x, and the `jwks` row lists RS256, https-only URLs and the stale-key cap.
+- `docs/VERSIONING.md`: "Stable" no longer claims a frozen API while the module is v0.x, says breaking changes are listed under `### Removed (BREAKING)` or `### Changed`, and the `jwks` row lists RS256, https-only URLs and the stale-key cap.
+- `docs/ARCHITECTURE.md`: The microservice example builds its cache with `WithCapacity` and `WithEvictionPolicy` and releases it with `Close` (the old snippet did not compile), and the `jwks`, `httpmw`, `fileguard` and `idempotency` rows now cover RS256, the memory idempotency store TTLs, object-stream scanning and `WithClock`. The same updates reach `README.md`, `AGENTS.md`, `llms.txt`, `docs/llms.txt`, `docs/index.html` and the skills.
+- `docs/CODEGRAPH.md`: Line coordinates for `cache`, `fileguard`, `httpmw` and `idempotency` symbols moved by this release are corrected (`EvictionLRU`, `EvictionLFU` and `EvictionFIFO` pointed into comments), and the symbol totals include the new exports.
+- `README.md`: Companion module versions now read `go-fintech-india` v0.17.0 and `go-app-kit` v0.28.0, as do `llms.txt`, `docs/llms.txt` and `docs/index.html`.
 
 ### Changed
-- `piimask` tests: the linear-time checks compare a 4x input against a 1x input instead of an absolute wall-clock limit, so they no longer fail on loaded or `-race` CI runners.
-
+- `piimask` tests: the linear-time checks compare a 4x input against a 1x input (median of paired runs) instead of an absolute wall-clock limit, so they no longer fail on loaded or `-race` CI runners.
 
 ## [0.25.0] - 2026-12-28
 

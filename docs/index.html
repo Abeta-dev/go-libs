@@ -1696,8 +1696,8 @@ func main() {
       </div>
       <div class="footer-ecosystem" aria-label="Abeta Go Ecosystem">
         <a href="https://github.com/abeta-dev/go-libs" target="_blank" rel="noopener">go-libs v0.25.0</a>
-        <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.7.1</a>
-        <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.9.3</a>
+        <a href="https://github.com/abeta-dev/go-fintech-india" target="_blank" rel="noopener">go-fintech-india v0.17.0</a>
+        <a href="https://github.com/abeta-dev/go-app-kit" target="_blank" rel="noopener">go-app-kit v0.28.0</a>
         <a href="https://github.com/abeta-dev/cloud-native-observability" target="_blank" rel="noopener">cloud-native-observability v0.5.1</a>
       </div>
       <p>© 2026 Abeta Dev. Released under the MIT License. Built for Go 1.26+ cloud-native microservices.</p>
@@ -1905,8 +1905,8 @@ func main() {
         name: "fileguard",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in header-only image polyglot scan, prefix-only text/CSV screening, legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML/PHP masquerades, per-entry & cumulative ZIP/OOXML zip-bombs, ZipSlip traversal, and macros.",
-        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxZipEntryBytes", "WithImagePolyglotScanBytes", "WithTextMarkupPrefixBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2"]
+        desc: "Zero-dependency deep upload content verifier and lossless JPEG/PNG EXIF metadata stripper sniffing magic bytes, supporting opt-in header-only image polyglot scan, prefix-only text/CSV screening, legacy OLE2 & single-byte CSV, text/csv compatibility, and strict HTTP(S) OOXML hyperlinks while blocking active SVG/HTML/XML/PHP masquerades, per-entry & cumulative ZIP/OOXML zip-bombs, ZipSlip traversal, macros, and PDF active content, including names in /ObjStm object streams inflated by a fail-closed forward scan.",
+        exports: ["Verify", "New", "Verifier", "Result", "StripImageMetadata", "ErrMalformedImage", "WithMaxPayloadBytes", "WithMaxZipEntries", "WithMaxUncompressedBytes", "WithMaxZipEntryBytes", "WithImagePolyglotScanBytes", "WithTextMarkupPrefixBytes", "WithMaxCompressionRatio", "WithAllowedMIMEs", "WithAllowExternalOOXMLHyperlinks", "WithAllowLegacySingleByteCSV", "WithAllowLegacyOLE2", "WithAllowPDFActiveContent"]
       },
       {
         name: "forwardauth",
@@ -1961,8 +1961,8 @@ func main() {
         name: "httpmw",
         category: "framework",
         coverage: "100.0%",
-        desc: "Zero-Gin, zero-pgx, zero-OTel stdlib net/http middleware suite (SLI MetricsTracker, RequireTenant, filtered Logger, LoopbackOnly, hardened EdgeCache, zero-pgx Idempotency, ErrorWriter, Timeout, RequireFeature, ImpersonationGuard, Recovery, ETag, LoopbackGuard, SSE) with full ginmw parity.",
-        exports: ["Chain", "Use", "ErrorWriter", "LoopbackOnly", "EdgeCache", "ShouldEdgeCacheResponseWithConfig", "Idempotency", "NewMetricsTracker", "WithRuntimeMetrics", "Timeout", "RequireFeature", "ImpersonationGuard", "Logger", "Recovery", "REDMetrics", "MetricsEndpoint", "ETag", "LoopbackGuard", "RequireTenant", "SSE"]
+        desc: "Zero-Gin, zero-pgx, zero-OTel stdlib net/http middleware suite (SLI MetricsTracker, RequireTenant, filtered Logger, LoopbackOnly, hardened EdgeCache, zero-pgx Idempotency with a TTL-bounded MemoryIdempotencyStore adapting idempotency.MemoryStore, ErrorWriter, Timeout, RequireFeature, ImpersonationGuard, Recovery, ETag, LoopbackGuard, SSE) with full ginmw parity.",
+        exports: ["Chain", "Use", "ErrorWriter", "LoopbackOnly", "EdgeCache", "ShouldEdgeCacheResponseWithConfig", "Idempotency", "NewMemoryIdempotencyStore", "WithMemoryIdempotencyLockTTL", "WithMemoryIdempotencyResponseTTL", "NewMetricsTracker", "WithRuntimeMetrics", "Timeout", "RequireFeature", "ImpersonationGuard", "Logger", "Recovery", "REDMetrics", "MetricsEndpoint", "ETag", "LoopbackGuard", "RequireTenant", "SSE"]
       },
       {
         name: "httputil",
@@ -1976,7 +1976,7 @@ func main() {
         category: "http",
         coverage: "100.0%",
         desc: "Two-phase HTTP request deduplication with tenant-scoped WithKeyScope, bounded WithMaxResponseBytes, Unwrap() response tracking, and in-memory store.",
-        exports: ["Store", "MemoryStore", "NewMemoryStore", "Middleware", "WithKeyScope", "WithMaxResponseBytes", "Record", "Response"]
+        exports: ["Store", "MemoryStore", "NewMemoryStore", "WithClock", "Middleware", "WithKeyScope", "WithMaxResponseBytes", "Record", "Response"]
       },
       {
         name: "idempotency/pgstore",
@@ -2003,8 +2003,8 @@ func main() {
         name: "jwks",
         category: "security",
         coverage: "100.0%",
-        desc: "Thread-safe cached ECDSA P-256 JWKS public key resolver with stale-on-error fallback.",
-        exports: ["Resolver", "NewResolver", "GetECPublicKey"]
+        desc: "Thread-safe cached ES256 (ECDSA P-256) and RS256 (RSA >= 2048-bit) JWKS public key resolver with https-only URLs and a bounded stale-on-error fallback.",
+        exports: ["Resolver", "NewResolver", "GetECPublicKey", "GetRSAPublicKey", "GetPublicKey", "MinRSAKeyBits", "WithAllowInsecureHTTP", "WithMaxStaleAge"]
       },
       {
         name: "logger",

@@ -24,7 +24,7 @@ This document outlines the versioning guarantees, breaking change communication 
 
 Not all packages in `go-libs` have the same degree of API finality. To help engineering teams evaluate production risk without guessing, packages are classified into three tiers:
 
-- **Stable**: No breaking changes are planned. High test coverage (typically >= 90%) and used in production. While `go-libs` is v0.x, a minor release can still change a Stable package's API or defaults; every such change is listed under **Breaking** in `CHANGELOG.md` and old APIs follow the deprecation window below.
+- **Stable**: No breaking changes are planned. High test coverage (typically >= 90%) and used in production. While `go-libs` is v0.x, a minor release can still change a Stable package's API or defaults; every such change is listed in `CHANGELOG.md` under `### Removed (BREAKING)` or `### Changed` (Section 1), and a removed API first goes through the `N + 2` minor-release deprecation window described there.
 - **Early**: Production-ready implementation that has undergone recent surface consolidation or is subject to ergonomic refinements based on community feedback.
 - **Experimental / Deprecated**: Transitional APIs that may be superseded by standard CNCF/Go patterns or scheduled for deprecation.
 

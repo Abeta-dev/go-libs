@@ -217,7 +217,8 @@ func WithTextMarkupPrefixBytes(n int) Option {
 	}
 }
 
-// WithMaxCompressionRatio sets the maximum uncompressed-to-compressed ratio permitted for archives.
+// WithMaxCompressionRatio sets the maximum uncompressed-to-compressed ratio permitted for archives
+// and, relative to the whole PDF, for the PDF object streams inflated by the active-content scan.
 // Non-positive, NaN, or infinite values are ignored.
 func WithMaxCompressionRatio(ratio float64) Option {
 	return func(c *config) {
@@ -301,10 +302,12 @@ func WithAllowLegacyOLE2(allow bool) Option {
 // objects are accepted: JavaScript (/JavaScript, /JS), launch actions (/Launch),
 // embedded files (/EmbeddedFile, /EmbeddedFiles, /GoToE), rich media (/RichMedia),
 // XFA forms (/XFA), and form submission or import actions (/SubmitForm, /ImportData).
-// Names written with #xx hex escapes are decoded before matching, and
-// FlateDecode object streams (/Type /ObjStm) are inflated, within
-// WithMaxUncompressedBytes, and scanned too; an object stream with any other
-// filter or a predictor is rejected. Other compressed streams (page content,
+// Names written with #xx hex escapes are decoded before matching, and object
+// streams (/Type /ObjStm) are inflated, within WithMaxUncompressedBytes and
+// WithMaxCompressionRatio, and scanned too. The scan fails closed
+// (ErrUnsafeContent) on an object stream it cannot inspect: a filter other
+// than one inline /FlateDecode, a predictor, truncated zlib data, or any
+// object stream in an encrypted PDF. Other compressed streams (page content,
 // images) are not inflated, so this is a best-effort screen, not a PDF
 // sanitizer. Defaults to false (fail-closed).
 func WithAllowPDFActiveContent(allow bool) Option {
