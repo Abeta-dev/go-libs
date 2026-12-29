@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — `go-libs` (`github.com/abeta-dev/go-libs`)
 
-`go-libs` is a single-module Go Bill of Materials (`v0.25.0`, `Go 1.26.0`, **70 focused packages**, **1958 exported AST symbols**, **100.0% statement coverage**, zero business domain logic) plus an opt-in standalone `telemetry/otlp` submodule (`telemetry/otlp/go.mod`).
+`go-libs` is a single-module Go Bill of Materials (`v0.26.0`, `Go 1.26.0`, **70 focused packages**, **1958 exported AST symbols**, **100.0% statement coverage**, zero business domain logic) plus an opt-in standalone `telemetry/otlp` submodule (`telemetry/otlp/go.mod`).
 
 ## Mandatory 6-Step Grounding Order
 
