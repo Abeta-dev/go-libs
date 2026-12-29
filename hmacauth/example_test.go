@@ -36,7 +36,7 @@ func ExampleNewMiddleware() {
 	req.RemoteAddr = "100.64.0.10:52000"
 	req.Header.Set(hmacauth.DefaultTimestampHeader, ts)
 	req.Header.Set(hmacauth.DefaultNonceHeader, nonce)
-	req.Header.Set(hmacauth.DefaultSignatureHeader, hmacauth.SignRequest("shared-sync-secret", http.MethodPost, "/api/sync", ts, nonce, body))
+	req.Header.Set(hmacauth.DefaultSignatureHeader, hmacauth.SignHTTPRequest("shared-sync-secret", req, nil, ts, nonce, body))
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -50,7 +50,7 @@ func ExampleSignHTTPRequest() {
 	signed := []string{"X-Tenant-ID"}
 	mw, err := hmacauth.NewMiddleware(hmacauth.Config{
 		Secret:        "shared-sync-secret",
-		SignedHeaders: signed, // implies RequireHostSignature
+		SignedHeaders: signed, // header values are signed along with the host
 		Now:           func() time.Time { return fixedNow },
 	})
 	if err != nil {

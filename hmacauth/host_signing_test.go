@@ -42,8 +42,10 @@ func serve(h http.Handler, req *http.Request) int {
 func TestMiddleware_HostIsSigned(t *testing.T) {
 	t.Parallel()
 
-	for _, required := range []bool{false, true} {
-		h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: required})
+	// The host is verified both in the default strict mode and when older
+	// signature forms are allowed during a migration.
+	for _, allowLegacy := range []bool{false, true} {
+		h, now := newSignedHandler(t, hmacauth.Config{AllowLegacySignatures: allowLegacy})
 		ts := strconv.FormatInt(now.Unix(), 10)
 		body := `{"amount":5}`
 		sign := func(r *http.Request) string {
@@ -52,7 +54,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 
 		ok := hostRequest("payments.internal", "/transfer?to=alice", ts, "h1", nil, body, sign)
 		if code := serve(h, ok); code != http.StatusOK {
-			t.Fatalf("required=%v: host-covering signature rejected on its own host: %d", required, code)
+			t.Fatalf("allowLegacy=%v: host-covering signature rejected on its own host: %d", allowLegacy, code)
 		}
 
 		// A request signed for payments.internal, sent to ledger.internal.
@@ -62,7 +64,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 			return hmacauth.SignHTTPRequest(qSecret, c, nil, ts, "h2", []byte(body))
 		})
 		if code := serve(h, replay); code != http.StatusUnauthorized {
-			t.Fatalf("required=%v: signature for payments.internal accepted on ledger.internal: %d", required, code)
+			t.Fatalf("allowLegacy=%v: signature for payments.internal accepted on ledger.internal: %d", allowLegacy, code)
 		}
 
 		// Host matching is case-insensitive and ignores a trailing dot.
@@ -72,7 +74,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 			return hmacauth.SignHTTPRequest(qSecret, c, nil, ts, "h3", []byte(body))
 		})
 		if code := serve(h, mixed); code != http.StatusOK {
-			t.Fatalf("required=%v: canonical host spelling rejected: %d", required, code)
+			t.Fatalf("allowLegacy=%v: canonical host spelling rejected: %d", allowLegacy, code)
 		}
 	}
 }
@@ -80,7 +82,7 @@ func TestMiddleware_HostIsSigned(t *testing.T) {
 func TestMiddleware_EmptyHostFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: true})
+	h, now := newSignedHandler(t, hmacauth.Config{})
 	ts := strconv.FormatInt(now.Unix(), 10)
 
 	// HTTP/1.0-style request with empty Host or whitespace-only Host must fail closed with 401 INVALID_SIGNATURE.
@@ -104,21 +106,27 @@ func TestMiddleware_EmptyHostFailsClosed(t *testing.T) {
 	}
 }
 
-func TestMiddleware_RequireHostSignatureRejectsOlderForms(t *testing.T) {
+func TestMiddleware_OlderFormsRejectedUnlessAllowed(t *testing.T) {
 	t.Parallel()
 
-	legacy := func(required bool) (int, int) {
-		h, now := newSignedHandler(t, hmacauth.Config{RequireHostSignature: required})
+	legacy := func(cfg hmacauth.Config) (int, int) {
+		h, now := newSignedHandler(t, cfg)
 		ts := strconv.FormatInt(now.Unix(), 10)
 		withQuery := hmacauth.SignRequestWithQuery(qSecret, http.MethodPost, "/sync", "a=1", ts, "l1", nil)
 		pathOnly := hmacauth.SignRequest(qSecret, http.MethodPost, "/sync", ts, "l2", nil)
 		return sendSigned(h, "/sync?a=1", ts, "l1", withQuery), sendSigned(h, "/sync", ts, "l2", pathOnly)
 	}
-	if q, p := legacy(false); q != http.StatusOK || p != http.StatusOK {
-		t.Fatalf("older forms must keep working by default, got %d and %d", q, p)
+	if q, p := legacy(hmacauth.Config{}); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
+		t.Fatalf("older forms must be rejected by default, got %d and %d", q, p)
 	}
-	if q, p := legacy(true); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
-		t.Fatalf("older forms must be rejected when host signing is required, got %d and %d", q, p)
+	if q, p := legacy(hmacauth.Config{AllowLegacySignatures: true}); q != http.StatusOK || p != http.StatusOK {
+		t.Fatalf("older forms must work with AllowLegacySignatures, got %d and %d", q, p)
+	}
+	if q, p := legacy(hmacauth.Config{AllowLegacySignatures: true, RequireHostSignature: true}); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
+		t.Fatalf("deprecated RequireHostSignature must still override AllowLegacySignatures, got %d and %d", q, p)
+	}
+	if q, p := legacy(hmacauth.Config{AllowLegacySignatures: true, SignedHeaders: []string{"X-Tenant-ID"}}); q != http.StatusUnauthorized || p != http.StatusUnauthorized {
+		t.Fatalf("SignedHeaders must reject older forms even with AllowLegacySignatures, got %d and %d", q, p)
 	}
 }
 
@@ -177,7 +185,7 @@ func TestMiddleware_SignedHeaders(t *testing.T) {
 		t.Fatalf("comma-joined header accepted for multi-value signature: %d", code)
 	}
 
-	// SignedHeaders implies RequireHostSignature: older forms are rejected.
+	// SignedHeaders always rejects the older forms.
 	legacy := hmacauth.SignRequest(qSecret, http.MethodPost, "/orders", ts, "s6", nil)
 	if code := sendSigned(h, "/orders", ts, "s6", legacy); code != http.StatusUnauthorized {
 		t.Fatalf("path-only signature accepted with SignedHeaders set: %d", code)

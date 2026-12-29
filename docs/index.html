@@ -1870,8 +1870,8 @@ func main() {
         name: "deltasync",
         category: "primitives",
         coverage: "100.0%",
-        desc: "Generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with deterministic tombstone-safe conflict resolution.",
-        exports: ["Record", "MergeStats", "MergeResult", "MergeLWW", "PruneTombstones"]
+        desc: "Generic bidirectional Last-Write-Wins (LWW) delta synchronization engine with deterministic tombstone-safe conflict resolution, far-future clock-skew clamping, and server-side origin stamping by default.",
+        exports: ["Record", "MergeStats", "MergeResult", "MergeLWW", "PruneTombstones", "MergeOption", "WithMaxClockSkew", "WithClock", "WithStampOrigin", "DefaultMaxClockSkew"]
       },
       {
         name: "env",
@@ -1947,8 +1947,8 @@ func main() {
         name: "hmacauth",
         category: "security",
         coverage: "100.0%",
-        desc: "Zero-dependency canonical HMAC-SHA256 request signing covering host, path, canonical query, and injective count-prefixed signed headers, bounded anti-replay NonceStore, and private/Tailscale peer guard.",
-        exports: ["SignHTTPRequest", "SignCanonicalRequest", "VerifyCanonicalRequest", "CanonicalRequest", "CanonicalHost", "ErrInvalidSignedHeader", "SignRequestWithQuery", "VerifySignatureWithQuery", "CanonicalQuery", "SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "ReplayGuard", "IsPrivateOrTailscaleIP", "NewMiddleware"]
+        desc: "Zero-dependency canonical HMAC-SHA256 request signing covering host, path, canonical query, and injective count-prefixed signed headers (the only form NewMiddleware accepts by default; older forms need AllowLegacySignatures), bounded anti-replay NonceStore, and private/Tailscale peer guard.",
+        exports: ["SignHTTPRequest", "SignCanonicalRequest", "VerifyCanonicalRequest", "CanonicalRequest", "CanonicalHost", "ErrInvalidSignedHeader", "SignRequestWithQuery", "VerifySignatureWithQuery", "CanonicalQuery", "SignRequest", "VerifySignature", "NonceStore", "NewNonceStore", "ReplayGuard", "IsPrivateOrTailscaleIP", "Config", "NewMiddleware"]
       },
       {
         name: "httpclient",

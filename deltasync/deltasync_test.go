@@ -60,7 +60,9 @@ func TestMergeLWW_ResolutionTieBreakersOutgoingAndCursor(t *testing.T) {
 	}
 
 	allowed := map[string]struct{}{"note": {}}
-	res := deltasync.MergeLWW(local, incoming, "dev-b", 100, allowed)
+	// Origins are set per record to exercise the device tie-breaker, as a
+	// trusted relay would; the default stamps them all as "dev-b".
+	res := deltasync.MergeLWW(local, incoming, "dev-b", 100, allowed, deltasync.WithStampOrigin(false))
 
 	// Verify caller map was not mutated
 	if _, mutated := local["brand-new"]; mutated {
