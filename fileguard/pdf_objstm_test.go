@@ -144,6 +144,8 @@ func TestVerify_AcceptsBenignObjectStreams(t *testing.T) {
 		"unclosed paren at end": []byte("%PDF-1.7\n/First (abc"),
 		"empty object stream":   pdfWithObjStm("/Type /ObjStm /N 0 /First 0 /Filter /Fl", deflate(t, "")),
 		"xref stream":           append(pdfWithObjStm(objStmDict, benign), pdfWithObjStm("/Type /XRef /W [1 2 1] /Index [0 6] /Size 6 /Filter /FlateDecode /DecodeParms << /Columns 4 /Predictor 12 >>", deflate(t, "\x02\x01\x00\x10\xff"))...),
+		"prose object keyword":  pdfWith("/Type /Outlines /First 4 0 R /Title (An object with objective /First) /Note (obj12)"),
+		"large non-objstm dict": pdfWith("/Type /Outlines /First 4 0 R >>\n2 0 obj << /Length 5" + strings.Repeat(" /K 1", (maxPDFObjStmDictBytes/5)*3) + " >>\nstream\nhello\nendstream"),
 	}
 	for name, data := range cases {
 		if _, err := Verify(data, "application/pdf"); err != nil {
@@ -190,46 +192,66 @@ func TestVerify_ObjectStreamFailsClosed(t *testing.T) {
 	t.Parallel()
 
 	payload := deflate(t, "3 0 << /Type /Page >>")
+	jsPayload := hiddenJS(t)
+	stringSplit := fmt.Appendf(nil,
+		"%%PDF-1.7\n1 0 obj\n<< /A (\n2 0 obj\n%% ) /B (\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream\nendobj\n) >>\nendobj\ntrailer << /Root 1 0 R >>\n%%%%EOF\n",
+		len(jsPayload), jsPayload,
+	)
+	streamSplit := fmt.Appendf(nil,
+		"%%PDF-1.7\n1 0 obj\n<< /Length 99 >>\nstream\n2 0 obj\n%% endstream << /B (\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream\nendobj\n) >>\nendobj\ntrailer << /Root 1 0 R >>\n%%%%EOF\n",
+		len(jsPayload), jsPayload,
+	)
+	encryptedSplit := append(append([]byte{}, stringSplit...), "trailer << /Encrypt 9 0 R >>"...)
 	cases := map[string][]byte{
-		"lzw filter":             pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter /LZWDecode", payload),
-		"filter chain":           pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter [/ASCII85Decode /FlateDecode]", payload),
-		"double flate":           pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter [/FlateDecode /FlateDecode]", doubleDeflate(t, jsObjects)),
-		"double abbreviated":     pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter [/Fl /Fl]", doubleDeflate(t, jsObjects)),
-		"indirect filter":        pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter 6 0 R", payload),
-		"filter number":          pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter 6", payload),
-		"predictor":              pdfWithObjStm(objStmDict+" /DecodeParms << /Predictor 12 >>", payload),
-		"indirect decode parms":  pdfWithObjStm(objStmDict+" /DecodeParms 7 0 R", payload),
-		"indirect dp":            pdfWithObjStm(objStmDict+" /DP 7 0 R", payload),
-		"decode parms array":     pdfWithObjStm(objStmDict+" /DecodeParms [<< >>]", payload),
-		"indirect predictor":     pdfWithObjStm(objStmDict+" /DecodeParms << /Predictor 8 0 R >>", payload),
-		"malformed decode parms": pdfWithObjStm(objStmDict+" /DecodeParms << 12 >>", payload),
-		"external data":          pdfWithObjStm(objStmDict+" /F (data.bin)", payload),
-		"indirect first":         pdfWithObjStm("/Type /ObjStm /N 1 /First 8 0 R /Filter /Fl", payload),
-		"missing n":              pdfWithObjStm("/Type /ObjStm /First 4 /Filter /Fl", payload),
-		"duplicate n":            pdfWithObjStm(objStmDict+" /N 1", payload),
-		"negative first":         pdfWithObjStm("/Type /ObjStm /N 1 /First -4 /Filter /Fl", payload),
-		"malformed dict":         pdfWithObjStm("/Type /ObjStm 5 /N 1 /First 4", payload),
-		"dangling key":           pdfWithObjStm("/N 1 /First 4 /Type", payload),
-		"unbalanced value":       pdfWithObjStm("/N 1 /First 4 /K [ /A", payload),
-		"mismatched value":       pdfWithObjStm("/N 1 /First 4 /K [ << ] >>", payload),
-		"stray value":            pdfWithObjStm("/N 1 /First 4 /K )", payload),
-		"not zlib":               pdfWithObjStm(objStmDict, []byte("definitely not zlib")),
-		"corrupt zlib":           pdfWithObjStm(objStmDict, append(payload[:2:2], bytes.Repeat([]byte{0xff}, 16)...)),
-		"truncated zlib":         pdfWithObjStm(objStmDict, payload[:len(payload)-4]),
-		"second stream not zlib": append(pdfWithObjStm(objStmDict, payload), pdfWithObjStm(objStmDict, []byte("nope"))...),
-		"embedded endstream":     pdfWithObjStm(objStmDict, zlibWithStoredPrefix(t, "3 0 % endstream\n", jsObjects)),
-		"encrypted":              append(pdfWithObjStm("/Type /ObjStm /N 1 /First 4", []byte("3 0 << >>")), "trailer << /Encrypt 9 0 R >>"...),
-		"stream without dict":    pdfWith("/First 4 0 R >>\n2 0 obj /Length 5 stream\nabc\nendstream"),
-		"stream after close":     pdfWith("/First 4 0 R >> >>\nstream\nabc\nendstream"),
-		"hidden in string":       pdfWith("/First 4 0 R /T (9 0 obj << /Type /ObjStm >> stream\nx)"),
-		"hidden in comment":      pdfWith("/First 4 0 R >>\n% 9 0 obj << /Type /ObjStm >>\nstream\nx"),
-		"hidden in hex string":   pdfWith("/First 4 0 R /T <9 0 obj /ObjStm>"),
-		"hidden in stream data":  pdfWithObjStm("/Length 99", []byte("9 0 obj << /Type /ObjStm /N 1 /First 4 /Filter /Fl >> stream\n")),
-		"hidden in zlib data":    pdfWithObjStm(objStmDict, zlibWithStoredPrefix(t, "3 0 9 0 obj /ObjStm ", "<< >>")),
-		"hidden in objstm":       pdfWithObjStm("/Type /ObjStm /N 1 /First 4", []byte("3 0 9 0 obj << /Type /ObjStm >>")),
-		"hidden after unclosed":  []byte("%PDF-1.7\n/First (9 0 obj /ObjStm"),
-		"hidden after open hex":  []byte("%PDF-1.7\n/First <9 0 obj /ObjStm"),
-		"nested too deeply":      pdfWith("/First 4 0 R " + strings.Repeat("<<", maxPDFDictDepth+1)),
+		"lzw filter":              pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter /LZWDecode", payload),
+		"filter chain":            pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter [/ASCII85Decode /FlateDecode]", payload),
+		"double flate":            pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter [/FlateDecode /FlateDecode]", doubleDeflate(t, jsObjects)),
+		"double abbreviated":      pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter [/Fl /Fl]", doubleDeflate(t, jsObjects)),
+		"duplicate filter null":   pdfWithObjStm("/Type /ObjStm /N 0 /First 0 /Filter /FlateDecode /Filter null", jsPayload),
+		"duplicate filter array":  pdfWithObjStm("/Type /ObjStm /N 0 /First 0 /Filter /FlateDecode /Filter []", jsPayload),
+		"duplicate decode parms":  pdfWithObjStm(objStmDict+" /DecodeParms null /DecodeParms null", payload),
+		"duplicate dp alias":      pdfWithObjStm(objStmDict+" /DecodeParms << /Columns 4 >> /DP null", payload),
+		"indirect filter":         pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter 6 0 R", payload),
+		"filter number":           pdfWithObjStm("/Type /ObjStm /N 1 /First 4 /Filter 6", payload),
+		"predictor":               pdfWithObjStm(objStmDict+" /DecodeParms << /Predictor 12 >>", payload),
+		"indirect decode parms":   pdfWithObjStm(objStmDict+" /DecodeParms 7 0 R", payload),
+		"indirect dp":             pdfWithObjStm(objStmDict+" /DP 7 0 R", payload),
+		"decode parms array":      pdfWithObjStm(objStmDict+" /DecodeParms [<< >>]", payload),
+		"indirect predictor":      pdfWithObjStm(objStmDict+" /DecodeParms << /Predictor 8 0 R >>", payload),
+		"malformed decode parms":  pdfWithObjStm(objStmDict+" /DecodeParms << 12 >>", payload),
+		"external data":           pdfWithObjStm(objStmDict+" /F (data.bin)", payload),
+		"indirect first":          pdfWithObjStm("/Type /ObjStm /N 1 /First 8 0 R /Filter /Fl", payload),
+		"missing n":               pdfWithObjStm("/Type /ObjStm /First 4 /Filter /Fl", payload),
+		"duplicate n":             pdfWithObjStm(objStmDict+" /N 1", payload),
+		"negative first":          pdfWithObjStm("/Type /ObjStm /N 1 /First -4 /Filter /Fl", payload),
+		"malformed dict":          pdfWithObjStm("/Type /ObjStm 5 /N 1 /First 4", payload),
+		"dangling key":            pdfWithObjStm("/N 1 /First 4 /Type", payload),
+		"unbalanced value":        pdfWithObjStm("/N 1 /First 4 /K [ /A", payload),
+		"mismatched value":        pdfWithObjStm("/N 1 /First 4 /K [ << ] >>", payload),
+		"stray value":             pdfWithObjStm("/N 1 /First 4 /K )", payload),
+		"oversized objstm dict":   pdfWithObjStm(objStmDict+strings.Repeat(" /K 1", maxPDFObjStmDictBytes/5+1), payload),
+		"not zlib":                pdfWithObjStm(objStmDict, []byte("definitely not zlib")),
+		"corrupt zlib":            pdfWithObjStm(objStmDict, append(payload[:2:2], bytes.Repeat([]byte{0xff}, 16)...)),
+		"truncated zlib":          pdfWithObjStm(objStmDict, payload[:len(payload)-4]),
+		"second stream not zlib":  append(pdfWithObjStm(objStmDict, payload), pdfWithObjStm(objStmDict, []byte("nope"))...),
+		"embedded endstream":      pdfWithObjStm(objStmDict, zlibWithStoredPrefix(t, "3 0 % endstream\n", jsObjects)),
+		"encrypted":               append(pdfWithObjStm("/Type /ObjStm /N 1 /First 4", []byte("3 0 << >>")), "trailer << /Encrypt 9 0 R >>"...),
+		"stream without dict":     pdfWith("/First 4 0 R >>\n2 0 obj /Length 5 stream\nabc\nendstream"),
+		"stream after close":      pdfWith("/First 4 0 R >> >>\nstream\nabc\nendstream"),
+		"hidden in string":        pdfWith("/First 4 0 R /T (9 0 obj << /Type /ObjStm >> stream\nx)"),
+		"hidden in comment":       pdfWith("/First 4 0 R >>\n% 9 0 obj << /Type /ObjStm >>\nstream\nx"),
+		"hidden in hex string":    pdfWith("/First 4 0 R /T <9 0 obj /ObjStm>"),
+		"hidden in stream data":   pdfWithObjStm("/Length 99", []byte("9 0 obj << /Type /ObjStm /N 1 /First 4 /Filter /Fl >> stream\n")),
+		"hidden in zlib data":     pdfWithObjStm(objStmDict, zlibWithStoredPrefix(t, "3 0 9 0 obj /ObjStm ", "<< >>")),
+		"hidden in objstm":        pdfWithObjStm("/Type /ObjStm /N 1 /First 4", []byte("3 0 9 0 obj << /Type /ObjStm >>")),
+		"hidden after unclosed":   []byte("%PDF-1.7\n/First (9 0 obj /ObjStm"),
+		"hidden after open hex":   []byte("%PDF-1.7\n/First <9 0 obj /ObjStm"),
+		"split literal string":    stringSplit,
+		"split stream body":       streamSplit,
+		"split encrypted":         encryptedSplit,
+		"split marker before obj": pdfWith("/First 4 0 R /A (/ObjStm) /B (2 0 obj)"),
+		"nested too deeply":       pdfWith("/First 4 0 R " + strings.Repeat("<<", maxPDFDictDepth+1)),
+		"arrays nested too deep":  pdfWith("/First 4 0 R " + strings.Repeat("[", maxPDFDictDepth+1)),
 	}
 	for name, data := range cases {
 		requireFailClosed(t, name, data)
@@ -316,6 +338,11 @@ func TestInflateReportsConsumedBytes(t *testing.T) {
 
 	z := deflate(t, "hello")
 	s := objStmScanner{budget: 1 << 20}
+	defer func() {
+		if s.zr != nil {
+			_ = s.zr.Close()
+		}
+	}()
 	for range 2 { // the second pass reuses the reader
 		out, consumed, err := s.inflate(append(append([]byte{}, z...), "\nendstream trailing"...))
 		if err != nil || string(out) != "hello" || consumed != len(z) {
@@ -349,7 +376,20 @@ func TestPDFObjectSyntaxHelpers(t *testing.T) {
 	if _, ok := pdfInt(pdfValue{kind: 'n', val: "1"}); ok {
 		t.Error("a name is not an integer")
 	}
-	for in, want := range map[string]bool{"obj": true, " obj": true, "endobj": false, "x\nobj12": true, "": false, "endobj obj": true} {
+	for in, want := range map[string]bool{
+		"obj":          true,
+		" obj":         true,
+		"obj ":         true,
+		"obj\n":        true,
+		"obj/":         true,
+		"x\nobj<<":     true,
+		"endobj":       false,
+		"x\nobject":    false,
+		"x\nobjective": false,
+		"x\nobj12":     false,
+		"":             false,
+		"endobj obj":   true,
+	} {
 		if got := hasPDFObjKeyword([]byte(in)); got != want {
 			t.Errorf("hasPDFObjKeyword(%q) = %v, want %v", in, got, want)
 		}

@@ -16,9 +16,13 @@ import (
 // the scan gives up with ErrZipBomb. Large real-world PDFs hold a few hundred.
 const maxPDFObjectStreams = 10000
 
-// maxPDFDictDepth caps open "<<" dictionaries while tokenizing a PDF.
-// Real PDFs nest a handful of levels.
+// maxPDFDictDepth caps open "<<" dictionaries and "[" arrays while tokenizing a
+// PDF. Real PDFs nest a handful of levels.
 const maxPDFDictDepth = 1024
+
+// maxPDFObjStmDictBytes caps the byte length of an object-stream-marked
+// dictionary body before tokenizing it, preventing memory amplification.
+const maxPDFObjStmDictBytes = 64 * 1024
 
 var (
 	pdfStreamKeyword    = []byte("stream")
@@ -55,26 +59,19 @@ func pdfRawNames(data []byte, fn func(name []byte) bool) {
 	}
 }
 
-// skipped checks a region that the tokenizer does not parse (a string,
-// comment, hex string or stream data). A reader parses objects from the
-// "N G obj" positions in the xref table, and from anywhere outside such a
-// region it tokenizes exactly as this scan does. So a region can hide an
-// object stream only if it holds both an "obj" keyword, where a reader could
-// start, and a name that can mark an object stream; that combination fails
-// closed, while text such as "/Title (/ObjStm)" alone does not.
-func skipped(region []byte) error {
-	marker := false
-	pdfRawNames(region, func(name []byte) bool {
-		marker = isObjStmMarker(name)
-		return marker
+// hasObjStmMarker reports whether data contains any raw /ObjStm or /First name
+// token, without allocating.
+func hasObjStmMarker(data []byte) bool {
+	found := false
+	pdfRawNames(data, func(name []byte) bool {
+		found = isObjStmMarker(name)
+		return found
 	})
-	if marker && hasPDFObjKeyword(region) {
-		return errPDFObjStm("object stream hidden in a string, comment or stream data")
-	}
-	return nil
+	return found
 }
 
-// hasPDFObjKeyword reports whether b holds a token that starts with "obj".
+// hasPDFObjKeyword reports whether b holds an "obj" keyword token bounded on
+// both sides by a PDF delimiter (or the start/end of b).
 func hasPDFObjKeyword(b []byte) bool {
 	for off := 0; ; {
 		i := bytes.Index(b[off:], pdfObjKeyword)
@@ -82,10 +79,11 @@ func hasPDFObjKeyword(b []byte) bool {
 			return false
 		}
 		i += off
-		if i == 0 || isPDFDelimiter(b[i-1]) {
+		end := i + len(pdfObjKeyword)
+		if (i == 0 || isPDFDelimiter(b[i-1])) && (end == len(b) || isPDFDelimiter(b[end])) {
 			return true
 		}
-		off = i + len(pdfObjKeyword)
+		off = end
 	}
 }
 
@@ -244,44 +242,76 @@ type objStmInfo struct {
 	n, first int
 }
 
+type objStmDictParser struct {
+	info            objStmInfo
+	seenFilter      bool
+	seenDecodeParms bool
+}
+
+func (p *objStmDictParser) entry(key string, v pdfValue) error {
+	switch key {
+	case "N":
+		return setObjStmInt(&p.info.n, v, "/N")
+	case "First":
+		return setObjStmInt(&p.info.first, v, "/First")
+	case "F":
+		return errPDFObjStm("/F (external data or abbreviated filter)")
+	case "Filter":
+		return p.setFilter(v)
+	case "DecodeParms", "DP":
+		return p.setDecodeParms(v)
+	}
+	return nil
+}
+
+func (p *objStmDictParser) setFilter(v pdfValue) error {
+	if p.seenFilter {
+		return errPDFObjStm("duplicate /Filter")
+	}
+	p.seenFilter = true
+	flate, err := objStmFilter(v)
+	p.info.flate = flate
+	return err
+}
+
+func (p *objStmDictParser) setDecodeParms(v pdfValue) error {
+	if p.seenDecodeParms {
+		return errPDFObjStm("duplicate /DecodeParms")
+	}
+	p.seenDecodeParms = true
+	return objStmDecodeParms(v)
+}
+
 // parseObjStmDict reports whether a stream dictionary (including its "<<" and
 // ">>") marks an object stream and, if so, reads /N, /First and the filter.
 // Any dictionary that mentions /ObjStm or /First, at any depth, counts as an
-// object stream. It must then be well formed, with inline /N and /First, no
-// /F (external data, or pdf.js's abbreviation for /Filter), at most one
-// inline FlateDecode filter and no predictor; anything else fails closed.
+// object stream. It must then be well formed, within maxPDFObjStmDictBytes,
+// with inline /N and /First, no /F (external data, or pdf.js's abbreviation
+// for /Filter), at most one inline FlateDecode filter, no duplicate /Filter or
+// /DecodeParms keys, and no predictor; anything else fails closed.
 func parseObjStmDict(dict []byte) (bool, objStmInfo, error) {
-	toks := lexPDFTokens(dict[2 : len(dict)-2])
+	body := dict[2 : len(dict)-2]
+	if !hasObjStmMarker(body) {
+		return false, objStmInfo{}, nil
+	}
+	if len(body) > maxPDFObjStmDictBytes {
+		return true, objStmInfo{}, errPDFObjStm("object stream dictionary too large")
+	}
+	toks := lexPDFTokens(body)
 	if !slices.ContainsFunc(toks, func(t pdfTok) bool { return t.kind == 'n' && isObjStmMarker([]byte(t.val)) }) {
 		return false, objStmInfo{}, nil
 	}
-	info := objStmInfo{n: -1, first: -1}
-	wellFormed, err := parsePDFDict(toks, func(key string, v pdfValue) error {
-		switch key {
-		case "N":
-			return setObjStmInt(&info.n, v, "/N")
-		case "First":
-			return setObjStmInt(&info.first, v, "/First")
-		case "F":
-			return errPDFObjStm("/F (external data or abbreviated filter)")
-		case "Filter":
-			flate, err := objStmFilter(v)
-			info.flate = flate
-			return err
-		case "DecodeParms", "DP":
-			return objStmDecodeParms(v)
-		}
-		return nil
-	})
+	p := objStmDictParser{info: objStmInfo{n: -1, first: -1}}
+	wellFormed, err := parsePDFDict(toks, p.entry)
 	switch {
 	case err != nil:
-		return true, info, err
+		return true, p.info, err
 	case !wellFormed:
-		return true, info, errPDFObjStm("malformed dictionary")
-	case info.n < 0 || info.first < 0:
-		return true, info, errPDFObjStm("/N and /First must be inline integers")
+		return true, p.info, errPDFObjStm("malformed dictionary")
+	case p.info.n < 0 || p.info.first < 0:
+		return true, p.info, errPDFObjStm("/N and /First must be inline integers")
 	}
-	return true, info, nil
+	return true, p.info, nil
 }
 
 // setObjStmInt stores an inline non-negative integer value, rejecting
@@ -345,13 +375,35 @@ func objStmDecodeParms(v pdfValue) error {
 // strings and hex strings), skips other stream data up to the first endstream
 // keyword, and inflates object streams in place with one reused zlib reader.
 type objStmScanner struct {
-	data      []byte
-	budget    int64
-	encrypted bool
-	streams   int
-	br        bytes.Reader
-	zr        io.ReadCloser
-	out       bytes.Buffer
+	data          []byte
+	budget        int64
+	encrypted     bool
+	streams       int
+	skippedObj    bool
+	skippedMarker bool
+	br            bytes.Reader
+	zr            io.ReadCloser
+	out           bytes.Buffer
+}
+
+// skipped checks a region that the tokenizer does not parse (a string,
+// comment, hex string or stream data). A reader parses objects from the
+// "N G obj" positions in the xref table, and from anywhere outside such a
+// region it tokenizes exactly as this scan does. A hidden object stream can be
+// split across multiple skipped regions (for example via a "% ) /B (" comment
+// bridge), so skippedObj and skippedMarker accumulate across the entire scan
+// and fail closed as soon as both have appeared in skipped regions.
+func (s *objStmScanner) skipped(region []byte) error {
+	if !s.skippedMarker {
+		s.skippedMarker = hasObjStmMarker(region)
+	}
+	if !s.skippedObj {
+		s.skippedObj = hasPDFObjKeyword(region)
+	}
+	if s.skippedObj && s.skippedMarker {
+		return errPDFObjStm("object stream hidden in a string, comment or stream data")
+	}
+	return nil
 }
 
 // findPDFActiveNameInObjectStreams inflates every object stream, where PDF
@@ -373,12 +425,19 @@ func findPDFActiveNameInObjectStreams(data []byte, budget int64) (string, error)
 		return "", nil // no reader can find an object stream without one of these names
 	}
 	s := objStmScanner{data: data, budget: budget, encrypted: encrypted}
+	defer func() {
+		if s.zr != nil {
+			_ = s.zr.Close()
+		}
+	}()
 	return s.run()
 }
 
-// pdfDicts tracks open "<<" dictionaries and the one that closed last.
+// pdfDicts tracks open "<<" dictionaries, the one that closed last, and
+// nested "[" array depth.
 type pdfDicts struct {
 	open       []int
+	arrayDepth int
 	start, end int
 	justClosed bool
 }
@@ -398,6 +457,39 @@ func (d *pdfDicts) pop(end int) {
 	}
 }
 
+func (d *pdfDicts) pushArray() error {
+	if d.arrayDepth == maxPDFDictDepth {
+		return errPDFObjStm("arrays nested too deeply")
+	}
+	d.arrayDepth++
+	return nil
+}
+
+func (d *pdfDicts) popArray() {
+	if d.arrayDepth > 0 {
+		d.arrayDepth--
+	}
+}
+
+func (d *pdfDicts) step(kind byte, i, end int) error {
+	switch kind {
+	case tokDictOpen:
+		return d.push(i)
+	case tokDictClose:
+		d.pop(end)
+	case '[':
+		return d.pushArray()
+	case ']':
+		d.popArray()
+	}
+	return nil
+}
+
+func (d *pdfDicts) reset() {
+	d.open = d.open[:0]
+	d.arrayDepth = 0
+}
+
 // space skips whitespace and comments from i, checking each comment, and
 // returns the start of the next token (or len(data)).
 func (s *objStmScanner) space(i int) (int, error) {
@@ -407,7 +499,7 @@ func (s *objStmScanner) space(i int) (int, error) {
 			i++
 		case s.data[i] == '%':
 			e := skipPDFComment(s.data, i)
-			if err := skipped(s.data[i:e]); err != nil {
+			if err := s.skipped(s.data[i:e]); err != nil {
 				return 0, err
 			}
 			i = e
@@ -432,22 +524,20 @@ func (s *objStmScanner) run() (string, error) {
 		dicts.justClosed = false
 		switch kind {
 		case tokOpen:
-			return "", skipped(s.data[i:])
+			return "", s.skipped(s.data[i:])
 		case tokString:
-			err = skipped(s.data[i:end])
-		case tokDictOpen:
-			err = dicts.push(i)
-		case tokDictClose:
-			dicts.pop(end)
+			err = s.skipped(s.data[i:end])
+		case tokDictOpen, tokDictClose, '[', ']':
+			err = dicts.step(kind, i, end)
 		case tokRegular:
 			if bytes.Equal(s.data[i:end], pdfStreamKeyword) {
 				var name string
 				if end, name, err = s.stream(dicts, afterDict, end); name != "" {
 					return name, nil
 				}
-				// A stream ends its object, so no dictionary stays open across
-				// it; clearing them also keeps every dictionary re-parse linear.
-				dicts.open = dicts.open[:0]
+				// A stream ends its object, so no dictionary or array stays open
+				// across it; clearing them also keeps every dictionary re-parse linear.
+				dicts.reset()
 			}
 		}
 		if err != nil {
@@ -476,7 +566,7 @@ func (s *objStmScanner) stream(dicts pdfDicts, afterDict bool, kwEnd int) (next 
 	}
 	if !isObjStm {
 		body, after := streamBody(s.data, start)
-		return after, "", skipped(body)
+		return after, "", s.skipped(body)
 	}
 	s.streams++
 	if s.streams > maxPDFObjectStreams {
@@ -487,7 +577,7 @@ func (s *objStmScanner) stream(dicts pdfDicts, afterDict bool, kwEnd int) (next 
 	}
 	if !info.flate {
 		body, after := streamBody(s.data, start)
-		if skipErr := skipped(body); skipErr != nil {
+		if skipErr := s.skipped(body); skipErr != nil {
 			return 0, "", skipErr
 		}
 		name, err = scanObjStmContent(body, info.n, info.first)
@@ -510,7 +600,7 @@ func (s *objStmScanner) flateObjStm(info objStmInfo, start int) (next int, name 
 	if bytes.Contains(span, pdfEndstreamKeyword) {
 		return 0, "", errPDFObjStm("endstream keyword inside compressed data")
 	}
-	if skipErr := skipped(span); skipErr != nil {
+	if skipErr := s.skipped(span); skipErr != nil {
 		return 0, "", skipErr
 	}
 	name, err = scanObjStmContent(content, info.n, info.first)
